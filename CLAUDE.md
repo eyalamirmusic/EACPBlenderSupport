@@ -1,0 +1,115 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with
+code in this repository.
+
+## Git Rules
+
+Claude must never commit or push without explicit permission from the user in
+the current conversation, and must never appear in commit metadata: not as
+author or committer, and not as a `Co-Authored-By` trailer or a "Generated
+with Claude" line in the message.
+
+## Project Overview
+
+EACPBlenderSupport loads 3D models exported from Blender (glTF 2.0, `.gltf`
+and `.glb`) and renders them with [eacp](https://github.com/eyalamirmusic/eacp),
+plus demo apps that show them. It is a downstream eacp project: eacp is a
+dependency fetched through CPM, never vendored or edited here.
+
+- `Lib/BlenderSupport` — the `blender-support` static library, namespace
+  `BlenderSupport`, included as `<BlenderSupport/BlenderSupport.h>`.
+- `Apps/Viewer` — the `Viewer` demo: a `GPU::GPUView` in a window.
+- `Tests` — the `BlenderSupportTests` NanoTest suite (the framework eacp's own
+  tests use).
+- `CMake/` — `CPM.cmake` (fetches CPM 0.40.2, eacp's version),
+  `Findeacp.cmake` (eacp's `develop` branch), `FindNanoTest.cmake`.
+
+## Build Commands
+
+Builds and tests run on the remote build machines, not this MacBook: `studio`
+(macOS), `linux` (Fedora aarch64) and `win` (Windows/MSVC; tests that open a
+window through `win-desktop`). Push or copy the tree there and build in that
+box's own build directory.
+
+```bash
+# Configure (fetches eacp develop from GitHub)
+cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Debug -DEACP_UNITY_BUILD=OFF
+
+# Build all targets, or one
+cmake --build build
+cmake --build build --target Viewer
+
+# Tests
+ctest --test-dir build --output-on-failure
+./build/Tests/BlenderSupportTests
+
+# The demo
+open build/Apps/Viewer/Viewer.app          # macOS
+./build/Apps/Viewer/Viewer                 # Linux
+build\Apps\Viewer\Viewer.exe               # Windows
+```
+
+Keep `EACP_UNITY_BUILD` off and pass it explicitly, as eacp's own CLAUDE.md
+says, so `compile_commands.json` keeps one entry per file.
+
+## Changing eacp
+
+eacp is read-only from this repo. When a change here needs a change in eacp,
+stage a workspace (the `workspace` skill) holding this repo and an eacp
+checkout as flat siblings, and configure from the workspace root, whose
+CMakeLists passes `-DCPM_eacp_SOURCE=<path to the eacp checkout>`. A one-off
+local build can pass the same flag directly:
+
+```bash
+cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Debug -DEACP_UNITY_BUILD=OFF \
+      -DCPM_eacp_SOURCE=$HOME/Code/eacp
+```
+
+Use `$HOME`, not `~`: CMake does not expand `~`. The CPM package name is
+`eacp`, lowercase, the same name every eacp consumer uses so that dependencies
+which fetch eacp themselves share one copy.
+
+## Architecture
+
+- The library links `eacp-core`; the demos link `eacp-gpu`. `Apps` is added
+  only where eacp reports `EACP_HAS_GPU` (eacp publishes its capability
+  variables to the cache once it is added), so gate on those variables, never
+  on a platform test of our own.
+- New sources go in the module's `CMakeLists.txt` under `target_sources(...)`.
+  Platform-specific ones carry the platform as a suffix, as in eacp:
+  `Thing-Linux.cpp`, `-Windows`, `-macOS`, `-Apple` (`.mm` for Objective-C++).
+- An app is `eacp_add_app(<App> <sources>... BUNDLE_ID ... DISPLAY_NAME ...)`,
+  then `eacp_set_gui_subsystem` and `set_default_target_setting` (eacp's
+  `CMake/TargetSetup.cmake`). Its `main()` returns
+  `Graphics::runWindowedApp<View>()` or `Apps::run<App>()`.
+- Libraries call `set_default_target_setting` (warnings, LTO in Release) and
+  `add_ide_sources`.
+- Before writing a helper, check eacp's `Docs/Toolbox.md`: eacp probably has
+  it (files, strings, maths, threads, images, JSON).
+- Follow eacp's must-know rules where they apply: `Threads/Mutex.h` rather
+  than `<mutex>` in public headers, `Thread` as the only thread wrapper, GPU
+  rendering inside a component tree through `UI::GPUComponent`, and
+  `std::function` members with a non-null default.
+
+## Code Style
+
+Same as eacp. Always use the most modern C++ (C++20) and RAII practices.
+Use auto for variables whenever possible, but not for functions and member
+functions.
+
+Don't use comments unless absolutely needed. Use named functions to make code
+self documenting.
+
+Tests are NanoTest cases named `Group/whatItChecks`, registered as
+`auto tName = test("Group/name") = [] { check(...); };`, with file-local names
+unique within the target.
+
+Enforced via `.clang-format` (a copy of eacp's):
+- Allman brace style
+- 85 column limit
+- 4-space indentation (no tabs)
+- Pointer alignment: left (`int* ptr`)
+- Break constructor initializers before comma
+
+Always run clang-format for edited code files.

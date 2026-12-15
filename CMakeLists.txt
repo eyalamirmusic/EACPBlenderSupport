@@ -1,0 +1,47 @@
+cmake_minimum_required(VERSION 3.31)
+project(EACPBlenderSupport VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+if (APPLE)
+    enable_language(OBJCXX)
+    set(CMAKE_XCODE_ATTRIBUTE_CLANG_LINK_OBJC_RUNTIME NO)
+endif ()
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/CMake")
+
+include(CPM)
+
+# Nothing here or in eacp uses C++20 modules. Set before eacp is added so its
+# subtree inherits it: eacp_default_setup() below turns scanning off too, but
+# only for what comes after it.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+
+find_package(eacp REQUIRED)
+
+# eacp runs this for itself only when it is the top-level project: the Apple
+# deployment target and the libc++ transitive-include flag.
+if (PROJECT_IS_TOP_LEVEL)
+    eacp_default_setup()
+endif ()
+
+add_subdirectory(Lib)
+
+option(BLENDER_SUPPORT_ENABLE_EXAMPLES "Build the EACPBlenderSupport demo apps"
+        ${PROJECT_IS_TOP_LEVEL})
+option(BLENDER_SUPPORT_ENABLE_TESTS "Build the EACPBlenderSupport tests"
+        ${PROJECT_IS_TOP_LEVEL})
+
+# The demos draw through eacp's GPU module, which eacp builds only where it has
+# a GPU backend: EACP_HAS_GPU, published to the cache once eacp is added.
+if (BLENDER_SUPPORT_ENABLE_EXAMPLES AND EACP_HAS_GPU)
+    add_subdirectory(Apps)
+endif ()
+
+if (BLENDER_SUPPORT_ENABLE_TESTS)
+    enable_testing()
+    add_subdirectory(Tests)
+endif ()
