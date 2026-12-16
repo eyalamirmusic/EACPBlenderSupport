@@ -1,0 +1,128 @@
+#include <BlenderSupportRender/BlenderSupportRender.h>
+#include <BlenderSupportRender/Environment/IblShaders.h>
+#include <BlenderSupportRender/Environment/SkyShader.h>
+#include <BlenderSupportRender/PbrBinding.h>
+#include <BlenderSupportRender/Shaders/OverlayShader.h>
+#include <BlenderSupportRender/Shaders/PbrShader.h>
+#include <BlenderSupportRender/Shaders/ShadowCasterShader.h>
+#include <BlenderSupportRender/Shaders/TonemapShader.h>
+
+#include <NanoTest/NanoTest.h>
+#include <eacp/GPU/GPU.h>
+
+using namespace nano;
+using namespace BlenderSupport::Render;
+using namespace eacp::GPU;
+
+namespace
+{
+struct PreparedShader
+{
+    bool precompiled = false;
+    bool valid = false;
+};
+
+template <typename Shader>
+PreparedShader prepareShader(const OverrideValues& overrides = {})
+{
+    auto shader = Shader {};
+    auto descriptor = RenderPipelineDescriptor {};
+    descriptor.colorFormat = PixelFormat::RGBA16Float;
+    descriptor.depth = true;
+    shader.prepare(descriptor, overrides);
+    return {shader.isPrecompiled(), shader.pipeline().isValid()};
+}
+
+template <typename Shader>
+bool isPreparedPrecompiled()
+{
+    auto prepared = prepareShader<Shader>();
+    return prepared.precompiled && prepared.valid;
+}
+
+PbrFeatures texturedLitFeatures()
+{
+    auto features = PbrFeatures {};
+    features.baseColourTexture = true;
+    features.metallicRoughnessTexture = true;
+    features.normalTexture = true;
+    features.occlusionTexture = true;
+    features.emissiveTexture = true;
+    features.specularEnvironment = true;
+    features.shadows = true;
+    return features;
+}
+
+PbrFeatures animatedInstancedFeatures()
+{
+    auto features = PbrFeatures {};
+    features.baseColourTexture = true;
+    features.encodeForDisplay = true;
+    features.skinning = true;
+    features.morphTargets = true;
+    features.instances = true;
+    return features;
+}
+
+PbrFeatures materialExtensionFeatures()
+{
+    auto features = texturedLitFeatures();
+    features.specularExtension = true;
+    features.clearcoat = true;
+    features.transmission = true;
+    features.volume = true;
+    return features;
+}
+
+PbrFeatures unlitFeatures()
+{
+    auto features = PbrFeatures {};
+    features.baseColourTexture = true;
+    features.unlit = true;
+    return features;
+}
+
+OverrideValues everyCasterFeature()
+{
+    auto overrides = OverrideValues {};
+    overrides.set("hasBaseColourTexture", true);
+    overrides.set("hasSkinning", true);
+    overrides.set("hasMorphTargets", true);
+    overrides.set("alphaMasked", true);
+    overrides.set("hasInstances", true);
+    return overrides;
+}
+
+auto tEveryShader = test("PrecompiledShaders/everyRendererShaderIsPrecompiled") = []
+{
+    check(isPreparedPrecompiled<PbrShader>());
+    check(isPreparedPrecompiled<ShadowCasterShader>());
+    check(isPreparedPrecompiled<TonemapShader>());
+    check(isPreparedPrecompiled<SkyShader>());
+    check(isPreparedPrecompiled<EquirectToCubeShader>());
+    check(isPreparedPrecompiled<PrefilterShader>());
+    check(isPreparedPrecompiled<BrdfLutShader>());
+    check(isPreparedPrecompiled<OverlayShader>());
+};
+
+auto tPbrVariants = test("PrecompiledShaders/pbrVariantsSpecialiseOneBlob") = []
+{
+    for (const auto& features: {texturedLitFeatures(),
+                                animatedInstancedFeatures(),
+                                materialExtensionFeatures(),
+                                unlitFeatures()})
+    {
+        auto prepared = prepareShader<PbrShader>(features.overrides());
+        check(prepared.precompiled);
+        check(prepared.valid);
+    }
+};
+
+auto tCasterVariants =
+    test("PrecompiledShaders/shadowCasterVariantsSpecialiseOneBlob") = []
+{
+    auto prepared = prepareShader<ShadowCasterShader>(everyCasterFeature());
+    check(prepared.precompiled);
+    check(prepared.valid);
+};
+} // namespace
