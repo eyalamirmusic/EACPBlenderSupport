@@ -1,6 +1,6 @@
 #pragma once
 
-#include <eacp/Core/Utils/Containers.h>
+#include "../Common.h"
 
 #include <string>
 
@@ -24,10 +24,10 @@ enum class AnimationPath
 struct AnimationSampler
 {
     Interpolation interpolation = Interpolation::Linear;
-    eacp::Vector<float> times;
+    Vector<float> times;
     int components = 0;
     // Cubic keys store incoming tangent, value and outgoing tangent in order.
-    eacp::Vector<float> values;
+    Vector<float> values;
 };
 
 struct AnimationChannel
@@ -40,7 +40,7 @@ struct AnimationChannel
 struct Animation
 {
     std::string name;
-    eacp::Vector<AnimationChannel> channels;
-    eacp::Vector<AnimationSampler> samplers;
+    Vector<AnimationChannel> channels;
+    Vector<AnimationSampler> samplers;
 };
 } // namespace BlenderSupport

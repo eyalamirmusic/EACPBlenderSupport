@@ -1,7 +1,6 @@
 #pragma once
 
-#include <eacp/Core/Maths/Vec.h>
-#include <eacp/Core/Utils/Containers.h>
+#include "../Common.h"
 
 #include <cstdint>
 #include <string>
@@ -13,7 +12,7 @@ struct ImageData
     std::string name;
     int width = 0;
     int height = 0;
-    eacp::Vector<std::uint8_t> rgba;
+    Vector<std::uint8_t> rgba;
 };
 
 enum class Wrap
@@ -53,9 +52,9 @@ struct TextureRef
 
 struct TextureTransform
 {
-    eacp::Maths::Vec2 offset;
+    Vec2 offset;
     float rotation = 0;
-    eacp::Maths::Vec2 scale {1, 1};
+    Vec2 scale {1, 1};
 };
 
 struct TextureSlot

@@ -6,23 +6,24 @@
 #include <eacp/Core/Utils/TemporaryFile.h>
 
 #include <cstdint>
-#include <span>
 #include <string>
 
 using namespace nano;
+using eacp::TemporaryFile;
+namespace Base64 = eacp::Base64;
+namespace Files = eacp::Files;
 using namespace BlenderSupport;
-using namespace eacp::Maths;
 
 namespace
 {
-std::span<const std::uint8_t> bytes(std::string_view data)
+Span<const std::uint8_t> bytes(std::string_view data)
 {
     return {reinterpret_cast<const std::uint8_t*>(data.data()), data.size()};
 }
 
 void appendWord(std::string& data, std::uint32_t value)
 {
-    for (auto shift = 0; shift < 32; shift += 8)
+    for (int shift = 0; shift < 32; shift += 8)
         data.push_back(static_cast<char>((value >> shift) & 255));
 }
 
@@ -41,7 +42,7 @@ std::string_view binary()
 
 std::string document(const std::string& uri = {})
 {
-    std::string json = R"({
+    auto json = std::string(R"({
         "asset":{"version":"2.0"},
         "scene":0,"scenes":[{"nodes":[0]}],
         "nodes":[{"translation":[3,0,0],"children":[1]},
@@ -50,7 +51,7 @@ std::string document(const std::string& uri = {})
             "POSITION":0,"TEXCOORD_0":1,"COLOR_0":2},"material":0}]}],
         "materials":[{"normalTexture":{"index":0}}],
         "textures":[{"source":0}],
-        "images":[{"uri":"data:image/png;base64,)";
+        "images":[{"uri":"data:image/png;base64,)");
     json += "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
             "+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     json += R"("}],
@@ -78,7 +79,7 @@ std::string glb()
     while (json.size() % 4 != 0)
         json += ' ';
 
-    std::string file = "glTF";
+    auto file = std::string("glTF");
     appendWord(file, 2);
     appendWord(file, static_cast<std::uint32_t>(28 + json.size() + binary().size()));
     appendWord(file, static_cast<std::uint32_t>(json.size()));
@@ -141,8 +142,8 @@ auto tGlbGeometry = test("GltfImporter/glbGeometry") = []
 
 auto tGltfDataUri = test("GltfImporter/dataUri") = []
 {
-    auto json = document("data:application/octet-stream;base64,"
-                         + eacp::Base64::encode(binary()));
+    auto json =
+        document("data:application/octet-stream;base64," + Base64::encode(binary()));
     auto result = importGltf(bytes(json));
     check(result.model.has_value());
     if (!result.model)
@@ -163,19 +164,36 @@ auto tGltfDataUri = test("GltfImporter/dataUri") = []
 
 auto tGltfExternal = test("GltfImporter/externalBuffer") = []
 {
-    eacp::TemporaryFile source(".gltf");
-    eacp::TemporaryFile buffer(".bin");
-    eacp::Files::writeFile(source.path(), document(buffer.path().fileName()));
-    auto path = std::filesystem::path(source.path().str());
+    auto source = TemporaryFile(".gltf");
+    auto buffer = TemporaryFile(".bin");
+    Files::writeFile(source.path(), document(buffer.path().fileName()));
+    const auto& path = source.path();
     auto missing = importGltf(path);
     check(!missing.model.has_value());
     check(!missing.error.empty());
 
-    eacp::Files::writeFile(buffer.path(), binary());
+    Files::writeFile(buffer.path(), binary());
     auto loaded = importGltf(path);
     check(loaded.model.has_value());
     if (loaded.model)
         check(loaded.model->bounds.maximum == Vec3 {3, 2, 0});
+};
+
+auto tExternalDirectory = test("GltfImporter/externalDirectory") = []
+{
+    auto root = TemporaryFile();
+    auto models = root.path() / "models";
+    check(Files::createDirectories(models));
+    Files::writeFile(root.path() / "mesh.bin", binary());
+    auto json = document("%2e%2e/mesh.bin");
+    auto result = importGltf(bytes(json), models);
+    check(!result.model.has_value());
+    check(!result.error.empty());
+
+    Files::writeFile(models / "mesh data.bin", binary());
+    json = document("mesh%20data.bin");
+    result = importGltf(bytes(json), models);
+    check(result.model.has_value(), result.error);
 };
 
 auto tGltfMalformed = test("GltfImporter/malformed") = []
@@ -183,11 +201,11 @@ auto tGltfMalformed = test("GltfImporter/malformed") = []
     checkRejected("");
     checkRejected("{");
     auto file = glb();
-    for (size_t n = 0; n < file.size(); ++n)
+    for (auto n = size_t {}; n < file.size(); ++n)
         checkRejected(std::string_view(file).substr(0, n));
 
-    auto json = document("data:application/octet-stream;base64,"
-                         + eacp::Base64::encode(binary()));
+    auto json =
+        document("data:application/octet-stream;base64," + Base64::encode(binary()));
     json.replace(json.find("\"count\":3"), 9, "\"count\":4");
     checkRejected(json);
 };

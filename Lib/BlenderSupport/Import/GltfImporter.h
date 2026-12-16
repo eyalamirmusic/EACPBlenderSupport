@@ -2,9 +2,7 @@
 
 #include "../Model/Model.h"
 
-#include <filesystem>
 #include <optional>
-#include <span>
 
 namespace BlenderSupport
 {
@@ -14,7 +12,7 @@ struct ImportResult
     std::string error;
 };
 
-ImportResult importGltf(const std::filesystem::path& file);
-ImportResult importGltf(std::span<const std::uint8_t> bytes,
-                        const std::filesystem::path& directory = {});
+ImportResult importGltf(const FilePath& file);
+ImportResult importGltf(Span<const std::uint8_t> bytes,
+                        const FilePath& directory = {});
 } // namespace BlenderSupport

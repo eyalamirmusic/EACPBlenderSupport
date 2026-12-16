@@ -95,8 +95,14 @@ which fetch eacp themselves share one copy.
 ## Code Style
 
 Same as eacp. Always use the most modern C++ (C++20) and RAII practices.
-Use auto for variables whenever possible, but not for functions and member
-functions.
+Use `auto` for local variables, including default construction (`auto value = Type {};`).
+Signed loop counters may use `int`. Keep explicit types for data members and function
+signatures.
+
+Import common eacp types and functions into `BlenderSupport` in `Common.h`.
+Prefer eacp and EA types wherever available, including `Vector`, `Array`, `Span`
+and `OwningPointer` with `makeOwned`. Use `FilePath` and `Files` for all path and
+filesystem operations.
 
 Don't use comments unless absolutely needed. Use named functions to make code
 self documenting.

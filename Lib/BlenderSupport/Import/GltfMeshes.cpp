@@ -8,7 +8,6 @@ namespace BlenderSupport::Detail
 {
 namespace
 {
-using namespace eacp::Maths;
 
 // Sparse values are tightly packed even when the base view is interleaved.
 // cgltf's per-element sparse path uses the base stride for both.
@@ -17,7 +16,7 @@ bool readElements(cgltf_accessor base, Store store)
 {
     auto sparse = base.is_sparse;
     base.is_sparse = false;
-    for (cgltf_size i = 0; i < base.count; ++i)
+    for (auto i = cgltf_size {}; i < base.count; ++i)
         if (!store(base, i, i))
             return false;
 
@@ -25,7 +24,7 @@ bool readElements(cgltf_accessor base, Store store)
         return true;
 
     auto& patch = base.sparse;
-    cgltf_accessor indices {};
+    auto indices = cgltf_accessor {};
     indices.buffer_view = patch.indices_buffer_view;
     indices.offset = patch.indices_byte_offset;
     indices.component_type = patch.indices_component_type;
@@ -38,8 +37,8 @@ bool readElements(cgltf_accessor base, Store store)
     values.count = patch.count;
     values.stride = cgltf_calc_size(values.type, values.component_type);
 
-    cgltf_size previous = 0;
-    for (cgltf_size i = 0; i < patch.count; ++i)
+    auto previous = cgltf_size {};
+    for (auto i = cgltf_size {}; i < patch.count; ++i)
     {
         auto index = cgltf_accessor_read_index(&indices, i);
         if (index >= base.count || (i && index <= previous)
@@ -60,8 +59,8 @@ bool readAttribute(const cgltf_accessor* attribute, cgltf_type type, Store store
     return readElements(*attribute,
                         [&](const cgltf_accessor& data, auto i, auto index)
                         {
-                            float v[4] {};
-                            if (!cgltf_accessor_read_float(&data, i, v, 4))
+                            auto v = Array<float, 4> {};
+                            if (!cgltf_accessor_read_float(&data, i, v.data(), 4))
                                 return false;
                             for (auto value: v)
                                 if (!std::isfinite(value))
@@ -126,11 +125,11 @@ bool readVertices(const cgltf_primitive& source, Primitive& p)
 
 bool readTargets(const cgltf_primitive& source, Primitive& p)
 {
-    for (cgltf_size i = 0; i < source.targets_count; ++i)
+    for (auto i = cgltf_size {}; i < source.targets_count; ++i)
     {
         auto& target = p.morphTargets.emplace_back();
         auto& input = source.targets[i];
-        for (cgltf_size j = 0; j < input.attributes_count; ++j)
+        for (auto j = cgltf_size {}; j < input.attributes_count; ++j)
         {
             auto& a = input.attributes[j];
             auto* values =
@@ -155,7 +154,7 @@ bool readIndices(const cgltf_primitive& source, Primitive& p)
     auto count = source.indices ? source.indices->count : p.vertices.getSize();
     if (!count || count > std::numeric_limits<int>::max() / 3)
         return false;
-    eacp::Vector<std::uint32_t> in;
+    auto in = Vector<std::uint32_t> {};
     in.resize(count);
     if (source.indices)
     {
@@ -201,7 +200,7 @@ bool readIndices(const cgltf_primitive& source, Primitive& p)
         case cgltf_primitive_type_triangle_strip:
             for (int i = 2; i < in.size(); ++i)
             {
-                int flip = i % 2;
+                auto flip = i % 2;
                 out.add({in[i - 2 + flip], in[i - 1 - flip], in[i]});
             }
             return count >= 3;
@@ -217,9 +216,9 @@ bool readIndices(const cgltf_primitive& source, Primitive& p)
 // Split only where a second corner needs a different normal or tangent.
 // Each morph stream must follow the same remap as the base vertex stream.
 template <typename V>
-void assignCorners(Primitive& p, V Vertex::* field, const eacp::Vector<V>& values)
+void assignCorners(Primitive& p, V Vertex::* field, const Vector<V>& values)
 {
-    eacp::Vector<std::uint8_t> used;
+    auto used = Vector<std::uint8_t> {};
     used.resize(p.vertices.size(), 0);
     for (int i = 0; i < p.indices.size(); ++i)
     {
@@ -242,7 +241,7 @@ void assignCorners(Primitive& p, V Vertex::* field, const eacp::Vector<V>& value
 
 void flatNormals(Primitive& p)
 {
-    eacp::Vector<Vec3> corners;
+    auto corners = Vector<Vec3> {};
     corners.reserve(p.indices.size());
     for (int i = 0; i < p.indices.size(); i += 3)
     {
@@ -292,7 +291,7 @@ std::string readPrimitive(const cgltf_data& data,
         model.warnings.add("Cannot generate tangents without normal map UVs");
         return {};
     }
-    Tangents tangents {p, slot.texCoord, {}};
+    auto tangents = Tangents {p, slot.texCoord, {}};
     if (!tangents.generate())
         return "MikkTSpace tangent generation failed";
     assignCorners(p, &Vertex::tangent, tangents.corners);
@@ -302,7 +301,7 @@ std::string readPrimitive(const cgltf_data& data,
 
 std::string importMeshes(const cgltf_data& data, Model& model)
 {
-    for (cgltf_size i = 0; i < data.meshes_count; ++i)
+    for (auto i = cgltf_size {}; i < data.meshes_count; ++i)
     {
         auto& source = data.meshes[i];
         auto& mesh = model.meshes.emplace_back();
@@ -311,7 +310,7 @@ std::string importMeshes(const cgltf_data& data, Model& model)
         if (source.weights_count)
             mesh.weights.assign(source.weights,
                                 source.weights + source.weights_count);
-        for (cgltf_size j = 0; j < source.primitives_count; ++j)
+        for (auto j = cgltf_size {}; j < source.primitives_count; ++j)
         {
             auto& primitive = mesh.primitives.emplace_back();
             auto error = readPrimitive(data, source.primitives[j], primitive, model);

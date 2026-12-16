@@ -1,12 +1,14 @@
 #include "GltfInternal.h"
+#include "OwnedResource.h"
 
 #include <eacp/Core/Utils/MemoryMappedFile.h>
 
-#include <memory>
 #include <string_view>
 
 namespace BlenderSupport
 {
+using eacp::MemoryMappedFile;
+
 namespace
 {
 bool supported(std::string_view extension)
@@ -33,13 +35,13 @@ bool fits(const cgltf_buffer_view* view,
 
 bool validLayout(const cgltf_data& data)
 {
-    for (const auto& view: std::span(data.buffer_views, data.buffer_views_count))
+    for (const auto& view: Span(data.buffer_views, data.buffer_views_count))
     {
         if (!view.buffer || view.offset > view.buffer->size
             || view.size > view.buffer->size - view.offset)
             return false;
     }
-    for (const auto& a: std::span(data.accessors, data.accessors_count))
+    for (const auto& a: Span(data.accessors, data.accessors_count))
     {
         auto width = cgltf_calc_size(a.type, a.component_type);
         auto alignment = cgltf_component_size(a.component_type);
@@ -77,39 +79,36 @@ ImportResult failure(std::string error)
 }
 } // namespace
 
-ImportResult importGltf(const std::filesystem::path& file)
+ImportResult importGltf(const FilePath& file)
 {
-    eacp::MemoryMappedFile input(file);
+    auto input = MemoryMappedFile(file);
     if (!input.isValid())
         return failure("Cannot open glTF file");
-    return importGltf({input.bytes().data(), input.size()}, file.parent_path());
+    return importGltf(input.bytes(), file.parentDirectory());
 }
 
-ImportResult importGltf(std::span<const std::uint8_t> bytes,
-                        const std::filesystem::path& directory)
+ImportResult importGltf(Span<const std::uint8_t> bytes, const FilePath& directory)
 {
-    cgltf_options options {};
-    cgltf_data* raw = nullptr;
+    auto options = cgltf_options {};
+    auto owner = makeOwned<Detail::OwnedResource<cgltf_data, cgltf_free>>();
     if (bytes.empty()
-        || cgltf_parse(&options, bytes.data(), bytes.size(), &raw)
+        || cgltf_parse(&options, bytes.data(), bytes.getSize(), &owner->value)
                != cgltf_result_success)
         return failure("Invalid or truncated glTF/GLB");
-    std::unique_ptr<cgltf_data, decltype(&cgltf_free)> owner(raw, cgltf_free);
-    auto& data = *owner;
+    auto& data = *owner->value;
     if (!data.asset.version || std::string_view(data.asset.version) != "2.0")
         return failure("Expected glTF 2.0");
 
-    Model model;
-    for (auto name:
-         std::span(data.extensions_required, data.extensions_required_count))
+    auto model = Model {};
+    for (auto name: Span(data.extensions_required, data.extensions_required_count))
         if (!supported(name))
             return failure(std::string("Unsupported required extension: ") + name);
-    for (auto name: std::span(data.extensions_used, data.extensions_used_count))
+    for (auto name: Span(data.extensions_used, data.extensions_used_count))
         if (!supported(name))
             model.warnings.add(std::string("Ignored extension: ") + name);
 
-    eacp::Vector<eacp::Vector<std::uint8_t>> buffers;
-    for (auto& buffer: std::span(data.buffers, data.buffers_count))
+    auto buffers = Vector<Vector<std::uint8_t>> {};
+    for (auto& buffer: Span(data.buffers, data.buffers_count))
     {
         if (!buffer.uri)
         {
@@ -119,7 +118,7 @@ ImportResult importGltf(std::span<const std::uint8_t> bytes,
             continue;
         }
         auto& content = buffers.emplace_back(Detail::loadUri(buffer.uri, directory));
-        if (content.empty() || static_cast<size_t>(content.size()) < buffer.size)
+        if (content.empty() || content.getSize() < buffer.size)
             return failure("Missing or truncated glTF buffer");
         buffer.data = content.data();
     }

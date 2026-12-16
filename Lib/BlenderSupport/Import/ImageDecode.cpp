@@ -1,7 +1,7 @@
 #include "ImageDecode.h"
+#include "OwnedResource.h"
 
 #include <limits>
-#include <memory>
 
 // Keep the loader's decoder local to this file. eacp-graphics also defines stbi_*.
 #define STB_IMAGE_STATIC
@@ -14,22 +14,25 @@
 
 namespace BlenderSupport
 {
-std::optional<ImageData> decodeRgba8(std::span<const std::uint8_t> encoded)
+std::optional<ImageData> decodeRgba8(Span<const std::uint8_t> encoded)
 {
-    if (encoded.empty() || encoded.size() > std::numeric_limits<int>::max())
+    if (encoded.empty() || encoded.getSize() > std::numeric_limits<int>::max())
         return std::nullopt;
 
-    ImageData image;
-    auto length = static_cast<int>(encoded.size());
-    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels {
-        stbi_load_from_memory(encoded.data(), length, &image.width, &image.height,
-                              nullptr, STBI_rgb_alpha),
-        stbi_image_free};
-    if (!pixels)
+    auto image = ImageData {};
+    auto length = static_cast<int>(encoded.getSize());
+    auto pixels = makeOwned<Detail::OwnedResource<stbi_uc, stbi_image_free>>();
+    pixels->value = stbi_load_from_memory(encoded.data(),
+                                          length,
+                                          &image.width,
+                                          &image.height,
+                                          nullptr,
+                                          STBI_rgb_alpha);
+    if (!pixels->value)
         return std::nullopt;
 
     auto bytes = static_cast<std::size_t>(image.width) * image.height * 4;
-    image.rgba.assign(pixels.get(), pixels.get() + bytes);
+    image.rgba.assign(pixels->value, pixels->value + bytes);
     return image;
 }
 } // namespace BlenderSupport

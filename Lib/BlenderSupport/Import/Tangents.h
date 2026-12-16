@@ -13,7 +13,7 @@ struct Tangents
     using Context = const SMikkTSpaceContext*;
     const Primitive& primitive;
     int uv;
-    eacp::Vector<eacp::Maths::Vec4> corners;
+    Vector<Vec4> corners;
 
     static Tangents& get(Context context)
     {
@@ -28,7 +28,7 @@ struct Tangents
     bool generate()
     {
         corners.resize(primitive.indices.size());
-        SMikkTSpaceInterface api {};
+        auto api = SMikkTSpaceInterface {};
         api.m_getNumFaces = [](Context c)
         { return get(c).primitive.indices.size() / 3; };
         api.m_getNumVerticesOfFace = [](Context, int) { return 3; };
@@ -56,7 +56,7 @@ struct Tangents
         api.m_setTSpaceBasic =
             [](Context c, const float* t, float sign, int f, int i)
         { get(c).corners[3 * f + i] = {t[0], t[1], t[2], sign}; };
-        SMikkTSpaceContext context {&api, this};
+        auto context = SMikkTSpaceContext {&api, this};
         return genTangSpaceDefault(&context) != 0;
     }
 };

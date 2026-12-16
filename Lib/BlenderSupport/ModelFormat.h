@@ -1,6 +1,6 @@
 #pragma once
 
-#include <filesystem>
+#include "Common.h"
 
 namespace BlenderSupport
 {
@@ -11,5 +11,5 @@ enum class ModelFormat
     GLB
 };
 
-ModelFormat formatFromPath(const std::filesystem::path& path);
+ModelFormat formatFromPath(const FilePath& path);
 } // namespace BlenderSupport

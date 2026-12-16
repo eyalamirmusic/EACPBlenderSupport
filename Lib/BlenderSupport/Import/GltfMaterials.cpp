@@ -5,7 +5,7 @@
 #include <eacp/Core/Threads/ThreadPool.h>
 #include <eacp/Core/Utils/Base64.h>
 #include <eacp/Core/Utils/Files.h>
-#include <eacp/Core/Utils/StdPath.h>
+#include <eacp/Core/Utils/Format.h>
 
 #include <cgltf.h>
 
@@ -13,14 +13,19 @@
 
 namespace BlenderSupport::Detail
 {
-eacp::Vector<std::uint8_t> loadUri(const char* uri,
-                                   const std::filesystem::path& directory)
+namespace Files = eacp::Files;
+namespace Base64 = eacp::Base64;
+using eacp::Platform::hasThreads;
+using eacp::Strings::format;
+using eacp::Threads::TaskGroup;
+
+Vector<std::uint8_t> loadUri(const char* uri, const FilePath& directory)
 {
     if (!uri || !*uri)
         return {};
 
-    std::string source(uri);
-    std::string bytes;
+    auto source = std::string(uri);
+    auto bytes = std::string {};
     if (source.starts_with("data:"))
     {
         auto comma = source.find(',');
@@ -31,7 +36,7 @@ eacp::Vector<std::uint8_t> loadUri(const char* uri,
         data.resize(cgltf_decode_uri(data.data()));
         if (std::string_view(source).substr(0, comma).ends_with(";base64"))
         {
-            auto decoded = eacp::Base64::decode(data);
+            auto decoded = Base64::decode(data);
             if (!decoded)
                 return {};
             bytes = std::move(*decoded);
@@ -41,34 +46,25 @@ eacp::Vector<std::uint8_t> loadUri(const char* uri,
     }
     else
     {
-        namespace fs = std::filesystem;
         source.resize(cgltf_decode_uri(source.data()));
         if (source.find('\0') != std::string::npos
             || source.find_first_of(":\\") != std::string::npos)
             return {};
 
-        auto path = eacp::toStdPath(source);
-        if (path.has_root_path())
+        auto path = FilePath(source);
+        if (path.isAbsolute())
             return {};
 
-        // Keep external resources inside the model directory, including symlinks.
-        std::error_code error;
-        auto root =
-            fs::canonical(directory.empty() ? fs::path(".") : directory, error);
-        if (error)
+        auto root = directory.empty() ? FilePath::currentDirectory() : directory;
+        auto file = Files::canonical(root / path);
+        if (!Files::isFile(file) || !Files::isWithin(file, root))
             return {};
-        auto file = fs::canonical(root / path, error);
-        if (error || !fs::is_regular_file(file, error))
-            return {};
-        auto relative = file.lexically_relative(root);
-        if (relative.empty() || *relative.begin() == "..")
-            return {};
-        bytes = eacp::Files::readFile(file);
+        bytes = Files::readFile(file);
     }
 
     if (bytes.size() > std::numeric_limits<int>::max())
         return {};
-    eacp::Vector<std::uint8_t> result;
+    auto result = Vector<std::uint8_t> {};
     result.assign(bytes.begin(), bytes.end());
     return result;
 }
@@ -86,7 +82,7 @@ Wrap wrap(cgltf_wrap_mode mode)
 
 Sampler sampler(const cgltf_sampler& source)
 {
-    Sampler result;
+    auto result = Sampler {};
     result.wrapS = wrap(source.wrap_s);
     result.wrapT = wrap(source.wrap_t);
     if (source.mag_filter == cgltf_filter_type_nearest)
@@ -109,7 +105,7 @@ Sampler sampler(const cgltf_sampler& source)
 TextureSlot
     slot(const cgltf_data& data, const cgltf_texture_view& view, bool srgb = false)
 {
-    TextureSlot result;
+    auto result = TextureSlot {};
     result.srgb = srgb;
     if (view.texture)
         result.textureIndex =
@@ -129,7 +125,7 @@ TextureSlot
 
 Material material(const cgltf_data& data, const cgltf_material& source)
 {
-    Material result;
+    auto result = Material {};
     if (source.name)
         result.name = source.name;
 
@@ -162,8 +158,7 @@ Material material(const cgltf_data& data, const cgltf_material& source)
     return result;
 }
 
-std::optional<ImageData> decode(const cgltf_image& image,
-                                const std::filesystem::path& directory)
+std::optional<ImageData> decode(const cgltf_image& image, const FilePath& directory)
 {
     if (auto* view = image.buffer_view)
     {
@@ -180,18 +175,17 @@ std::optional<ImageData> decode(const cgltf_image& image,
 }
 } // namespace
 
-std::string importMaterials(const cgltf_data& data,
-                            Model& model,
-                            const std::filesystem::path& directory)
+std::string
+    importMaterials(const cgltf_data& data, Model& model, const FilePath& directory)
 {
-    for (cgltf_size i = 0; i < data.samplers_count; ++i)
+    for (auto i = cgltf_size {}; i < data.samplers_count; ++i)
         model.samplers.add(sampler(data.samplers[i]));
-    for (cgltf_size i = 0; i < data.textures_count; ++i)
+    for (auto i = cgltf_size {}; i < data.textures_count; ++i)
     {
         auto& source = data.textures[i];
         if (!source.image)
-            return "Texture " + std::to_string(i) + " has no supported image";
-        TextureRef texture;
+            return format("Texture {} has no supported image", i);
+        auto texture = TextureRef {};
         texture.imageIndex =
             static_cast<int>(cgltf_image_index(&data, source.image));
         if (source.sampler)
@@ -199,13 +193,13 @@ std::string importMaterials(const cgltf_data& data,
                 static_cast<int>(cgltf_sampler_index(&data, source.sampler));
         model.textures.add(texture);
     }
-    for (cgltf_size i = 0; i < data.materials_count; ++i)
+    for (auto i = cgltf_size {}; i < data.materials_count; ++i)
         model.materials.add(material(data, data.materials[i]));
 
     // Fix the storage before submitting tasks. Each worker owns a distinct image.
     model.images.resize(static_cast<int>(data.images_count));
-    std::optional<eacp::Threads::TaskGroup> jobs;
-    if (data.images_count > 1 && eacp::Platform::hasThreads())
+    auto jobs = std::optional<TaskGroup> {};
+    if (data.images_count > 1 && hasThreads())
         jobs.emplace();
 
     for (int i = 0; i < model.images.size(); ++i)
@@ -228,7 +222,7 @@ std::string importMaterials(const cgltf_data& data,
         jobs->wait();
     for (int i = 0; i < model.images.size(); ++i)
         if (model.images[i].width == 0)
-            return "Could not read or decode image " + std::to_string(i);
+            return format("Could not read or decode image {}", i);
 
     return {};
 }

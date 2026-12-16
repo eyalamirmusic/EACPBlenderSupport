@@ -1,9 +1,8 @@
 #pragma once
 
-#include "../Maths/Bounds.h"
+#include "../Common.h"
 
-#include <eacp/Core/Maths/Vec.h>
-#include <eacp/Core/Utils/Containers.h>
+#include "../Maths/Bounds.h"
 
 #include <cstdint>
 #include <string>
@@ -12,17 +11,17 @@ namespace BlenderSupport
 {
 struct Vertex
 {
-    eacp::Maths::Vec3 position, normal;
-    eacp::Maths::Vec4 tangent;
-    eacp::Maths::Vec2 uv0, uv1;
-    eacp::Maths::Vec4 colour {1, 1, 1, 1};
-    eacp::Array<std::uint16_t, 4> joints {};
-    eacp::Maths::Vec4 weights;
+    Vec3 position, normal;
+    Vec4 tangent;
+    Vec2 uv0, uv1;
+    Vec4 colour {1, 1, 1, 1};
+    Array<std::uint16_t, 4> joints {};
+    Vec4 weights;
 };
 
 struct MorphTarget
 {
-    eacp::Vector<eacp::Maths::Vec3> positions, normals, tangents;
+    Vector<Vec3> positions, normals, tangents;
 };
 
 enum class Topology
@@ -35,18 +34,18 @@ enum class Topology
 struct Primitive
 {
     Topology topology = Topology::Triangles;
-    eacp::Vector<Vertex> vertices;
-    eacp::Vector<std::uint32_t> indices;
+    Vector<Vertex> vertices;
+    Vector<std::uint32_t> indices;
     int materialIndex = -1;
-    eacp::Vector<MorphTarget> morphTargets;
+    Vector<MorphTarget> morphTargets;
     Bounds bounds;
 };
 
 struct Mesh
 {
     std::string name;
-    eacp::Vector<Primitive> primitives;
-    eacp::Vector<float> weights;
+    Vector<Primitive> primitives;
+    Vector<float> weights;
     Bounds bounds;
 };
 } // namespace BlenderSupport

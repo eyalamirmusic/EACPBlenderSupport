@@ -13,19 +13,19 @@ namespace BlenderSupport
 {
 struct Model
 {
-    eacp::Vector<Mesh> meshes;
-    eacp::Vector<Material> materials;
-    eacp::Vector<TextureRef> textures;
-    eacp::Vector<ImageData> images;
-    eacp::Vector<Sampler> samplers;
-    eacp::Vector<Node> nodes;
-    eacp::Vector<Scene> scenes;
+    Vector<Mesh> meshes;
+    Vector<Material> materials;
+    Vector<TextureRef> textures;
+    Vector<ImageData> images;
+    Vector<Sampler> samplers;
+    Vector<Node> nodes;
+    Vector<Scene> scenes;
     int defaultScene = -1;
-    eacp::Vector<Skin> skins;
-    eacp::Vector<Animation> animations;
-    eacp::Vector<Camera> cameras;
-    eacp::Vector<Light> lights;
+    Vector<Skin> skins;
+    Vector<Animation> animations;
+    Vector<Camera> cameras;
+    Vector<Light> lights;
     Bounds bounds;
-    eacp::Vector<std::string> warnings;
+    Vector<std::string> warnings;
 };
 } // namespace BlenderSupport

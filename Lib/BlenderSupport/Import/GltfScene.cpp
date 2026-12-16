@@ -6,7 +6,6 @@ namespace BlenderSupport::Detail
 {
 namespace
 {
-using namespace eacp::Maths;
 
 template <typename T>
 int indexOf(const T* item, const T* array)
@@ -23,7 +22,7 @@ TRS localTransform(const cgltf_node& node)
 {
     if (node.has_matrix)
     {
-        Mat4 matrix;
+        auto matrix = Mat4 {};
         std::copy_n(node.matrix, 16, matrix.values.begin());
         return matrix.decompose();
     }
@@ -39,7 +38,7 @@ void calculateBounds(Model& model)
         int index;
         Mat4 parent;
     };
-    eacp::Vector<Visit> stack;
+    auto stack = Vector<Visit> {};
     if (model.defaultScene >= 0)
     {
         for (auto root: model.scenes[model.defaultScene].roots)
@@ -72,7 +71,7 @@ void calculateBounds(Model& model)
 
 std::string importScene(const cgltf_data& data, Model& model)
 {
-    for (const auto& source: std::span(data.cameras, data.cameras_count))
+    for (const auto& source: Span(data.cameras, data.cameras_count))
     {
         auto& camera = model.cameras.emplace_back();
         if (source.name)
@@ -80,7 +79,7 @@ std::string importScene(const cgltf_data& data, Model& model)
         if (source.type == cgltf_camera_type_perspective)
         {
             const auto& p = source.data.perspective;
-            Perspective projection;
+            auto projection = Perspective {};
             projection.verticalFov = p.yfov;
             projection.nearPlane = p.znear;
             if (p.has_zfar)
@@ -97,7 +96,7 @@ std::string importScene(const cgltf_data& data, Model& model)
         else
             return "Invalid camera projection";
     }
-    for (const auto& source: std::span(data.lights, data.lights_count))
+    for (const auto& source: Span(data.lights, data.lights_count))
     {
         auto& light = model.lights.emplace_back();
         if (source.name)
@@ -117,7 +116,7 @@ std::string importScene(const cgltf_data& data, Model& model)
         else if (source.type != cgltf_light_type_point)
             return "Invalid punctual light";
     }
-    for (const auto& source: std::span(data.nodes, data.nodes_count))
+    for (const auto& source: Span(data.nodes, data.nodes_count))
     {
         auto& node = model.nodes.emplace_back();
         if (source.name)
@@ -128,25 +127,25 @@ std::string importScene(const cgltf_data& data, Model& model)
         node.cameraIndex = indexOf(source.camera, data.cameras);
         node.lightIndex = indexOf(source.light, data.lights);
         node.skinIndex = indexOf(source.skin, data.skins);
-        for (auto child: std::span(source.children, source.children_count))
+        for (auto child: Span(source.children, source.children_count))
             node.children.add(indexOf(child, data.nodes));
         if (source.weights_count)
             node.weights.assign(source.weights,
                                 source.weights + source.weights_count);
     }
-    for (const auto& source: std::span(data.scenes, data.scenes_count))
+    for (const auto& source: Span(data.scenes, data.scenes_count))
     {
         auto& scene = model.scenes.emplace_back();
         if (source.name)
             scene.name = source.name;
-        for (auto root: std::span(source.nodes, source.nodes_count))
+        for (auto root: Span(source.nodes, source.nodes_count))
             scene.roots.add(indexOf(root, data.nodes));
     }
     model.defaultScene = indexOf(data.scene, data.scenes);
     if (model.defaultScene < 0 && !model.scenes.empty())
         model.defaultScene = 0;
     calculateBounds(model);
-    for (const auto& source: std::span(data.skins, data.skins_count))
+    for (const auto& source: Span(data.skins, data.skins_count))
     {
         auto& skin = model.skins.emplace_back();
         if (source.name)
@@ -158,7 +157,7 @@ std::string importScene(const cgltf_data& data, Model& model)
                 || matrices->component_type != cgltf_component_type_r_32f
                 || matrices->count < source.joints_count || matrices->stride != 64))
             return "Invalid inverse bind matrices";
-        for (size_t i = 0; i < source.joints_count; ++i)
+        for (auto i = size_t {}; i < source.joints_count; ++i)
         {
             skin.joints.add(indexOf(source.joints[i], data.nodes));
             auto& matrix = skin.inverseBindMatrices.emplace_back();

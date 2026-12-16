@@ -4,42 +4,41 @@
 
 using namespace nano;
 using namespace BlenderSupport;
-using namespace eacp::Maths;
 
 auto tEmptyBounds = test("Bounds/emptyAndSinglePoint") = []
 {
-    Bounds bounds;
+    auto bounds = Bounds {};
     check(bounds.empty());
-    check(bounds.size() == Vec3{});
-    check(bounds.centre() == Vec3{});
+    check(bounds.size() == Vec3 {});
+    check(bounds.centre() == Vec3 {});
     check(bounds.transformed(Mat4::translation({1, 2, 3})).empty());
 
-    Vec3 point {2, -4, 8};
+    auto point = Vec3 {2, -4, 8};
     bounds.include(point);
-    bounds.include(Bounds{});
+    bounds.include(Bounds {});
     check(!bounds.empty());
     check(bounds.centre() == point);
-    check(bounds.size() == Vec3{});
+    check(bounds.size() == Vec3 {});
 };
 
 auto tUnionBounds = test("Bounds/union") = []
 {
-    Bounds bounds;
-    bounds.include(Vec3{4, -3, 7});
-    bounds.include(Vec3{2, -1, 5});
-    bounds.include(Bounds{{3, -7, 6}, {8, -5, 9}});
-    check(bounds.minimum == Vec3{2, -7, 5});
-    check(bounds.maximum == Vec3{8, -1, 9});
-    check(bounds.centre() == Vec3{5, -4, 7});
-    check(bounds.size() == Vec3{6, 6, 4});
+    auto bounds = Bounds {};
+    bounds.include(Vec3 {4, -3, 7});
+    bounds.include(Vec3 {2, -1, 5});
+    bounds.include(Bounds {{3, -7, 6}, {8, -5, 9}});
+    check(bounds.minimum == Vec3 {2, -7, 5});
+    check(bounds.maximum == Vec3 {8, -1, 9});
+    check(bounds.centre() == Vec3 {5, -4, 7});
+    check(bounds.size() == Vec3 {6, 6, 4});
 };
 
 auto tTransformBounds = test("Bounds/mirroredAndSheared") = []
 {
-    Bounds bounds {{1, 2, 3}, {4, 5, 6}};
+    auto bounds = Bounds {{1, 2, 3}, {4, 5, 6}};
     auto matrix = Mat4::scale({-2, 3, 0});
     matrix.at(1, 0) = 1;
     auto world = bounds.transformed(Mat4::translation({1, 2, 3}) * matrix);
-    check(world.minimum == Vec3{-5, 8, 3});
-    check(world.maximum == Vec3{4, 17, 3});
+    check(world.minimum == Vec3 {-5, 8, 3});
+    check(world.maximum == Vec3 {4, 17, 3});
 };
