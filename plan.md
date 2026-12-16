@@ -352,7 +352,7 @@ Never build or test on this MacBook. Remote machines, per the global instruction
 | Web / WebGPU | `studio` (Homebrew emscripten, `/opt/homebrew/bin/emcc`; node 26 at `/opt/homebrew/opt/node/bin/node`; Chrome) | node unit tests + headless Chrome render smoke |
 
 **Web lane.** `emcmake cmake -G Ninja -B build-web -DCMAKE_BUILD_TYPE=Debug
--DEACP_UNITY_BUILD=OFF -DCPM_SOURCE_CACHE=OFF`, `cmake --build build-web`,
+-DEACP_UNITY_BUILD=OFF`, `cmake --build build-web`,
 `ctest --test-dir build-web --output-on-failure`. `Tests/CMakeLists.txt` follows
 eacp's own web registration: both suites link `eacp_web_link_options(... NODE_FILESYSTEM)`
 (node's real file system, so the asset paths resolve) and are listed per group by
@@ -387,12 +387,12 @@ stack) and read assets and goldens from the host's disk.
   checkouts on `wip` (win's three differing old files backed up to
   `C:\Jobs\bs-presnapshot-backup\`). On linux `~/Code/EACPBlenderSupport` is a
   non-git copy left alone; the git checkout is `~/Code/eacpblendersupport`.
-- **Stale CPM caches:** linux's shared cache holds eacp 1ce5e7a (no
-  `Maths::Quat`/`fromTRS`, doesn't publish `EACP_HAS_GPU`), so a plain configure
-  fails or silently drops the render targets; builds there pass
-  `-DCPM_eacp_SOURCE=$HOME/Code/eacp-bs-verify` (a clone of eacp d4bb144).
-  studio's cache holds an old ea_data_structures that breaks eacp d4bb144
-  (`Span.h` not found); configure with `-DCPM_SOURCE_CACHE=OFF` or clear it.
+- **CPM caches (2026-12-16):** the stale caches (eacp 1ce5e7a on linux, an old
+  ea_data_structures on studio) were deleted on studio, linux, win and the
+  MacBook, so plain configures fetch current eacp develop and the
+  `CPM_eacp_SOURCE`/`CPM_SOURCE_CACHE=OFF` workarounds are gone.
+  `mbp-win-arm` and `orchestrator` weren't reachable and keep their caches;
+  clear them before building there.
 
 ---
 
@@ -472,19 +472,20 @@ stack) and read assets and goldens from the host's disk.
   (`DataTransfer` events, a stand-in `showPicker`); a real desktop drag and the
   native chooser dialog are untried. Still open: render/golden tests in a page
   (they need the nested pump and assets/goldens served to the page), Firefox/Safari.
-  *Status (2026-12-16):* main's web lane is broken: every headless-Chrome smoke
-  fails since Phase 6. eacp's WebGPU backend (`WebGPUContext-Web.cpp`,
-  `isComparedThrough`/`isSampledThrough`) matches texture/sampler pairs by
-  substring, so `textureSampleCompareLevel(texture12, sampler12` marks `sampler1`
-  as a comparison sampler and every PBR pipeline is refused. The fix, a
-  whole-identifier match, is on eacp branch `webgpu-sampler-prefix` (worktree
-  `~/Code/eacp-webfix`) and needs an eacp PR to develop. The `web-checks` branch
-  (merged into main) adds a Viewer `--shadows` flag and `S`
+  *Status (2026-12-16):* the web lane is green on main again. Since Phase 6 every
+  headless-Chrome smoke had failed: eacp's WebGPU backend (`WebGPUContext-Web.cpp`,
+  `isComparedThrough`/`isSampledThrough`) matched texture/sampler pairs by
+  substring, so `textureSampleCompareLevel(texture12, sampler12` marked `sampler1`
+  as a comparison sampler and every PBR pipeline was refused. The fix, a
+  whole-identifier match (`containsWhole`), is merged into eacp develop as
+  [eacp#518](https://github.com/eyalamirmusic/eacp/pull/518) (4988169). The
+  `web-checks` branch (merged into main) adds a Viewer `--shadows` flag and `S`
   key, embeds `LitRoom.glb` for the web LitScene, and 14 new headless entries
   (SimpleInstancing, the 8 KHR_materials samples, LitRoom, four with
-  `--shadows`). With the eacp fix the web ctest is 61/61 on studio. Unchecked:
-  visual correctness in the browser against the desktop goldens, Firefox/Safari,
-  a real drag-drop and the native chooser.
+  `--shadows`). A fresh configure of main (2f5c7f9) on studio fetching eacp
+  develop at 4988169 passes the web ctest 61/61 (43 node entries, 18
+  headless-Chrome smokes). Unchecked: visual correctness in the browser against
+  the desktop goldens, Firefox/Safari, a real drag-drop and the native chooser.
 
 ### Phase 6: shadows and the LitScene
 - [x] Directional CSM (depth array + `sampleCompare` PCF + `depthBias`), spot and
@@ -521,8 +522,8 @@ stack) and read assets and goldens from the host's disk.
   pillar; 37.8 KB. The procedural LitRoom is gone from `generate_own_assets.py`.
   The `LitRoom` golden was regenerated on all three backends and reviewed;
   OwnAssets, Shadows, Golden and `LitScene --check` pass on all three. Shadows
-  on the web: see Phase 5's 2026-12-16 status (they render with the eacp
-  WebGPU sampler fix; browser-visual comparison still unchecked).
+  on the web: see Phase 5's 2026-12-16 status (they render since eacp#518;
+  browser-visual comparison still unchecked).
 
 ### Phase 7: Blender workflow
 - [x] `eacp_live_link` add-on + Viewer hot reload via `FileWatcher`
@@ -714,26 +715,23 @@ all three boxes; goldens unchanged. Cost: the tool runs in < 2 s; Viewer grows
 - Merged into main on 2026-12-16: the 14 Metal/D3D12 `ExtensionGolden`
   goldens and branches `fix-fxc-pow-warnings`, `phase8-shadersets`,
   `phase6-litroom` and `web-checks`; their worktrees are removed.
-- The web lane is red on main until eacp's WebGPU sampler fix (branch
-  `webgpu-sampler-prefix`, worktree `~/Code/eacp-webfix`) lands in develop.
-  With it, shadows, instancing and the material extensions pass the
-  headless-Chrome smokes; visual checks in a browser, Firefox and Safari are
-  still to do.
+- The web lane is green on main: eacp's WebGPU sampler fix
+  ([eacp#518](https://github.com/eyalamirmusic/eacp/pull/518)) is merged into
+  develop, and the web ctest passes 61/61 on studio, shadows, instancing and
+  the material extensions included. Visual checks in a browser, Firefox and
+  Safari are still to do.
 - FXC X3571 `pow` warnings in `PbrShader` on D3D12: fixed and merged.
 - Precompiling D3D12 override variants needs an eacp change (§11 Phase 8).
-- Stale CPM caches on linux (eacp 1ce5e7a) and studio (old
-  ea_data_structures), see §10.
+- Stale CPM caches deleted on studio, linux, win and the MacBook;
+  `mbp-win-arm` and `orchestrator` weren't reachable and keep theirs, see §10.
 - The studio leftover `~/Code/eacpblendersupport-materials` is deleted (no
   `materials` tmux session was left).
 
 ### Next steps (in order)
-1. Land the eacp WebGPU sampler fix (`webgpu-sampler-prefix`) in eacp develop
-   through a workspace; then the web lane goes green.
-2. Refresh the stale CPM caches on linux and studio.
-3. D3D12 override-variant precompilation (eacp change).
-4. Remaining materials work: ClearCoatTest framing, MaterialShowcase
+1. D3D12 override-variant precompilation (eacp change).
+2. Remaining materials work: ClearCoatTest framing, MaterialShowcase
    additions, README, §13 Q6.
-5. Browser-visual checks against the desktop goldens, Firefox, Safari.
+3. Browser-visual checks against the desktop goldens, Firefox, Safari.
 
 ---
 
