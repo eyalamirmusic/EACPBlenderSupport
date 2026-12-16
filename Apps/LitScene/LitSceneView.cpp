@@ -134,7 +134,7 @@ void LitSceneView::loadScene(Model newModel, const std::string& name)
 
 bool LitSceneView::loadSceneFile(const FilePath& path)
 {
-    auto result = importGltf(path);
+    auto result = importModel(path);
 
     if (!result.model)
     {
@@ -150,8 +150,8 @@ bool LitSceneView::loadSceneFile(const FilePath& path)
 void LitSceneView::openFilePicker()
 {
     auto pickerOptions = Apps::FilePickerOptions {};
-    pickerOptions.allowedExtensions = {"glb", "gltf"};
-    pickerOptions.title = "Open a glTF Scene";
+    pickerOptions.allowedExtensions = {"glb", "gltf", "obj", "blend"};
+    pickerOptions.title = "Open a Scene";
 
     Apps::chooseFileAsync(pickerOptions,
                           [this](const std::optional<std::string>& chosen)

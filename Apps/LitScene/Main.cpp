@@ -16,7 +16,8 @@ int main(int argc, char** argv)
     cli.option("--save-frames",
                saveDirectory,
                "with --check, write the frames as PNGs here");
-    cli.positional(file, "scene", "optional .glb or .gltf scene to open");
+    cli.positional(
+        file, "scene", "optional .glb, .gltf, .obj or .blend scene to open");
 
     if (auto code = cli.exitCodeFor(cli.parse(argc, argv)))
         return *code;

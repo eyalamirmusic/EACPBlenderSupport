@@ -3,12 +3,17 @@
 
 #include <eacp/Core/App/App.h>
 #include <eacp/Core/App/Args.h>
+#include <eacp/Core/Threads/EventLoop.h>
 #include <eacp/Core/Utils/Console.h>
+#include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Format.h>
+#include <eacp/Core/Utils/TemporaryFile.h>
+#include <eacp/Core/Utils/Time.h>
 #include <eacp/GPU/GPU.h>
 #include <eacp/Graphics/Graphics.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -140,7 +145,8 @@ bool isModelFile(const FilePath& path)
 // files it is handed, each pick copied into a folder of its own.
 Vector<std::string> pickableExtensions()
 {
-    return {"glb", "gltf", "hdr", "bin", "png", "jpg", "jpeg"};
+    return {
+        "glb", "gltf", "obj", "mtl", "blend", "hdr", "bin", "png", "jpg", "jpeg"};
 }
 
 struct ViewerFiles
@@ -148,8 +154,19 @@ struct ViewerFiles
     std::optional<FilePath> model;
     std::optional<FilePath> environment;
 
+    // A folder (or file) to watch in place of `model`: the live-link folder.
+    std::optional<FilePath> watch;
+    FilePath blender;
+
     bool empty() const { return !model && !environment; }
 };
+
+LiveModelOptions liveOptionsFor(const ViewerFiles& files)
+{
+    auto options = LiveModelOptions {};
+    options.blend.blender.explicitPath = files.blender;
+    return options;
+}
 
 ViewerFiles sortFiles(const Vector<FilePath>& files)
 {
@@ -189,6 +206,7 @@ bool isNearColor(const Graphics::Color& actual,
 struct ViewerView final : GPU::GPUView
 {
     explicit ViewerView(const ViewerFiles& initialFiles = {}, int samples = 4)
+        : live(liveOptionsFor(initialFiles))
     {
         setSampleCount(1);
         options.sampleCount = samples;
@@ -196,22 +214,76 @@ struct ViewerView final : GPU::GPUView
         setGrabsFocusOnMouseDown(true);
         setAcceptsFileDrops(true);
 
-        if (!initialFiles.model || !loadModelFile(*initialFiles.model))
-            loadModel(makeFallbackCube());
+        live.onUpdate = [this](const LiveModelUpdate& update)
+        { modelUpdated(update); };
+        live.onError = [this](const std::string& error) { reportError(error); };
+
+        if (initialFiles.watch)
+            watch(*initialFiles.watch);
+        else if (initialFiles.model)
+            openModelFile(*initialFiles.model);
+
+        if (live.getShownPath().empty())
+            showModel(makeFallbackCube(), false);
 
         if (initialFiles.environment)
             loadEnvironmentFile(*initialFiles.environment);
     }
 
-    void loadModel(const Model& modelToShow)
+    void showModel(const Model& modelToShow, bool keepCamera)
     {
+        auto clip = keepCamera && player ? player->getClip() : 0;
+
         model = modelToShow;
         gpuModel = GpuModel::upload(model);
         player.emplace(model);
-        playClip(0);
-        camera.frame(gpuModel.bounds);
+        playClip(clip);
+
+        if (!keepCamera)
+            camera.frame(gpuModel.bounds);
+
         setContinuous(!model.animations.empty());
         repaint();
+    }
+
+    // A reload keeps the camera (and the clip), so an edit saved in Blender
+    // shows up where the user was looking.
+    void modelUpdated(const LiveModelUpdate& update)
+    {
+        showModel(update.model, update.reloaded);
+
+        if (update.reloaded)
+            ++reloadCount;
+
+        Console::print(Strings::format("Viewer: {} {}",
+                                       update.reloaded ? "reloaded" : "showing",
+                                       update.path.str()));
+
+        if (auto* window = getWindow())
+            window->setTitle(Strings::format("Blender Model Viewer - {}",
+                                             update.path.fileName()));
+    }
+
+    void reportError(const std::string& error)
+    {
+        ++errorCount;
+        Console::print(Strings::format("Viewer: failed to load {}", error));
+    }
+
+    void watch(const FilePath& fileOrFolder)
+    {
+        live.open(fileOrFolder);
+        Console::print(Strings::format("Viewer: watching {}", fileOrFolder.str()));
+    }
+
+    // The file is watched from then on: saving it again reloads it.
+    void openModelFile(const FilePath& path)
+    {
+        live.open(path);
+
+        if (live.isConverting())
+            Console::print(Strings::format("Viewer: exporting {} through Blender",
+                                           path.fileName()));
     }
 
     void playClip(int clip)
@@ -260,7 +332,7 @@ struct ViewerView final : GPU::GPUView
     void loadFiles(const ViewerFiles& files)
     {
         if (files.model)
-            loadModelFile(*files.model);
+            openModelFile(*files.model);
 
         if (files.environment)
             loadEnvironmentFile(*files.environment);
@@ -284,31 +356,11 @@ struct ViewerView final : GPU::GPUView
         return true;
     }
 
-    bool loadModelFile(const FilePath& path)
-    {
-        auto result = importGltf(path);
-
-        if (!result.model)
-        {
-            Console::print(Strings::format(
-                "Viewer: failed to load {}: {}", path.str(), result.error));
-            return false;
-        }
-
-        loadModel(*result.model);
-
-        if (auto* window = getWindow())
-            window->setTitle(
-                Strings::format("Blender Model Viewer - {}", path.fileName()));
-
-        return true;
-    }
-
     void openFilePicker()
     {
         auto pickerOptions = Apps::FilePickerOptions {};
         pickerOptions.allowedExtensions = pickableExtensions();
-        pickerOptions.title = "Open glTF Model or HDR Environment";
+        pickerOptions.title = "Open glTF, OBJ or .blend Model or HDR Environment";
         pickerOptions.allowMultiple = true;
 
         Apps::chooseFilesAsync(pickerOptions,
@@ -453,6 +505,9 @@ struct ViewerView final : GPU::GPUView
     OrbitCamera camera;
     RenderOptions options;
     Renderer renderer;
+    LiveModel live;
+    int reloadCount = 0;
+    int errorCount = 0;
 };
 
 // The share of the image that is not the background: the model's coverage.
@@ -519,22 +574,255 @@ int runCheck(const ViewerFiles& files)
 
     return passed ? 0 : 1;
 }
+
+bool sameCamera(const OrbitCamera& a, const OrbitCamera& b)
+{
+    return a.target == b.target && a.yaw == b.yaw && a.pitch == b.pitch
+           && a.distance == b.distance;
+}
+
+bool showsModel(const Model& shown, const Model& expected)
+{
+    return shown.meshes.size() == expected.meshes.size()
+           && shown.materials.size() == expected.materials.size()
+           && shown.bounds == expected.bounds;
+}
+
+// Hot reload, headless: the Viewer shows a copy of `first`, the camera is
+// moved, then the copy is overwritten with `second`, half of it first. The
+// half-written file must leave the model and camera alone, and the complete
+// one must replace the model within two seconds with the camera untouched.
+int runCheckReload(const FilePath& first, const FilePath& second)
+{
+    constexpr auto maximumLatencyMs = 2000.0;
+    constexpr auto minimumLitFraction = 0.02f;
+
+    if (!GPU::Device::shared().isValid())
+    {
+        Console::print("Viewer --check-reload: no GPU device");
+        return 1;
+    }
+
+    auto expected = importModel(second);
+
+    if (!expected.model)
+    {
+        Console::print(Strings::format("Viewer --check-reload: {}", expected.error));
+        return 1;
+    }
+
+    auto folder = eacp::TemporaryFile {};
+    Files::createDirectories(folder.path());
+    auto shown = folder.path() / ("live" + first.extension());
+    Files::copyFile(first, shown);
+
+    auto files = ViewerFiles {};
+    files.model = shown;
+    auto view = ViewerView {files, 1};
+    view.options.showSky = false;
+    view.setBounds({0.f, 0.f, 256.f, 256.f});
+
+    if (view.live.getShownPath() != shown)
+    {
+        Console::print("Viewer --check-reload: the first model did not load");
+        return 1;
+    }
+
+    view.camera.orbit(60.f, -25.f);
+    view.camera.dolly(0.8f);
+    view.camera.pan(12.f, -7.f, 256.f);
+    auto cameraBefore = view.camera;
+
+    auto bytes = Files::readFile(second);
+    Files::writeFile(shown, std::string_view {bytes}.substr(0, bytes.size() / 2));
+
+    auto partialSeen = Threads::runEventLoopUntil(
+        [&] { return view.errorCount > 0 || view.reloadCount > 0; },
+        Time::MS {5000});
+    auto partialIgnored = partialSeen && view.errorCount > 0 && view.reloadCount == 0
+                          && sameCamera(view.camera, cameraBefore);
+
+    auto sinceWrite = Time::Stopwatch {};
+    Files::writeFile(shown, bytes);
+    auto reloaded = Threads::runEventLoopUntil([&] { return view.reloadCount > 0; },
+                                               Time::MS {5000});
+    auto latencyMs = sinceWrite.elapsedMilliseconds();
+
+    auto cameraKept = sameCamera(view.camera, cameraBefore);
+    auto modelReplaced = showsModel(view.model, *expected.model);
+
+    view.camera.frame(view.gpuModel.bounds);
+    auto image = view.renderToImage(1.f);
+    auto coverage = image.isValid()
+                        ? litFraction(image, displayedBackground(view.options))
+                        : 0.f;
+
+    auto passed = partialIgnored && reloaded && latencyMs < maximumLatencyMs
+                  && cameraKept && modelReplaced && coverage >= minimumLitFraction;
+
+    Console::print(Strings::format(
+        "Viewer --check-reload: partial write ignored={} reloaded={} in {:.0f} ms "
+        "camera kept={} model replaced={} lit={:.1f}% [{}]",
+        partialIgnored,
+        reloaded,
+        latencyMs,
+        cameraKept,
+        modelReplaced,
+        coverage * 100.f,
+        passed ? "PASS" : "FAIL"));
+
+    return passed ? 0 : 1;
+}
+
+double epochMilliseconds()
+{
+    using Milliseconds = std::chrono::duration<double, std::milli>;
+    return Milliseconds {std::chrono::system_clock::now().time_since_epoch()}
+        .count();
+}
+
+// Live link, headless: watches `folder` while something else (Blender with
+// the eacp_live_link add-on, driven by Tools/blender/measure_live_link.py)
+// exports into it. The first model shown frames the camera, which is then
+// moved; each of the next `reloads` exports must reload in place with the
+// camera untouched and no failed import (the add-on renames finished files
+// into place). Every update prints its wall-clock time, in milliseconds since
+// the epoch, so the driver can subtract the time it saved at.
+int runCheckLiveLink(const FilePath& folder, int reloads)
+{
+    constexpr auto minimumLitFraction = 0.02f;
+    constexpr auto timeout = Time::MS {120000};
+
+    if (!GPU::Device::shared().isValid())
+    {
+        Console::print("Viewer --check-live-link: no GPU device");
+        return 1;
+    }
+
+    auto files = ViewerFiles {};
+    files.watch = folder;
+    auto view = ViewerView {files, 1};
+    view.options.showSky = false;
+    view.setBounds({0.f, 0.f, 256.f, 256.f});
+
+    auto updates = 0;
+    auto camerasKept = true;
+    auto cameraBefore = std::optional<OrbitCamera> {};
+
+    view.live.onUpdate = [&](const LiveModelUpdate& update)
+    {
+        auto at = epochMilliseconds();
+        view.modelUpdated(update);
+        ++updates;
+
+        auto kept = update.reloaded && cameraBefore
+                    && sameCamera(view.camera, *cameraBefore);
+
+        if (update.reloaded && !kept)
+            camerasKept = false;
+
+        Console::print(Strings::format(
+            "Viewer --check-live-link: update {} {} at {:.1f} camera kept={}",
+            updates,
+            update.reloaded ? "reloaded" : "showing",
+            at,
+            kept));
+
+        if (!cameraBefore)
+        {
+            view.camera.orbit(60.f, -25.f);
+            view.camera.dolly(0.8f);
+            cameraBefore = view.camera;
+        }
+    };
+
+    Console::print(Strings::format(
+        "Viewer --check-live-link: ready, expecting {} reloads", reloads));
+
+    auto finished = Threads::runEventLoopUntil(
+        [&] { return view.reloadCount >= reloads || view.errorCount > 0; }, timeout);
+
+    auto image = view.renderToImage(1.f);
+    auto coverage = image.isValid()
+                        ? litFraction(image, displayedBackground(view.options))
+                        : 0.f;
+
+    auto passed = finished && view.reloadCount == reloads && view.errorCount == 0
+                  && camerasKept && coverage >= minimumLitFraction;
+
+    Console::print(Strings::format(
+        "Viewer --check-live-link: {} updates, {} reloads, {} failed imports, "
+        "camera kept={} lit={:.1f}% [{}]",
+        updates,
+        view.reloadCount,
+        view.errorCount,
+        camerasKept,
+        coverage * 100.f,
+        passed ? "PASS" : "FAIL"));
+
+    return passed ? 0 : 1;
+}
 } // namespace ViewerDemo
 
 int main(int argc, char** argv)
 {
     auto checkOnly = false;
+    auto checkReload = false;
+    auto liveLink = false;
+    auto checkLiveLinkReloads = 0;
+    auto watch = eacp::FilePath {};
+    auto blender = eacp::FilePath {};
     auto paths = eacp::Vector<eacp::FilePath> {};
 
     auto cli = eacp::Args::Parser {"Viewer", "Interactive glTF 2.0 model viewer."};
     cli.flag("--check", checkOnly, "render headlessly and verify output, no window");
+    cli.flag("--check-reload",
+             checkReload,
+             "headless hot-reload check: overwrite a copy of the first model "
+             "with the second");
+    cli.flag("--live-link",
+             liveLink,
+             "watch the eacp_live_link add-on's default export folder");
+    cli.option("--check-live-link",
+               checkLiveLinkReloads,
+               "headless live-link check: watch the live-link (or --watch) "
+               "folder until this many exports have reloaded in place");
+    cli.option("--watch", watch, "a folder (or model file) to watch and reload");
+    cli.option("--blender",
+               blender,
+               "the Blender executable for opening .blend files "
+               "(default: BLENDER_SUPPORT_BLENDER, PATH, standard installs)");
     cli.positional(
-        paths, "files", "optional .glb or .gltf model and .hdr environment to open");
+        paths,
+        "files",
+        "optional .glb, .gltf, .obj or .blend model and .hdr environment");
 
     if (auto code = cli.exitCodeFor(cli.parse(argc, argv)))
         return *code;
 
+    if (checkReload)
+    {
+        if (paths.size() != 2)
+        {
+            eacp::Console::print("Viewer --check-reload needs two model files");
+            return 1;
+        }
+
+        return ViewerDemo::runCheckReload(paths[0], paths[1]);
+    }
+
     auto files = ViewerDemo::sortFiles(paths);
+    files.blender = blender;
+
+    if (liveLink)
+        files.watch = BlenderSupport::defaultLiveLinkFolder();
+    else if (!watch.empty())
+        files.watch = watch;
+
+    if (checkLiveLinkReloads > 0)
+        return ViewerDemo::runCheckLiveLink(
+            files.watch.value_or(BlenderSupport::defaultLiveLinkFolder()),
+            checkLiveLinkReloads);
 
     if (checkOnly)
         return ViewerDemo::runCheck(files);

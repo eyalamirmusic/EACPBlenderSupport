@@ -1,4 +1,6 @@
 import argparse
+import json
+import struct
 import sys
 from pathlib import Path
 
@@ -44,6 +46,34 @@ def export_glb(output_path: Path, selected_only: bool) -> None:
         export_animations=True,
         export_morph=True,
         use_selection=selected_only,
+    )
+    record_blender_version(resolved)
+
+
+def record_blender_version(glb_path: Path) -> None:
+    # The exporter's defaults drift between Blender versions, so every .glb
+    # says which Blender wrote it: asset.extras.blenderVersion.
+    data = glb_path.read_bytes()
+    magic, version, _ = struct.unpack_from("<4sII", data, 0)
+    json_length, json_type = struct.unpack_from("<I4s", data, 12)
+
+    if magic != b"glTF" or json_type != b"JSON":
+        raise RuntimeError(f"{glb_path} is not a binary glTF file")
+
+    document = json.loads(data[20 : 20 + json_length])
+    extras = document["asset"].setdefault("extras", {})
+    extras["blenderVersion"] = bpy.app.version_string
+
+    chunk = json.dumps(document, separators=(",", ":")).encode()
+    chunk += b" " * (-len(chunk) % 4)
+    rest = data[20 + json_length :]
+    total = 12 + 8 + len(chunk) + len(rest)
+
+    glb_path.write_bytes(
+        struct.pack("<4sII", magic, version, total)
+        + struct.pack("<I4s", len(chunk), b"JSON")
+        + chunk
+        + rest
     )
 
 

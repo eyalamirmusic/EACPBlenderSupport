@@ -3,6 +3,7 @@
 #include <NanoTest/NanoTest.h>
 
 #include <cmath>
+#include <string>
 #include <string_view>
 
 #ifdef BLENDER_OWN_ASSET_DIRECTORY
@@ -289,5 +290,73 @@ auto tOwnLitRoom = test("OwnAssets/litRoom") = []
         auto towardsTable = normalize(Vec3 {0.5f, 0.8f, -1.5f} - later.eye);
         check(length(later.forward() - towardsTable) < 1e-3f);
     }
+};
+
+namespace
+{
+bool finiteBounds(const Bounds& bounds)
+{
+    for (auto value: {bounds.minimum.x,
+                      bounds.minimum.y,
+                      bounds.minimum.z,
+                      bounds.maximum.x,
+                      bounds.maximum.y,
+                      bounds.maximum.z})
+        if (!std::isfinite(value))
+            return false;
+
+    return !bounds.empty();
+}
+
+// The column is 2 units tall, so no pose reaches further than its length
+// plus the half width of its cross-section from the root.
+bool withinRigReach(const Bounds& bounds)
+{
+    constexpr auto reach = 2.3f;
+    return length(bounds.minimum) < reach && length(bounds.maximum) < reach
+           && bounds.minimum.y > -0.3f;
+}
+} // namespace
+
+// Made in Blender by Tools/blender/make_two_bone_rig.py: a 0.4 x 2 x 0.4
+// column skinned to "Lower" and "Upper", whose "Bend" action folds the upper
+// half 70 degrees at the middle joint and back.
+auto tOwnTwoBoneRig = test("OwnAssets/twoBoneRig") = []
+{
+    auto result = importGltf(ownAssetPath("TwoBoneRig.glb"));
+    check(result.model.has_value(), result.error);
+    if (!result.model)
+        return;
+
+    const auto& model = *result.model;
+    check(model.meshes.size() == 1);
+    check(model.skins.size() == 1);
+    check(model.animations.size() == 1);
+    if (model.skins.size() != 1 || model.animations.size() != 1)
+        return;
+
+    check(model.skins[0].joints.size() == 2);
+    check(model.skins[0].inverseBindMatrices.size() == 2);
+
+    const auto& bend = model.animations[0];
+    check(bend.name == "Bend");
+    auto duration = animationDuration(bend);
+    check(duration > 1.9f && duration < 2.1f, std::to_string(duration));
+
+    auto rest = posedBounds(model, restPose(model));
+    checkBounds(rest, {-0.2f, 0.f, -0.2f}, {0.2f, 2.f, 0.2f});
+
+    auto start = posedBounds(model, animatedPose(model, bend, 0.f));
+    auto middle = posedBounds(model, animatedPose(model, bend, duration * 0.5f));
+    auto end = posedBounds(model, animatedPose(model, bend, duration));
+
+    for (const auto& bounds: {start, middle, end})
+        check(finiteBounds(bounds) && withinRigReach(bounds));
+
+    check(start.maximum.y > 1.99f, "the clip starts upright");
+    check(middle.maximum.y < 1.7f, std::to_string(middle.maximum.y));
+    check(middle.maximum.z - middle.minimum.z > 0.8f,
+          "the upper bone folds forwards");
+    check(end.maximum.y > 1.99f, "and ends upright again");
 };
 #endif
