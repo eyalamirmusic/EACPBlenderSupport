@@ -85,6 +85,39 @@ struct GpuMaterial
     bool unlit = false;
 };
 
+// One EXT_mesh_gpu_instancing instance as the shaders read it per instance:
+// the columns of its matrix relative to the node, and of that matrix's
+// inverse transpose in xyz. The node's own matrices stay uniforms, so a node
+// that animates moves its instances without touching their buffer.
+struct GpuInstanceTransform
+{
+    Vec4 model0;
+    Vec4 model1;
+    Vec4 model2;
+    Vec4 model3;
+    Vec4 normal0;
+    Vec4 normal1;
+    Vec4 normal2;
+
+    static GpuInstanceTransform of(const Mat4& instanceMatrix);
+};
+
+// The per-instance vertex buffer slot of PbrShader and ShadowCasterShader.
+constexpr auto instanceBufferSlot = 1;
+
+// Instances of one node that share a handedness, so one instanced draw with
+// one front face draws them all.
+struct InstanceBatch
+{
+    // The batch's GpuInstanceTransforms: an index into
+    // GpuModel::instanceBuffers.
+    int transforms = -1;
+    Vector<Mat4> matrices;
+    bool mirrored = false;
+
+    int count() const;
+};
+
 struct DrawInstance
 {
     int nodeIndex = -1;
@@ -95,10 +128,10 @@ struct DrawInstance
     bool mirrored = false;
     Vector<float> morphWeights;
 
-    // One EXT_mesh_gpu_instancing instance's transform relative to its node
-    // (the identity otherwise): an instanced node becomes one draw instance
-    // per instance, each drawn at node world x instanceMatrix.
-    Mat4 instanceMatrix;
+    // An EXT_mesh_gpu_instancing node's instances relative to it, split into
+    // a batch of the instances that keep its handedness and one of those that
+    // mirror it; empty for a node drawn once.
+    Vector<InstanceBatch> instanceBatches;
 
     // For a skinned node, the joint palette of the file's rest pose relative
     // to this node (see ModelDeformation::skinPalettes), padded with
@@ -106,6 +139,8 @@ struct DrawInstance
     Vector<Mat4> restPalette;
 
     bool isSkinned() const;
+    bool isInstanced() const;
+    int instanceCount() const;
 };
 
 struct GpuModel
@@ -126,7 +161,25 @@ struct GpuModel
     // Bound to the joint and morph buffers of draws that read neither.
     std::optional<GPU::Buffer> fallbackStorageBuffer;
 
+    // Every InstanceBatch's transforms, and one identity GpuInstanceTransform
+    // bound to the instance slot of draws that are not instanced.
+    Vector<GPU::Buffer> instanceBuffers;
+    std::optional<GPU::Buffer> identityInstanceBuffer;
+
     static GpuModel upload(const Model& model);
     bool isValid() const;
 };
+
+// Points the program's instance slot at the batch's transforms, or at the
+// model's identity transform for a single draw (batch null).
+void setInstanceTransforms(GPU::ShaderProgram& program,
+                           const GpuModel& model,
+                           const InstanceBatch* batch);
+
+// Draws a primitive bound with its program's instances (see
+// setInstanceTransforms): instanced for a batch, a plain draw otherwise.
+void drawPrimitive(GPU::RenderPass& pass,
+                   GPU::ShaderProgram& program,
+                   const GpuPrimitive& primitive,
+                   const InstanceBatch* batch);
 } // namespace BlenderSupport::Render

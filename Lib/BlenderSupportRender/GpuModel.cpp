@@ -127,6 +127,13 @@ GPU::Buffer makeFallbackStorageBuffer(GPU::Device& device)
         identity.data(), sizeof(float) * 16, GPU::BufferUsage::Storage);
 }
 
+GPU::Buffer makeIdentityInstanceBuffer(GPU::Device& device)
+{
+    const auto identity = GpuInstanceTransform::of(Mat4 {});
+    return device.makeBuffer(
+        &identity, sizeof(GpuInstanceTransform), GPU::BufferUsage::Vertex);
+}
+
 void uploadLights(GPU::Device& device, const Model& model, GpuModel& result)
 {
     result.lights = gatherSceneLights(model);
@@ -451,43 +458,50 @@ Vector<float> defaultMorphWeights(const Node& node, const GpuMesh& mesh)
     return node.weights.empty() ? mesh.defaultWeights : node.weights;
 }
 
-void collectDrawInstances(const Model& model, GpuModel& result)
+Vector<InstanceBatch>
+    batchInstances(GPU::Device& device, const Node& node, GpuModel& result)
+{
+    auto batches = Vector<InstanceBatch> {};
+
+    if (node.instances.empty())
+        return batches;
+
+    auto kept = InstanceBatch {};
+    auto mirrored = InstanceBatch {};
+    mirrored.mirrored = true;
+
+    for (const auto& local: instanceMatrices(node))
+    {
+        auto& batch = local.linearDeterminant() < 0.f ? mirrored : kept;
+        batch.matrices.add(local);
+    }
+
+    for (auto* batch: {&kept, &mirrored})
+    {
+        if (batch->matrices.empty())
+            continue;
+
+        auto transforms = Vector<GpuInstanceTransform> {};
+        transforms.reserve(batch->matrices.size());
+
+        for (const auto& local: batch->matrices)
+            transforms.add(GpuInstanceTransform::of(local));
+
+        batch->transforms = static_cast<int>(result.instanceBuffers.size());
+        result.instanceBuffers.add(
+            device.makeBuffer(transforms, GPU::BufferUsage::Vertex));
+        batches.add(std::move(*batch));
+    }
+
+    return batches;
+}
+
+void collectDrawInstances(GPU::Device& device, const Model& model, GpuModel& result)
 {
     auto restWorlds = worldMatrices(model);
 
-    auto addInstance = [&](int nodeIndex, const Mat4& nodeWorld, const Mat4& local)
-    {
-        const auto& node = model.nodes[nodeIndex];
-        auto meshIndex = node.meshIndex;
-        const auto& mesh = result.meshes[meshIndex];
-        auto worldMatrix = nodeWorld * local;
-        auto det = worldMatrix.linearDeterminant();
-        auto instance = DrawInstance {};
-        instance.nodeIndex = nodeIndex;
-        instance.meshIndex = meshIndex;
-        instance.skinIndex = node.skinIndex;
-        instance.worldMatrix = worldMatrix;
-        instance.normalMatrix = safeNormalMatrix(worldMatrix, det);
-        instance.mirrored = det < 0.f;
-        instance.morphWeights = defaultMorphWeights(node, mesh);
-        instance.instanceMatrix = local;
-
-        if (node.skinIndex >= 0 && node.skinIndex < model.skins.size())
-        {
-            instance.restPalette = restPaletteOf(model, restWorlds, mesh, nodeIndex);
-            result.bounds.include(
-                skinnedBounds(mesh, worldMatrix, instance.restPalette));
-        }
-        else
-        {
-            result.bounds.include(mesh.bounds.transformed(worldMatrix));
-        }
-
-        result.instances.add(std::move(instance));
-    };
-
-    // Instances are expanded into separate draws: GPU instancing needs per-
-    // instance inputs in PbrShader.
+    // An instanced node is one draw instance whose batches carry its
+    // instances, drawn by instanced draws.
     auto addNode = [&](int nodeIndex, const Mat4& nodeWorld)
     {
         const auto& node = model.nodes[nodeIndex];
@@ -495,8 +509,32 @@ void collectDrawInstances(const Model& model, GpuModel& result)
         if (node.meshIndex < 0 || node.meshIndex >= result.meshes.size())
             return;
 
+        const auto& mesh = result.meshes[node.meshIndex];
+        auto det = nodeWorld.linearDeterminant();
+        auto instance = DrawInstance {};
+        instance.nodeIndex = nodeIndex;
+        instance.meshIndex = node.meshIndex;
+        instance.skinIndex = node.skinIndex;
+        instance.worldMatrix = nodeWorld;
+        instance.normalMatrix = safeNormalMatrix(nodeWorld, det);
+        instance.mirrored = det < 0.f;
+        instance.morphWeights = defaultMorphWeights(node, mesh);
+        instance.instanceBatches = batchInstances(device, node, result);
+
+        auto skinned = node.skinIndex >= 0 && node.skinIndex < model.skins.size();
+
+        if (skinned)
+            instance.restPalette = restPaletteOf(model, restWorlds, mesh, nodeIndex);
+
         for (const auto& local: instanceMatrices(node))
-            addInstance(nodeIndex, nodeWorld, local);
+        {
+            auto worldMatrix = nodeWorld * local;
+            result.bounds.include(
+                skinned ? skinnedBounds(mesh, worldMatrix, instance.restPalette)
+                        : mesh.bounds.transformed(worldMatrix));
+        }
+
+        result.instances.add(std::move(instance));
     };
 
     visitSceneNodes(model, addNode);
@@ -507,7 +545,7 @@ void collectDrawInstances(const Model& model, GpuModel& result)
         {
             auto instance = DrawInstance {};
             instance.meshIndex = i;
-            result.instances.add(instance);
+            result.instances.add(std::move(instance));
             result.bounds.include(result.meshes[i].bounds);
         }
     }
@@ -533,9 +571,10 @@ GpuModel GpuModel::upload(const Model& model)
     uploadTextures(device, model, result);
     convertMaterials(model, result);
     uploadMeshes(device, model, result);
-    collectDrawInstances(model, result);
+    collectDrawInstances(device, model, result);
     uploadLights(device, model, result);
     result.fallbackStorageBuffer.emplace(makeFallbackStorageBuffer(device));
+    result.identityInstanceBuffer.emplace(makeIdentityInstanceBuffer(device));
 
     return result;
 }
@@ -546,12 +585,90 @@ bool GpuModel::isValid() const
            && fallbackWhiteCube.has_value() && fallbackWhiteCube->isValid()
            && lightBuffer.has_value() && lightBuffer->isValid()
            && fallbackStorageBuffer.has_value() && fallbackStorageBuffer->isValid()
+           && identityInstanceBuffer.has_value() && identityInstanceBuffer->isValid()
            && defaultSampler.isValid();
+}
+
+GpuInstanceTransform GpuInstanceTransform::of(const Mat4& instanceMatrix)
+{
+    auto normal =
+        safeNormalMatrix(instanceMatrix, instanceMatrix.linearDeterminant());
+    return {instanceMatrix.column(0),
+            instanceMatrix.column(1),
+            instanceMatrix.column(2),
+            instanceMatrix.column(3),
+            normal.column(0),
+            normal.column(1),
+            normal.column(2)};
+}
+
+void setInstanceTransforms(GPU::ShaderProgram& program,
+                           const GpuModel& model,
+                           const InstanceBatch* batch)
+{
+    if (batch != nullptr && batch->transforms >= 0
+        && batch->transforms < model.instanceBuffers.size())
+        program.setInstanceBuffer(instanceBufferSlot,
+                                  model.instanceBuffers[batch->transforms],
+                                  batch->count());
+    else
+        program.setInstanceBuffer(
+            instanceBufferSlot, *model.identityInstanceBuffer, 1);
+}
+
+void drawPrimitive(GPU::RenderPass& pass,
+                   GPU::ShaderProgram& program,
+                   const GpuPrimitive& primitive,
+                   const InstanceBatch* batch)
+{
+    program.bindInstances(pass);
+
+    auto indexed = primitive.indexCount > 0 && primitive.indexBuffer.has_value()
+                   && primitive.indexBuffer->isValid();
+
+    if (batch == nullptr)
+    {
+        if (indexed)
+            pass.drawIndexed(
+                *primitive.indexBuffer, primitive.indexCount, primitive.indexFormat);
+        else
+            pass.draw(primitive.vertexCount);
+
+        return;
+    }
+
+    if (indexed)
+        pass.drawIndexedInstanced(*primitive.indexBuffer,
+                                  primitive.indexCount,
+                                  batch->count(),
+                                  primitive.indexFormat);
+    else
+        pass.drawInstanced(primitive.vertexCount, batch->count());
+}
+
+int InstanceBatch::count() const
+{
+    return static_cast<int>(matrices.size());
 }
 
 bool DrawInstance::isSkinned() const
 {
     return skinIndex >= 0 && !restPalette.empty();
+}
+
+bool DrawInstance::isInstanced() const
+{
+    return !instanceBatches.empty();
+}
+
+int DrawInstance::instanceCount() const
+{
+    auto count = 0;
+
+    for (const auto& batch: instanceBatches)
+        count += batch.count();
+
+    return std::max(count, 1);
 }
 
 bool GpuPrimitive::hasMorphTargets() const

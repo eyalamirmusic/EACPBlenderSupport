@@ -27,6 +27,9 @@ struct DrawItem
     InstancePose pose;
     bool skinned = false;
     float viewDistance = 0.f;
+
+    // The instances one instanced draw puts at pose; null for a single draw.
+    const InstanceBatch* batch = nullptr;
 };
 
 struct StreamedPalette
@@ -43,19 +46,19 @@ InstancePose restPoseOf(const DrawInstance& instance)
     return {instance.worldMatrix, instance.normalMatrix, instance.mirrored};
 }
 
-InstancePose poseOf(const DrawInstance& instance,
-                    const ModelDeformation& deformation)
+InstancePose poseAt(const Mat4& world)
 {
-    const auto* animated = deformation.nodeWorldMatrix(instance.nodeIndex);
-
-    if (animated == nullptr)
-        return restPoseOf(instance);
-
-    auto world = *animated * instance.instanceMatrix;
     auto det = world.linearDeterminant();
     auto normalMatrix =
         std::abs(det) < 1e-8f ? Mat4 {} : world.inverted().transposed();
     return {world, normalMatrix, det < 0.f};
+}
+
+InstancePose poseOf(const DrawInstance& instance,
+                    const ModelDeformation& deformation)
+{
+    const auto* animated = deformation.nodeWorldMatrix(instance.nodeIndex);
+    return animated == nullptr ? restPoseOf(instance) : poseAt(*animated);
 }
 
 bool isSkinnedDraw(const DrawInstance& instance, const GpuPrimitive& primitive)
@@ -135,6 +138,19 @@ float viewDistanceOf(const Mat4& worldMatrix,
     return -transformPoint(viewMatrix, worldCentre).z;
 }
 
+// Blended primitives are sorted back to front one instance at a time, which
+// one instanced draw cannot do, so an instanced node's blended primitives are
+// drawn once per instance, each at its own world matrix.
+template <typename AddDraw>
+void addPerInstanceDraws(const DrawInstance& instance,
+                         const InstancePose& nodePose,
+                         AddDraw&& add)
+{
+    for (const auto& batch: instance.instanceBatches)
+        for (const auto& local: batch.matrices)
+            add(poseAt(nodePose.worldMatrix * local), nullptr);
+}
+
 DrawLists collectDrawLists(const GpuModel& model,
                            const Mat4& viewMatrix,
                            const GpuMaterial& fallbackMaterial,
@@ -162,15 +178,29 @@ DrawLists collectDrawLists(const GpuModel& model,
             auto skinned = isSkinnedDraw(instance, primitive);
             auto palette = skinned ? deformation.skinPalette(instance.nodeIndex)
                                    : Span<const Mat4> {};
-            auto distance = viewDistanceOf(
-                instancePose.worldMatrix, mesh, primitive, palette, viewMatrix);
-            auto item = DrawItem {
-                &instance, &primitive, &material, instancePose, skinned, distance};
+            auto blended = material.alphaMode == AlphaMode::Blend;
 
-            if (material.alphaMode == AlphaMode::Blend)
-                lists.blended.add(item);
+            auto add = [&](const InstancePose& pose, const InstanceBatch* batch)
+            {
+                auto distance = viewDistanceOf(
+                    pose.worldMatrix, mesh, primitive, palette, viewMatrix);
+                auto item = DrawItem {&instance,
+                                      &primitive,
+                                      &material,
+                                      pose,
+                                      skinned,
+                                      distance,
+                                      batch};
+                (blended ? lists.blended : lists.opaque).add(item);
+            };
+
+            if (!instance.isInstanced())
+                add(instancePose, nullptr);
+            else if (blended)
+                addPerInstanceDraws(instance, instancePose, add);
             else
-                lists.opaque.add(item);
+                for (const auto& batch: instance.instanceBatches)
+                    add(instancePose, &batch);
         }
     }
 
@@ -259,6 +289,11 @@ int Renderer::hdrSampleCount() const
 const ShadowFrame& Renderer::shadowFrame() const
 {
     return shadowMaps.lastFrame();
+}
+
+const SceneDraws& Renderer::lastSceneDraws() const
+{
+    return sceneDraws;
 }
 
 PbrShader& Renderer::shaderFor(const PipelineKey& key)
@@ -375,7 +410,15 @@ Vector<ShadowCaster> Renderer::shadowCasters(const GpuModel& model,
             caster.jointPalette =
                 isSkinnedDraw(instance, primitive) ? palette : std::nullopt;
             caster.morphWeights = morphWeightsFor(instance, deformation);
-            casters.add(caster);
+
+            if (!instance.isInstanced())
+                casters.add(caster);
+
+            for (const auto& batch: instance.instanceBatches)
+            {
+                caster.instances = &batch;
+                casters.add(caster);
+            }
         }
     }
 
@@ -504,6 +547,7 @@ void Renderer::drawScene(GPU::RenderPass& pass,
 
     const auto fallbackMaterial = GpuMaterial {};
     auto lists = collectDrawLists(model, viewMatrix, fallbackMaterial, deformation);
+    sceneDraws = {};
 
     auto palettes = Vector<StreamedPalette> {};
     palettes.resize(model.instances.size(), StreamedPalette {});
@@ -533,7 +577,8 @@ void Renderer::drawScene(GPU::RenderPass& pass,
             const auto& material = *item.material;
             const auto* palette = item.skinned ? &paletteFor(instance) : nullptr;
             auto paletteMirrored = palette != nullptr && palette->mirrored;
-            auto mirrored = item.pose.mirrored != paletteMirrored;
+            auto batchMirrored = item.batch != nullptr && item.batch->mirrored;
+            auto mirrored = (item.pose.mirrored != paletteMirrored) != batchMirrored;
 
             auto isBlend = material.alphaMode == AlphaMode::Blend;
 
@@ -553,6 +598,7 @@ void Renderer::drawScene(GPU::RenderPass& pass,
             key.features.skinning = item.skinned;
             key.features.morphTargets = primitive.hasMorphTargets();
             key.features.shadows = drawsShadows && !key.features.unlit;
+            key.features.instances = item.batch != nullptr;
 
             auto& shader = shaderFor(key);
             shader.modelMatrix = item.pose.worldMatrix;
@@ -571,20 +617,12 @@ void Renderer::drawScene(GPU::RenderPass& pass,
             bindLights(shader, model);
             bindEnvironment(shader, model, environmentForDraws);
             shadowMaps.bind(shader, model);
+            setInstanceTransforms(shader, model, item.batch);
 
             pass.bind(shader, *primitive.vertexBuffer);
-
-            if (primitive.indexCount > 0 && primitive.indexBuffer.has_value()
-                && primitive.indexBuffer->isValid())
-            {
-                pass.drawIndexed(*primitive.indexBuffer,
-                                 primitive.indexCount,
-                                 primitive.indexFormat);
-            }
-            else
-            {
-                pass.draw(primitive.vertexCount);
-            }
+            drawPrimitive(pass, shader, primitive, item.batch);
+            ++sceneDraws.draws;
+            sceneDraws.instances += item.batch != nullptr ? item.batch->count() : 1;
         }
     };
 

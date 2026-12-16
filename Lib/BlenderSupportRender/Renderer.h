@@ -54,6 +54,15 @@ struct RenderOptions
     ShadowSettings shadows;
 };
 
+// The scene pass's draw calls and the instances they drew: an instanced node
+// costs one draw per primitive per handedness, except for blended primitives,
+// which draw once per instance so they can be sorted.
+struct SceneDraws
+{
+    int draws = 0;
+    int instances = 0;
+};
+
 // The display colour the clear colour ends up as after exposure, the
 // tonemapper and the sRGB encode.
 Graphics::Color displayedBackground(const RenderOptions& options);
@@ -116,6 +125,9 @@ struct Renderer
 
     // What the last render() drew into the shadow maps.
     const ShadowFrame& shadowFrame() const;
+
+    // What the last drawScene() submitted.
+    const SceneDraws& lastSceneDraws() const;
 
 private:
     struct PipelineKey
@@ -180,5 +192,6 @@ private:
     SkyRenderer sky;
     OwningPointer<GPU::StreamingBuffers> jointPalettes;
     ShadowRenderer shadowMaps;
+    SceneDraws sceneDraws;
 };
 } // namespace BlenderSupport::Render

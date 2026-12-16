@@ -4,6 +4,7 @@
 #include "../Environment/ShIrradiance.h"
 #include "../GpuModel.h"
 #include "../Shadows/ShadowLayout.h"
+#include "InstanceTransform.h"
 
 #include <eacp/GPU/GPU.h>
 
@@ -235,6 +236,9 @@ struct PbrShader final : GPU::ShaderProgram
         auto colour = vertexInput(&GpuVertex::colour);
         auto joints = vertexInput(&GpuVertex::joints);
         auto jointWeights = vertexInput(&GpuVertex::weights);
+        auto instance = pullInstanceTransform(
+            overrideConstant<Bool>("hasInstances", false),
+            [this](auto field) { return instanceInput(field, instanceBufferSlot); });
 
         auto morphTargetCount = toUInt(materialParameters[3].x());
         auto morphDelta = [&](int slot, unsigned attribute)
@@ -284,16 +288,18 @@ struct PbrShader final : GPU::ShaderProgram
             select(hasSkinning, skinDirection(morphedTangent), morphedTangent),
             restTangent.w());
 
-        auto worldPosition = modelMatrix * float4(position, 1.f);
+        auto worldPosition = modelMatrix * float4(instance.point(position), 1.f);
         setPosition(viewProjection * worldPosition);
 
         auto localBitangent = cross(normal, tangent.xyz()) * tangent.w();
 
         auto fragPosition = varying(worldPosition.xyz());
-        auto fragNormal = varying((normalMatrix * float4(normal, 0.f)).xyz());
-        auto fragTangent = varying((modelMatrix * float4(tangent.xyz(), 0.f)).xyz());
-        auto fragBitangent =
-            varying((modelMatrix * float4(localBitangent, 0.f)).xyz());
+        auto fragNormal =
+            varying((normalMatrix * float4(instance.normal(normal), 0.f)).xyz());
+        auto fragTangent = varying(
+            (modelMatrix * float4(instance.direction(tangent.xyz()), 0.f)).xyz());
+        auto fragBitangent = varying(
+            (modelMatrix * float4(instance.direction(localBitangent), 0.f)).xyz());
         auto fragUv0 = varying(uv0);
         auto fragUv1 = varying(uv1);
         auto fragColour = varying(colour);

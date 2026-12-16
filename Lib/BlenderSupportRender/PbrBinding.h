@@ -25,6 +25,7 @@ struct PbrFeatures
     bool skinning = false;
     bool morphTargets = false;
     bool shadows = false;
+    bool instances = false;
 
     bool operator==(const PbrFeatures&) const = default;
 
