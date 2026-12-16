@@ -19,24 +19,43 @@ struct GpuVertex
     Vec2 uv0;
     Vec2 uv1;
     Vec4 colour {1.f, 1.f, 1.f, 1.f};
+    GPU::UInt16x4 joints;
+    Vec4 weights;
+};
+
+// One morph target's deltas for one vertex, as PbrShader reads them: record
+// (vertex x targetCount + target) x 3 + k of the primitive's delta buffer is
+// the position (k = 0), normal (1) and tangent (2) delta in xyz.
+struct GpuMorphDelta
+{
+    Vec4 position;
+    Vec4 normal;
+    Vec4 tangent;
 };
 
 struct GpuPrimitive
 {
     std::optional<GPU::Buffer> vertexBuffer;
     std::optional<GPU::Buffer> indexBuffer;
+    std::optional<GPU::Buffer> morphDeltaBuffer;
     int vertexCount = 0;
     int indexCount = 0;
     GPU::IndexFormat indexFormat = GPU::IndexFormat::UInt32;
     GPU::PrimitiveTopology topology = GPU::PrimitiveTopology::Triangles;
     int materialIndex = -1;
     Bounds bounds;
+    bool skinned = false;
+    int jointCount = 0;
+    int morphTargetCount = 0;
+
+    bool hasMorphTargets() const;
 };
 
 struct GpuMesh
 {
     Vector<GpuPrimitive> primitives;
     Bounds bounds;
+    Vector<float> defaultWeights;
 };
 
 struct GpuTextureSlot
@@ -68,10 +87,20 @@ struct GpuMaterial
 
 struct DrawInstance
 {
+    int nodeIndex = -1;
     int meshIndex = -1;
+    int skinIndex = -1;
     Mat4 worldMatrix;
     Mat4 normalMatrix;
     bool mirrored = false;
+    Vector<float> morphWeights;
+
+    // For a skinned node, the joint palette of the file's rest pose relative
+    // to this node (see ModelDeformation::skinPalettes), padded with
+    // identities to cover every joint index its primitives use.
+    Vector<Mat4> restPalette;
+
+    bool isSkinned() const;
 };
 
 struct GpuModel
@@ -88,6 +117,9 @@ struct GpuModel
     Vector<PunctualLight> lights;
     std::optional<GPU::Buffer> lightBuffer;
     bool usesDefaultLightRig = false;
+
+    // Bound to the joint and morph buffers of draws that read neither.
+    std::optional<GPU::Buffer> fallbackStorageBuffer;
 
     static GpuModel upload(const Model& model);
     bool isValid() const;

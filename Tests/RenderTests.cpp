@@ -28,11 +28,18 @@ struct ModelRenderView final : GPUView
         , camera(cameraToUse)
         , options(optionsToUse)
     {
+        setSampleCount(1);
     }
 
     void render(Frame& frame) override
     {
         renderer.render(frame, gpuModel, camera, options);
+    }
+
+    void useTargetSamples(int samples)
+    {
+        setSampleCount(samples);
+        options.targetSampleCount = sampleCount();
     }
 
     Image renderAt(int size)
@@ -174,6 +181,18 @@ RenderOptions linearReadbackOptions()
 eacp::Graphics::Color centrePixel(const Image& image)
 {
     return image.at(image.width() / 2, image.height() / 2);
+}
+
+int opaquePixelCount(const Image& image)
+{
+    auto count = 0;
+
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            if (std::lround(image.at(x, y).a * 255.f) == 255)
+                ++count;
+
+    return count;
 }
 
 Vec3 linearOf(const eacp::Graphics::Color& pixel)
@@ -554,6 +573,35 @@ auto tHdrTargetFollowsResize = test("Render/HdrTargetFollowsResize") = []
 
     check(!isBackground(centrePixel(large), view.options));
     check(isBackground(large.at(157, 157), view.options));
+};
+
+auto tReadbackIsOpaque =
+    test("Render/ReadbackIsOpaqueForEveryTargetSampleCount") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto model = loadOwnAsset("CheckerCube.glb");
+    if (!model)
+        return;
+
+    auto camera = OrbitCamera {};
+    camera.frame(model->bounds);
+
+    for (auto samples: {1, 4})
+    {
+        auto view = ModelRenderView {*model, camera, RenderOptions {}};
+        view.useTargetSamples(samples);
+
+        auto image = view.renderAt(64);
+        check(image.isValid());
+        if (!image.isValid())
+            continue;
+
+        check(opaquePixelCount(image) == image.width() * image.height(),
+              "every pixel's alpha is 255");
+        check(!isBackground(centrePixel(image), view.options));
+    }
 };
 
 auto tSkyReplacesClearColour = test("Render/SkyReplacesClearColour") = []

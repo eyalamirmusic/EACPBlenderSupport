@@ -13,6 +13,15 @@ target_include_directories(blender-import-dependencies SYSTEM PUBLIC
 add_library(blender-support STATIC)
 
 target_sources(blender-support PRIVATE
+        Animation/AnimationPlayer.cpp
+        Animation/Hierarchy.cpp
+        Animation/Morph.cpp
+        Animation/Pose.cpp
+        Animation/PosedBounds.cpp
+        Animation/Sampler.cpp
+        Animation/Skeleton.cpp
+        Animation/SkinPalette.cpp
+        Import/GltfAnimations.cpp
         Import/GltfImporter.cpp
         Import/GltfMaterials.cpp
         Import/GltfMeshes.cpp
@@ -24,6 +33,8 @@ target_sources(blender-support PRIVATE
         Lighting/SpecularBrdf.cpp
         Lighting/SphericalHarmonics.cpp
         ModelFormat.cpp
+        Procedural/MaterialGrid.cpp
+        Procedural/Sphere.cpp
         Scene/PunctualLights.cpp)
 
 # The include root is Lib/, so code spells its includes

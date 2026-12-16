@@ -16,6 +16,10 @@ struct EnvironmentSettings
     int specularSampleCount = 128;
     int brdfLutSize = 128;
     int brdfLutSampleCount = 512;
+
+    // False draws every environment cube level from the equirect, the path a
+    // device without GPU mip generation (the web) always takes.
+    bool useGpuMipGeneration = true;
 };
 
 // Image-based lighting from one equirectangular radiance map.
@@ -31,8 +35,10 @@ struct EnvironmentSettings
 //   irradiance()    nine Vec4: diffuse light for an albedo of one, already
 //                   divided by pi (evaluateIrradianceSH in ShIrradiance.h), so
 //                   diffuse = albedo * that.
-//   environmentCube()  the unfiltered RGBA16Float cube, with a mip chain where
-//                   the device builds one: the sky, and mirror reflections.
+//   environmentCube()  the unfiltered RGBA16Float cube with a full mip chain,
+//                   generated on the GPU where the device can, else drawn
+//                   level by level from the equirect's CPU-built chain: the
+//                   sky, and mirror reflections.
 //
 // Every cube is in glTF's frame (Y up), faces +X, -X, +Y, -Y, +Z, -Z; the
 // equirect mapping is Directions.h's, the one Blender's world texture uses.

@@ -110,6 +110,7 @@ struct EnvironmentLighting::State
     OwningPointer<BrdfLutShader> lutShader;
 
     float equirectLevel = 0.f;
+    bool generatesEnvironmentMips = false;
     bool baked = false;
 
     bool isValid() const
@@ -144,12 +145,11 @@ struct EnvironmentLighting::State
             static_cast<float>(image.width) / (4.f * static_cast<float>(cubeSize));
         equirectLevel = std::max(std::log2(texelsPerRadianRatio), 0.f);
 
-        auto environmentLevels =
-            device.supportsMipGeneration(GPU::TextureFormat::RGBA16Float)
-                ? GPU::mipLevelCount(cubeSize, cubeSize)
-                : 1;
-        environment.emplace(
-            device.makeTexture(cubeTarget(cubeSize, environmentLevels), nullptr));
+        generatesEnvironmentMips =
+            settings.useGpuMipGeneration
+            && device.supportsMipGeneration(GPU::TextureFormat::RGBA16Float);
+        environment.emplace(device.makeTexture(
+            cubeTarget(cubeSize, GPU::mipLevelCount(cubeSize, cubeSize)), nullptr));
 
         auto specularLevels =
             std::clamp(settings.specularLevels,
@@ -179,17 +179,26 @@ struct EnvironmentLighting::State
         auto& shader = *cubeShader;
         shader.equirect = *equirect;
         shader.equirectSampler = equirectSampler;
-        shader.faceSize = static_cast<float>(environment->width());
-        shader.sourceLevel = equirectLevel;
 
-        for (int face = 0; face < cubeFaceCount; ++face)
+        // Without GPU mip generation (the web) each level is drawn from the
+        // equirect's CPU-built mip chain, one source level coarser per level.
+        auto levelsToDraw = generatesEnvironmentMips ? 1 : environment->mipLevels();
+
+        for (int level = 0; level < levelsToDraw; ++level)
         {
-            setFace(shader, face);
-            auto pass = beginFacePass(frame, *environment, 0, face);
-            pass.draw(shader);
+            shader.faceSize =
+                static_cast<float>(GPU::mipExtent(environment->width(), level));
+            shader.sourceLevel = equirectLevel + static_cast<float>(level);
+
+            for (int face = 0; face < cubeFaceCount; ++face)
+            {
+                setFace(shader, face);
+                auto pass = beginFacePass(frame, *environment, level, face);
+                pass.draw(shader);
+            }
         }
 
-        if (environment->mipLevels() > 1)
+        if (generatesEnvironmentMips && environment->mipLevels() > 1)
             frame.generateMipmaps(*environment);
     }
 

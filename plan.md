@@ -343,7 +343,26 @@ Never build or test on this MacBook. Remote machines, per the global instruction
 | macOS / Metal | `studio` | `~/Code/EACPBlenderSupport`, tmux for long jobs. Likely Blender host |
 | Linux / Vulkan, aarch64 (Fedora Asahi, 16K pages) | `linux` | gcc 16 + clang 23. Honeykrisp Vulkan for render tests |
 | Windows / D3D12 | `win` builds (`C:\Code`, `C:\Build`, `rjob -VsDev`); **`win-desktop` runs render tests** | session 0 has no compositor. FrameTiming/GPUComponent known flaky on HW GPU, `EACP_D3D12_WARP=1` fallback |
-| Web / WebGPU | `linux` or `studio` with emsdk (confirm) | node unit tests + headless Chrome render smoke |
+| Web / WebGPU | `studio` (Homebrew emscripten, `/opt/homebrew/bin/emcc`; node 26 at `/opt/homebrew/opt/node/bin/node`; Chrome) | node unit tests + headless Chrome render smoke |
+
+**Web lane.** `emcmake cmake -G Ninja -B build-web -DCMAKE_BUILD_TYPE=Debug
+-DEACP_UNITY_BUILD=OFF -DCPM_SOURCE_CACHE=OFF`, `cmake --build build-web`,
+`ctest --test-dir build-web --output-on-failure`. `Tests/CMakeLists.txt` follows
+eacp's own web registration: both suites link `eacp_web_link_options(... NODE_FILESYSTEM)`
+(node's real file system, so the asset paths resolve) and are listed per group by
+`eacp_web_discover_tests`, the whole-suite entries ignored through `CTestCustom.cmake`.
+`BlenderSupportTests` runs in full under node; `BlenderSupportRenderTests` stands
+down there (node has no WebGPU device). `ViewerHeadless`, `MaterialShowcaseHeadless`
+and `AnimatedCharacterHeadless` (`eacp_web_add_app_tests(<app> RUN_FOR 3)`) run each
+app for 3 s in headless Chrome with WebGPU and pass when it presented frames that
+are more than one colour and printed no `WebGPU:` error or abort; Chrome is found
+into `EACP_WEB_CHROME`. By hand: `cmake --build build-web --target Viewer-run` opens
+`Apps/Viewer/Viewer.html` (single-file `.js`, works from `file://` or any static host).
+The apps take files by `O` (the browser's chooser, several files at once so a `.gltf`
+comes with its `.bin` and images) and by drops on the canvas; picked and dropped files
+are copies in the page's in-memory file system. Not on the web: the `--check` modes
+and the render/golden suites, which read back (needs eacp's nested pump on `main()`'s
+stack) and read assets and goldens from the host's disk.
 
 - Code reaches boxes by `git push <host>:<path> HEAD:refs/heads/wip`. Check the box's
   `git status` first.
@@ -393,22 +412,43 @@ Never build or test on this MacBook. Remote machines, per the global instruction
 - [x] Alpha mask/blend with sorting
 - [x] Environment: `.hdr` → cube, SH irradiance, prefiltered specular, BRDF LUT, sky
 - [x] Punctual lights from file + default rig
-- [ ] MaterialShowcase demo, first golden images
+- [x] MaterialShowcase demo, first golden images
 - **Accept:** MetalRoughSpheres, NormalTangentMirrorTest, AlphaBlendModeTest,
   TextureTransformTest match glTF-Sample-Viewer visually.
 
 ### Phase 4: animation
-- [ ] `AnimationPlayer` (T/R/S, step/linear/cubic), node hierarchy update
-- [ ] GPU skinning via storage buffer, morph targets
-- [ ] AnimatedCharacter demo (clip list, scrub, crossfade, skeleton overlay)
+- [x] `AnimationPlayer` (T/R/S, step/linear/cubic), node hierarchy update
+- [x] GPU skinning via storage buffer, morph targets
+- [x] AnimatedCharacter demo (clip list, scrub, crossfade, skeleton overlay)
 - **Accept:** SimpleSkin, RiggedSimple, CesiumMan, Fox, AnimatedMorphCube,
   MorphStressTest animate correctly. A Blender-made rig round-trips. Sampling tests exact.
+  *Status:* the six Khronos samples animate on Metal, Vulkan and D3D12
+  (`AnimatedRender/*` tests and `AnimatedCharacter --check`, which keep every
+  frame inside the pose's CPU-skinned bounds; frames inspected by eye).
+  MorphStressTest's "Pulse" moves all eight blocks at once. Still open: a
+  Blender-made rig (no rigged asset in `Assets/` yet).
 
 ### Phase 5: web
-- [ ] Viewer + MaterialShowcase as web executables
-- [ ] CPU paths for mips/SH, no blocking readback in render
+- [x] Viewer + MaterialShowcase as web executables
+- [x] CPU paths for mips/SH, no blocking readback in render
 - **Accept:** runs in Chrome with WebGPU, opening files by picker and drop. Node unit
   tests green.
+  *Status:* all three apps build as `eacp_add_app` web executables with no web branch
+  and pass their headless-Chrome smoke entries; the node suite is green (one entry
+  per group). Model textures get eacp's CPU mip chain (`mipmapped` uploads build it
+  on every backend). SH irradiance was already projected on the CPU from the equirect.
+  Where `supportsMipGeneration(RGBA16Float)` is false (the web) the environment cube
+  draws every level from the equirect's CPU-built chain instead of `generateMipmaps`
+  (`EnvironmentSettings::useGpuMipGeneration`, checked against the GPU path by
+  `EnvironmentDevice/drawnCubeMipsMatchGeneratedOnes`), and the GPU prefilter and
+  BRDF LUT passes run unchanged; nothing in a frame reads back. `LightRecord::type`
+  became `kind`: `type` is a WGSL reserved word and eacp's WGSL emitter asserts on it.
+  Checked by hand in Chrome on macOS: fallback cube, a multi-file `.gltf` drop
+  (TextureTransformTest with `.bin` and PNGs), `.glb` through the chooser, `.hdr`
+  drops in both apps, orbit. The drops and the chooser were synthesised
+  (`DataTransfer` events, a stand-in `showPicker`); a real desktop drag and the
+  native chooser dialog are untried. Still open: render/golden tests in a page
+  (they need the nested pump and assets/goldens served to the page), Firefox/Safari.
 
 ### Phase 6: shadows and the LitScene
 - [ ] Directional CSM (depth array + `sampleCompare` PCF + `depthBias`), spot and
@@ -460,6 +500,15 @@ Never build or test on this MacBook. Remote machines, per the global instruction
    `rebuild_assets.py`, `.blend` opening and the live-link tests.
 5. **Render goldens:** per-backend goldens committed to the repo, or tolerance-only
    structural checks plus manual comparison?
+   *Decided (Phase 3):* both. Structural checks stay, and `Golden/*` tests in
+   `BlenderSupportRenderTests` render fixed scenes (the MaterialShowcase sphere grid
+   with and without the studio environment, CheckerCube, MultiMaterial) at 160 to
+   256 px with no MSAA, read back, and compare RGB against
+   `Tests/Goldens/<metal|d3d12|vulkan>/<name>.png` (mean error ≤ 1, max ≤ 128,
+   ≤ 0.5% of pixels over 24 steps). A failure writes actual, expected and diff
+   PNGs to `<build>/Tests/GoldenOutput/<backend>/`. `BLENDER_SUPPORT_UPDATE_GOLDENS=1`
+   rewrites the goldens instead; regenerate them on studio, linux and win-desktop
+   and review the PNGs whenever the shading changes on purpose.
 6. **Scope of PBR extensions:** which KHR_materials_* matter for your Blender content
    (transmission/glass, clearcoat, emissive strength)?
 7. **Library shape:** should the renderer be reusable by other eacp apps (PhysicsGame,

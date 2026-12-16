@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Deformation.h"
 #include "../Environment/ShIrradiance.h"
 #include "../GpuModel.h"
 
@@ -9,7 +10,22 @@
 
 namespace BlenderSupport::Render
 {
-// One punctual light as PbrShader reads it. type is 0 directional, 1 point,
+inline GPU::Float componentOf(const GPU::Float4& value, int index)
+{
+    switch (index)
+    {
+        case 0:
+            return value.x();
+        case 1:
+            return value.y();
+        case 2:
+            return value.z();
+        default:
+            return value.w();
+    }
+}
+
+// One punctual light as PbrShader reads it. kind is 0 directional, 1 point,
 // 2 spot; direction is the way the light travels; colour is linear and
 // intensity in glTF units (lux, or candela for point and spot); range 0 is
 // unlimited; the spot cone is saturate(cos * spotScale + spotOffset)^2.
@@ -18,7 +34,7 @@ struct LightRecord
     GPU::Float3 position;
     GPU::Float range;
     GPU::Float3 direction;
-    GPU::Float type;
+    GPU::Float kind;
     GPU::Float3 colour;
     GPU::Float intensity;
     GPU::Float spotScale;
@@ -28,7 +44,7 @@ struct LightRecord
                        position,
                        range,
                        direction,
-                       type,
+                       kind,
                        colour,
                        intensity,
                        spotScale,
@@ -69,10 +85,23 @@ struct PbrShader final : GPU::ShaderProgram
     GPU::Uniform<GPU::Float4x4> viewProjection;
     GPU::Uniform<GPU::Float3> cameraPosition;
 
+    // Skinning (the hasSkinning variant): jointMatrices holds the draw's
+    // palette, each joint matrix as four float4 columns, and the vertex
+    // blends its four influences. Morphing (hasMorphTargets): morphDeltas is
+    // the primitive's GpuMorphDelta buffer and morphWeights carries up to
+    // maxActiveMorphTargets (weight, target) pairs: columns 0-1 the weights,
+    // columns 2-3 the target indices, unused slots at weight 0. Morphs apply
+    // before skinning, and both before modelMatrix: the palette is relative
+    // to the skinned mesh node (see ModelDeformation::skinPalettes).
+    GPU::Uniform<GPU::InputBuffer> jointMatrices;
+    GPU::Uniform<GPU::InputBuffer> morphDeltas;
+    GPU::Uniform<GPU::Float4x4> morphWeights;
+
     // EACP_SHADER takes at most 27 members, so the per-draw scalars travel
     // packed into matrix columns (see PbrBinding.cpp for the CPU side):
     // materialParameters: [0] base colour factor, [1] (metallic, roughness,
-    //   normal scale, occlusion strength), [2] emissive factor in xyz.
+    //   normal scale, occlusion strength), [2] emissive factor in xyz and the
+    //   alpha cutoff in w (0 unless masked), [3].x the morph target count.
     // uvRow0s / uvRow1s: columns 0-3 are the base colour, metallic-roughness,
     //   normal and occlusion UvTransform rows in xyz; uvRow0s[i].w is the
     //   texCoord set (0 or 1). emissiveUv: [0] row 0 with texCoord in w, [1] row 1.
@@ -81,7 +110,6 @@ struct PbrShader final : GPU::ShaderProgram
     //   coefficient 8 is (A[0].w, A[1].w, A[2].w), A[3].w is the specular
     //   cube's highest mip level and B[0].w the environment intensity.
     GPU::Uniform<GPU::Float4x4> materialParameters;
-    GPU::Uniform<GPU::Float> alphaCutoff;
     GPU::Uniform<GPU::Float4x4> uvRow0s;
     GPU::Uniform<GPU::Float4x4> uvRow1s;
     GPU::Uniform<GPU::Float2x4> emissiveUv;
@@ -102,12 +130,14 @@ struct PbrShader final : GPU::ShaderProgram
                 specularEnvironment,
                 brdfLut,
                 lights,
+                jointMatrices,
+                morphDeltas,
+                morphWeights,
                 modelMatrix,
                 normalMatrix,
                 viewProjection,
                 cameraPosition,
                 materialParameters,
-                alphaCutoff,
                 uvRow0s,
                 uvRow1s,
                 emissiveUv,
@@ -147,6 +177,7 @@ struct PbrShader final : GPU::ShaderProgram
         using eacp::GPU::sampleLevel;
         using eacp::GPU::select;
         using eacp::GPU::sqrt;
+        using eacp::GPU::toUInt;
         constexpr auto pi = std::numbers::pi_v<float>;
 
         auto hasBaseColourMap =
@@ -160,13 +191,65 @@ struct PbrShader final : GPU::ShaderProgram
         auto hasSpecularIbl =
             overrideConstant<Bool>("hasSpecularEnvironment", false);
         auto encodeForDisplay = overrideConstant<Bool>("encodeForDisplay", false);
+        auto hasSkinning = overrideConstant<Bool>("hasSkinning", false);
+        auto hasMorphTargets = overrideConstant<Bool>("hasMorphTargets", false);
 
-        auto position = vertexInput(&GpuVertex::position);
-        auto normal = vertexInput(&GpuVertex::normal);
-        auto tangent = vertexInput(&GpuVertex::tangent);
+        auto restPosition = vertexInput(&GpuVertex::position);
+        auto restNormal = vertexInput(&GpuVertex::normal);
+        auto restTangent = vertexInput(&GpuVertex::tangent);
         auto uv0 = vertexInput(&GpuVertex::uv0);
         auto uv1 = vertexInput(&GpuVertex::uv1);
         auto colour = vertexInput(&GpuVertex::colour);
+        auto joints = vertexInput(&GpuVertex::joints);
+        auto jointWeights = vertexInput(&GpuVertex::weights);
+
+        auto morphTargetCount = toUInt(materialParameters[3].x());
+        auto morphDelta = [&](int slot, unsigned attribute)
+        {
+            auto target = toUInt(componentOf(morphWeights[2 + slot / 4], slot % 4));
+            auto record = (vertexId() * morphTargetCount + target) * 3u + attribute;
+            return morphDeltas.read4(record).xyz()
+                   * componentOf(morphWeights[slot / 4], slot % 4);
+        };
+        auto morphed = [&](const Float3& rest, unsigned attribute)
+        {
+            auto sum = morphDelta(0, attribute);
+
+            for (int slot = 1; slot < maxActiveMorphTargets; ++slot)
+                sum = sum + morphDelta(slot, attribute);
+
+            return select(hasMorphTargets, rest + sum, rest);
+        };
+
+        auto jointColumn = [&](const GPU::UInt& joint, unsigned column)
+        { return jointMatrices.read4(joint * 4u + column); };
+        auto skinColumn = [&](unsigned column)
+        {
+            return jointColumn(joints.x(), column) * jointWeights.x()
+                   + jointColumn(joints.y(), column) * jointWeights.y()
+                   + jointColumn(joints.z(), column) * jointWeights.z()
+                   + jointColumn(joints.w(), column) * jointWeights.w();
+        };
+        auto skinX = skinColumn(0u);
+        auto skinY = skinColumn(1u);
+        auto skinZ = skinColumn(2u);
+        auto skinW = skinColumn(3u);
+        auto skinDirection = [&](const Float3& d)
+        { return (skinX * d.x() + skinY * d.y() + skinZ * d.z()).xyz(); };
+        auto skinPoint = [&](const Float3& p)
+        { return (skinX * p.x() + skinY * p.y() + skinZ * p.z() + skinW).xyz(); };
+
+        auto morphedPosition = morphed(restPosition, 0u);
+        auto morphedNormal = morphed(restNormal, 1u);
+        auto morphedTangent = morphed(restTangent.xyz(), 2u);
+
+        auto position =
+            select(hasSkinning, skinPoint(morphedPosition), morphedPosition);
+        auto normal =
+            select(hasSkinning, skinDirection(morphedNormal), morphedNormal);
+        auto tangent = float4(
+            select(hasSkinning, skinDirection(morphedTangent), morphedTangent),
+            restTangent.w());
 
         auto worldPosition = modelMatrix * float4(position, 1.f);
         setPosition(viewProjection * worldPosition);
@@ -189,6 +272,7 @@ struct PbrShader final : GPU::ShaderProgram
         auto normalScale = scalarFactors.z();
         auto occlusionStrength = scalarFactors.w();
         auto emissiveFactor = materialParameters[2].xyz();
+        auto alphaCutoff = materialParameters[2].w();
 
         const auto& shLow = irradianceShA;
         const auto& shHigh = irradianceShB;
@@ -288,7 +372,7 @@ struct PbrShader final : GPU::ShaderProgram
         auto shadeLight = [&]
         {
             auto light = lights[lightIndex.get()];
-            auto isDirectional = light.type < 0.5f;
+            auto isDirectional = light.kind < 0.5f;
             auto toLight = select(
                 isDirectional, -light.direction, light.position - fragPosition);
             auto distanceSquared = max(dot(toLight, toLight), 1e-8f);

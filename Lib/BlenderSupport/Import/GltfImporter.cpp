@@ -130,6 +130,8 @@ ImportResult importGltf(Span<const std::uint8_t> bytes, const FilePath& director
         return failure(error);
     if (auto error = Detail::importScene(data, model); !error.empty())
         return failure(error);
+    if (auto error = Detail::importAnimations(data, model); !error.empty())
+        return failure(error);
     return {std::move(model), {}};
 }
 } // namespace BlenderSupport

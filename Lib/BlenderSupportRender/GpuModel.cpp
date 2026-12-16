@@ -2,8 +2,11 @@
 
 #include "PbrBinding.h"
 
+#include <BlenderSupport/Animation/Hierarchy.h>
+#include <BlenderSupport/Animation/SkinPalette.h>
 #include <BlenderSupport/Scene/SceneTraversal.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <utility>
@@ -115,6 +118,13 @@ GPU::Texture makeFallbackWhiteCube(GPU::Device& device)
     auto pixels = Array<std::uint8_t, 24> {};
     pixels.fill(255);
     return device.makeTexture(desc, pixels.data());
+}
+
+GPU::Buffer makeFallbackStorageBuffer(GPU::Device& device)
+{
+    const auto identity = Mat4 {};
+    return device.makeBuffer(
+        identity.data(), sizeof(float) * 16, GPU::BufferUsage::Storage);
 }
 
 void uploadLights(GPU::Device& device, const Model& model, GpuModel& result)
@@ -239,6 +249,95 @@ void convertMaterials(const Model& model, GpuModel& result)
     }
 }
 
+float weightSum(const Vec4& weights)
+{
+    return weights.x + weights.y + weights.z + weights.w;
+}
+
+bool hasSkinWeights(const Primitive& primitive)
+{
+    return std::any_of(primitive.vertices.begin(),
+                       primitive.vertices.end(),
+                       [](const Vertex& v) { return weightSum(v.weights) > 0.f; });
+}
+
+Vec4 normalisedWeights(const Vec4& weights)
+{
+    auto sum = weightSum(weights);
+    return sum > 0.f ? weights * (1.f / sum) : weights;
+}
+
+GpuVertex toGpuVertex(const Vertex& v, bool skinned)
+{
+    auto gv = GpuVertex {};
+    gv.position = v.position;
+    gv.normal = v.normal;
+    gv.tangent = v.tangent;
+    gv.uv0 = v.uv0;
+    gv.uv1 = v.uv1;
+    gv.colour = v.colour;
+
+    if (skinned)
+    {
+        for (int i = 0; i < 4; ++i)
+            gv.joints.values[i] = v.joints[i];
+
+        gv.weights = normalisedWeights(v.weights);
+    }
+
+    return gv;
+}
+
+int jointCountOf(const Primitive& primitive)
+{
+    auto highest = -1;
+
+    for (const auto& v: primitive.vertices)
+    {
+        for (auto joint: v.joints)
+            highest = std::max(highest, static_cast<int>(joint));
+    }
+
+    return highest + 1;
+}
+
+Vec4 deltaAt(const Vector<Vec3>& deltas, int vertex)
+{
+    if (vertex >= deltas.size())
+        return {};
+
+    const auto& delta = deltas[vertex];
+    return {delta.x, delta.y, delta.z, 0.f};
+}
+
+void uploadMorphTargets(GPU::Device& device,
+                        const Primitive& primitive,
+                        GpuPrimitive& gpuPrim)
+{
+    const auto& targets = primitive.morphTargets;
+
+    if (targets.empty())
+        return;
+
+    auto vertexCount = static_cast<int>(primitive.vertices.size());
+    auto deltas = Vector<GpuMorphDelta> {};
+    deltas.reserve(vertexCount * targets.size());
+
+    for (int vertex = 0; vertex < vertexCount; ++vertex)
+    {
+        for (const auto& target: targets)
+        {
+            deltas.add(GpuMorphDelta {deltaAt(target.positions, vertex),
+                                      deltaAt(target.normals, vertex),
+                                      deltaAt(target.tangents, vertex)});
+        }
+    }
+
+    gpuPrim.morphDeltaBuffer.emplace(
+        device.makeBuffer(deltas, GPU::BufferUsage::Storage));
+    gpuPrim.morphTargetCount = static_cast<int>(targets.size());
+}
+
 GpuPrimitive uploadPrimitive(GPU::Device& device, const Primitive& primitive)
 {
     auto gpuPrim = GpuPrimitive {};
@@ -249,24 +348,21 @@ GpuPrimitive uploadPrimitive(GPU::Device& device, const Primitive& primitive)
     if (primitive.vertices.empty())
         return gpuPrim;
 
+    gpuPrim.skinned = hasSkinWeights(primitive);
+
+    if (gpuPrim.skinned)
+        gpuPrim.jointCount = jointCountOf(primitive);
+
     auto vertices = Vector<GpuVertex> {};
     vertices.reserve(primitive.vertices.size());
 
     for (const auto& v: primitive.vertices)
-    {
-        auto gv = GpuVertex {};
-        gv.position = v.position;
-        gv.normal = v.normal;
-        gv.tangent = v.tangent;
-        gv.uv0 = v.uv0;
-        gv.uv1 = v.uv1;
-        gv.colour = v.colour;
-        vertices.add(gv);
-    }
+        vertices.add(toGpuVertex(v, gpuPrim.skinned));
 
     gpuPrim.vertexBuffer.emplace(
         device.makeBuffer(vertices, GPU::BufferUsage::Vertex));
     gpuPrim.vertexCount = static_cast<int>(vertices.size());
+    uploadMorphTargets(device, primitive, gpuPrim);
 
     if (!primitive.indices.empty())
     {
@@ -303,6 +399,7 @@ void uploadMeshes(GPU::Device& device, const Model& model, GpuModel& result)
     {
         auto gpuMesh = GpuMesh {};
         gpuMesh.bounds = mesh.bounds;
+        gpuMesh.defaultWeights = mesh.weights;
         gpuMesh.primitives.reserve(mesh.primitives.size());
 
         for (const auto& primitive: mesh.primitives)
@@ -320,24 +417,75 @@ Mat4 safeNormalMatrix(const Mat4& worldMatrix, float det)
     return worldMatrix.inverted().transposed();
 }
 
+Vector<Mat4> restPaletteOf(const Model& model,
+                           const Vector<Mat4>& restWorlds,
+                           const GpuMesh& mesh,
+                           int nodeIndex)
+{
+    auto skinIndex = model.nodes[nodeIndex].skinIndex;
+    auto palette = jointMatrices(model, skinIndex, restWorlds, nodeIndex);
+
+    for (const auto& primitive: mesh.primitives)
+    {
+        while (palette.size() < primitive.jointCount)
+            palette.add(Mat4 {});
+    }
+
+    return palette;
+}
+
+Bounds skinnedBounds(const GpuMesh& mesh,
+                     const Mat4& worldMatrix,
+                     const Vector<Mat4>& palette)
+{
+    auto bounds = Bounds {};
+
+    for (const auto& joint: palette)
+        bounds.include(mesh.bounds.transformed(worldMatrix * joint));
+
+    return bounds;
+}
+
+Vector<float> defaultMorphWeights(const Node& node, const GpuMesh& mesh)
+{
+    return node.weights.empty() ? mesh.defaultWeights : node.weights;
+}
+
 void collectDrawInstances(const Model& model, GpuModel& result)
 {
+    auto restWorlds = worldMatrices(model);
+
     auto addInstance = [&](int nodeIndex, const Mat4& worldMatrix)
     {
-        auto meshIndex = model.nodes[nodeIndex].meshIndex;
+        const auto& node = model.nodes[nodeIndex];
+        auto meshIndex = node.meshIndex;
 
         if (meshIndex < 0 || meshIndex >= result.meshes.size())
             return;
 
+        const auto& mesh = result.meshes[meshIndex];
         auto det = worldMatrix.linearDeterminant();
         auto instance = DrawInstance {};
+        instance.nodeIndex = nodeIndex;
         instance.meshIndex = meshIndex;
+        instance.skinIndex = node.skinIndex;
         instance.worldMatrix = worldMatrix;
         instance.normalMatrix = safeNormalMatrix(worldMatrix, det);
         instance.mirrored = det < 0.f;
-        result.instances.add(instance);
-        result.bounds.include(
-            result.meshes[meshIndex].bounds.transformed(worldMatrix));
+        instance.morphWeights = defaultMorphWeights(node, mesh);
+
+        if (node.skinIndex >= 0 && node.skinIndex < model.skins.size())
+        {
+            instance.restPalette = restPaletteOf(model, restWorlds, mesh, nodeIndex);
+            result.bounds.include(
+                skinnedBounds(mesh, worldMatrix, instance.restPalette));
+        }
+        else
+        {
+            result.bounds.include(mesh.bounds.transformed(worldMatrix));
+        }
+
+        result.instances.add(std::move(instance));
     };
 
     visitSceneNodes(model, addInstance);
@@ -376,6 +524,7 @@ GpuModel GpuModel::upload(const Model& model)
     uploadMeshes(device, model, result);
     collectDrawInstances(model, result);
     uploadLights(device, model, result);
+    result.fallbackStorageBuffer.emplace(makeFallbackStorageBuffer(device));
 
     return result;
 }
@@ -385,6 +534,18 @@ bool GpuModel::isValid() const
     return fallbackWhiteTexture.has_value() && fallbackWhiteTexture->isValid()
            && fallbackWhiteCube.has_value() && fallbackWhiteCube->isValid()
            && lightBuffer.has_value() && lightBuffer->isValid()
+           && fallbackStorageBuffer.has_value() && fallbackStorageBuffer->isValid()
            && defaultSampler.isValid();
+}
+
+bool DrawInstance::isSkinned() const
+{
+    return skinIndex >= 0 && !restPalette.empty();
+}
+
+bool GpuPrimitive::hasMorphTargets() const
+{
+    return morphTargetCount > 0 && morphDeltaBuffer.has_value()
+           && morphDeltaBuffer->isValid();
 }
 } // namespace BlenderSupport::Render

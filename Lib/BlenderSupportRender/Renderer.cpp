@@ -5,19 +5,82 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <utility>
 
 namespace BlenderSupport::Render
 {
 namespace
 {
+struct InstancePose
+{
+    Mat4 worldMatrix;
+    Mat4 normalMatrix;
+    bool mirrored = false;
+};
+
 struct DrawItem
 {
     const DrawInstance* instance = nullptr;
     const GpuPrimitive* primitive = nullptr;
     const GpuMaterial* material = nullptr;
+    InstancePose pose;
+    bool skinned = false;
     float viewDistance = 0.f;
 };
+
+struct StreamedPalette
+{
+    GPU::BufferRange range;
+    bool mirrored = false;
+    bool written = false;
+};
+
+static_assert(sizeof(Mat4) == sizeof(float) * 16);
+
+InstancePose restPoseOf(const DrawInstance& instance)
+{
+    return {instance.worldMatrix, instance.normalMatrix, instance.mirrored};
+}
+
+InstancePose poseOf(const DrawInstance& instance,
+                    const ModelDeformation& deformation)
+{
+    const auto* animated = deformation.nodeWorldMatrix(instance.nodeIndex);
+
+    if (animated == nullptr)
+        return restPoseOf(instance);
+
+    auto det = animated->linearDeterminant();
+    auto normalMatrix =
+        std::abs(det) < 1e-8f ? Mat4 {} : animated->inverted().transposed();
+    return {*animated, normalMatrix, det < 0.f};
+}
+
+bool isSkinnedDraw(const DrawInstance& instance, const GpuPrimitive& primitive)
+{
+    return primitive.skinned && instance.isSkinned();
+}
+
+Vector<Mat4> mergedPalette(const Vector<Mat4>& rest, Span<const Mat4> supplied)
+{
+    auto palette = rest;
+
+    for (int i = 0; i < std::min(palette.size(), supplied.size()); ++i)
+        palette[i] = supplied[i];
+
+    if (palette.empty())
+        palette.add(Mat4 {});
+
+    return palette;
+}
+
+Span<const float> morphWeightsFor(const DrawInstance& instance,
+                                  const ModelDeformation& deformation)
+{
+    auto animated = deformation.morphWeightsOf(instance.nodeIndex);
+    return animated.empty() ? Span<const float> {instance.morphWeights} : animated;
+}
 
 struct DrawLists
 {
@@ -42,20 +105,39 @@ const GpuMaterial& materialFor(const GpuModel& model,
     return fallback;
 }
 
-float viewDistanceOf(const DrawInstance& instance,
+// Where the palette's joints, on average, carry a point bound to the mesh:
+// the point itself in the rest pose, and a skinned primitive's rough
+// whereabouts once the skeleton moves, which is enough to sort it.
+Vec3 skinnedCentre(const Vec3& localCentre, Span<const Mat4> palette)
+{
+    if (palette.empty())
+        return localCentre;
+
+    auto sum = Vec3 {};
+
+    for (const auto& joint: palette)
+        sum = sum + transformPoint(joint, localCentre);
+
+    return sum * (1.f / static_cast<float>(palette.size()));
+}
+
+float viewDistanceOf(const Mat4& worldMatrix,
                      const GpuMesh& mesh,
                      const GpuPrimitive& primitive,
+                     Span<const Mat4> skinPalette,
                      const Mat4& viewMatrix)
 {
     auto localCentre =
         primitive.bounds.empty() ? mesh.bounds.centre() : primitive.bounds.centre();
-    auto worldCentre = transformPoint(instance.worldMatrix, localCentre);
+    auto meshCentre = skinnedCentre(localCentre, skinPalette);
+    auto worldCentre = transformPoint(worldMatrix, meshCentre);
     return -transformPoint(viewMatrix, worldCentre).z;
 }
 
 DrawLists collectDrawLists(const GpuModel& model,
                            const Mat4& viewMatrix,
-                           const GpuMaterial& fallbackMaterial)
+                           const GpuMaterial& fallbackMaterial,
+                           const ModelDeformation& deformation)
 {
     auto lists = DrawLists {};
 
@@ -68,6 +150,7 @@ DrawLists collectDrawLists(const GpuModel& model,
             continue;
 
         const auto& mesh = model.meshes[instance.meshIndex];
+        auto instancePose = poseOf(instance, deformation);
 
         for (const auto& primitive: mesh.primitives)
         {
@@ -75,8 +158,13 @@ DrawLists collectDrawLists(const GpuModel& model,
                 continue;
 
             const auto& material = materialFor(model, primitive, fallbackMaterial);
-            auto distance = viewDistanceOf(instance, mesh, primitive, viewMatrix);
-            auto item = DrawItem {&instance, &primitive, &material, distance};
+            auto skinned = isSkinnedDraw(instance, primitive);
+            auto palette = skinned ? deformation.skinPalette(instance.nodeIndex)
+                                   : Span<const Mat4> {};
+            auto distance = viewDistanceOf(
+                instancePose.worldMatrix, mesh, primitive, palette, viewMatrix);
+            auto item = DrawItem {
+                &instance, &primitive, &material, instancePose, skinned, distance};
 
             if (material.alphaMode == AlphaMode::Blend)
                 lists.blended.add(item);
@@ -203,7 +291,7 @@ TonemapShader& Renderer::tonemapShaderFor(const TonemapKey& key)
 
     auto desc = GPU::RenderPipelineDescriptor {};
     desc.colorFormat = key.colorFormat;
-    desc.sampleCount = 1;
+    desc.sampleCount = key.sampleCount;
     desc.depth = false;
     tonemapShader->prepare(desc);
 
@@ -234,10 +322,20 @@ PbrEnvironment Renderer::pbrEnvironment(const RenderOptions& options) const
     return result;
 }
 
+GPU::BufferRange Renderer::streamPalette(Span<const Mat4> palette)
+{
+    if (!jointPalettes)
+        jointPalettes = makeOwned<GPU::StreamingBuffers>(GPU::BufferUsage::Storage);
+
+    auto bytes = static_cast<std::int64_t>(palette.size()) * sizeof(Mat4);
+    return jointPalettes->write(palette.data(), bytes);
+}
+
 void Renderer::render(GPU::Frame& frame,
                       const GpuModel& model,
                       const OrbitCamera& camera,
-                      const RenderOptions& options)
+                      const RenderOptions& options,
+                      const ModelDeformation& deformation)
 {
     auto size = frame.pixelSize();
     auto width = pixelExtent(size.x);
@@ -266,10 +364,12 @@ void Renderer::render(GPU::Frame& frame,
                   camera,
                   GPU::pixelFormatFor(hdrFormat),
                   target.sampleCount(),
-                  options);
+                  options,
+                  deformation);
     }
 
-    auto& tonemap = tonemapShaderFor({GPU::pixelFormatFor(frame.drawableFormat())});
+    auto& tonemap = tonemapShaderFor({GPU::pixelFormatFor(frame.drawableFormat()),
+                                      std::max(options.targetSampleCount, 1)});
     tonemap.hdrImage = target;
     tonemap.exposure = options.exposure;
     tonemap.operatorIndex = static_cast<float>(options.tonemapper);
@@ -302,7 +402,8 @@ void Renderer::drawScene(GPU::RenderPass& pass,
                          const OrbitCamera& camera,
                          GPU::PixelFormat colorFormat,
                          int sampleCount,
-                         const RenderOptions& options)
+                         const RenderOptions& options,
+                         const ModelDeformation& deformation)
 {
     auto aspect = pass.targetHeight() > 0
                       ? static_cast<float>(pass.targetWidth())
@@ -315,7 +416,26 @@ void Renderer::drawScene(GPU::RenderPass& pass,
     auto environmentForDraws = pbrEnvironment(options);
 
     const auto fallbackMaterial = GpuMaterial {};
-    auto lists = collectDrawLists(model, viewMatrix, fallbackMaterial);
+    auto lists = collectDrawLists(model, viewMatrix, fallbackMaterial, deformation);
+
+    auto palettes = Vector<StreamedPalette> {};
+    palettes.resize(model.instances.size(), StreamedPalette {});
+
+    auto paletteFor = [&](const DrawInstance& instance) -> const StreamedPalette&
+    {
+        auto& entry = palettes[static_cast<int>(&instance - model.instances.data())];
+
+        if (!entry.written)
+        {
+            auto palette = mergedPalette(
+                instance.restPalette, deformation.skinPalette(instance.nodeIndex));
+            entry.range = streamPalette(palette);
+            entry.mirrored = palette[0].linearDeterminant() < 0.f;
+            entry.written = true;
+        }
+
+        return entry;
+    };
 
     auto drawList = [&](const Vector<DrawItem>& items)
     {
@@ -324,6 +444,9 @@ void Renderer::drawScene(GPU::RenderPass& pass,
             const auto& instance = *item.instance;
             const auto& primitive = *item.primitive;
             const auto& material = *item.material;
+            const auto* palette = item.skinned ? &paletteFor(instance) : nullptr;
+            auto paletteMirrored = palette != nullptr && palette->mirrored;
+            auto mirrored = item.pose.mirrored != paletteMirrored;
 
             auto isBlend = material.alphaMode == AlphaMode::Blend;
 
@@ -333,20 +456,30 @@ void Renderer::drawScene(GPU::RenderPass& pass,
             key.topology = primitive.topology;
             key.cullMode =
                 material.doubleSided ? GPU::CullMode::None : GPU::CullMode::Back;
-            key.frontFace = instance.mirrored ? GPU::Winding::Clockwise
-                                              : GPU::Winding::CounterClockwise;
+            key.frontFace =
+                mirrored ? GPU::Winding::Clockwise : GPU::Winding::CounterClockwise;
             key.blendMode =
                 isBlend ? GPU::BlendMode::AlphaBlend : GPU::BlendMode::None;
             key.depthWrite = !isBlend;
             key.features = pbrFeaturesFor(
                 model, material, environmentForDraws, colorFormat, options.unlit);
+            key.features.skinning = item.skinned;
+            key.features.morphTargets = primitive.hasMorphTargets();
 
             auto& shader = shaderFor(key);
-            shader.modelMatrix = instance.worldMatrix;
-            shader.normalMatrix = instance.normalMatrix;
+            shader.modelMatrix = item.pose.worldMatrix;
+            shader.normalMatrix = item.pose.normalMatrix;
             shader.viewProjection = viewProjection;
             shader.cameraPosition = cameraPosition;
-            bindMaterial(shader, model, material);
+            bindMaterial(shader, model, material, primitive.morphTargetCount);
+            bindMorphTargets(
+                shader, model, primitive, morphWeightsFor(instance, deformation));
+
+            if (palette != nullptr)
+                bindJointMatrices(shader, palette->range);
+            else
+                bindNoJointMatrices(shader, model);
+
             bindLights(shader, model);
             bindEnvironment(shader, model, environmentForDraws);
 

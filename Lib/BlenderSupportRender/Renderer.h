@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Deformation.h"
 #include "Environment/EnvironmentLighting.h"
 #include "Environment/SkyRenderer.h"
 #include "GpuModel.h"
@@ -29,6 +30,12 @@ struct RenderOptions
     float exposure = 1.f;
     Tonemapper tonemapper = Tonemapper::KhronosPbrNeutral;
     int sampleCount = 4;
+
+    // The sample count of the frame's own target, which the tonemap pass
+    // draws into: the view's GPUView::sampleCount(). The scene is already
+    // antialiased in the HDR target, so a view the renderer draws is best
+    // made single-sampled (GPUView::setSampleCount(1)).
+    int targetSampleCount = 1;
 
     // The environment as the background (true) or the clear colour (false).
     bool showSky = false;
@@ -63,10 +70,13 @@ struct Renderer
     EnvironmentLighting& environment();
     bool hasEnvironment() const;
 
+    // deformation is this frame's skin palettes, morph weights and node
+    // matrices (see ModelDeformation); empty renders the rest pose.
     void render(GPU::Frame& frame,
                 const GpuModel& model,
                 const OrbitCamera& camera,
-                const RenderOptions& options = {});
+                const RenderOptions& options = {},
+                const ModelDeformation& deformation = {});
 
     // Draws into a pass already open on a target with depth: the HDR target
     // render() makes, or a caller's own. Uses the environment only once it is
@@ -76,7 +86,8 @@ struct Renderer
                    const OrbitCamera& camera,
                    GPU::PixelFormat colorFormat,
                    int sampleCount,
-                   const RenderOptions& options = {});
+                   const RenderOptions& options = {},
+                   const ModelDeformation& deformation = {});
 
     const GPU::Texture* hdrTarget() const;
     int hdrSampleCount() const;
@@ -115,6 +126,7 @@ private:
     struct TonemapKey
     {
         GPU::PixelFormat colorFormat = GPU::PixelFormat::BGRA8Unorm;
+        int sampleCount = 1;
 
         bool operator==(const TonemapKey&) const = default;
     };
@@ -123,6 +135,7 @@ private:
     TonemapShader& tonemapShaderFor(const TonemapKey& key);
     const GPU::Texture& hdrTargetFor(const HdrTargetKey& key);
     PbrEnvironment pbrEnvironment(const RenderOptions& options) const;
+    GPU::BufferRange streamPalette(Span<const Mat4> palette);
 
     void drawSky(GPU::RenderPass& pass,
                  const Mat4& view,
@@ -138,5 +151,6 @@ private:
     TonemapKey tonemapKey;
     std::optional<EnvironmentLighting> environmentLighting;
     SkyRenderer sky;
+    OwningPointer<GPU::StreamingBuffers> jointPalettes;
 };
 } // namespace BlenderSupport::Render

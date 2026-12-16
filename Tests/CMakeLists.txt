@@ -6,13 +6,16 @@ set(NANO_TEST_GROUP_BY PREFIX)
 
 nano_add_executable(BlenderSupportTests
         SOURCES
+            AnimationTests.cpp
             Bounds.cpp
             EnvironmentTests.cpp
             GltfImporter.cpp
             ImageDecode.cpp
+            KhronosMaterials.cpp
             LightsAndUvTransform.cpp
             ModelFormatTests.cpp
             OwnAssets.cpp
+            ProceduralTests.cpp
         TARGETS blender-support)
 
 target_compile_definitions(BlenderSupportTests PRIVATE
@@ -26,15 +29,50 @@ endif ()
 if (EACP_HAS_GPU)
     nano_add_executable(BlenderSupportRenderTests
             SOURCES
+                AnimatedRenderTests.cpp
                 EnvironmentRenderTests.cpp
+                GoldenImages.cpp
+                GoldenRenderTests.cpp
+                KhronosMaterialRenderTests.cpp
                 PbrRenderTests.cpp
                 RenderTests.cpp
+                SkinningRenderTests.cpp
             TARGETS blender-support-render eacp-test-support)
 
+    if (BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS)
+        target_compile_definitions(BlenderSupportRenderTests PRIVATE
+                BLENDER_SAMPLE_DIRECTORY="${sample_directory}")
+    endif ()
+
     target_compile_definitions(BlenderSupportRenderTests PRIVATE
-            BLENDER_OWN_ASSET_DIRECTORY="${CMAKE_SOURCE_DIR}/Assets")
+            BLENDER_OWN_ASSET_DIRECTORY="${CMAKE_SOURCE_DIR}/Assets"
+            BLENDER_GOLDEN_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/Goldens"
+            BLENDER_GOLDEN_OUTPUT_DIRECTORY="${CMAKE_CURRENT_BINARY_DIR}/GoldenOutput")
 endif ()
 
+# The web runs the suites under node on the host's file system, so the asset
+# paths above resolve, with one ctest entry per group, as eacp registers its
+# own; the render suite stands down there, node having no WebGPU device. The
+# demos get eacp's headless-Chrome smoke entries: each must start, raise
+# nothing and present frames that are more than a clear colour.
 if (EMSCRIPTEN)
-    target_link_options(BlenderSupportTests PRIVATE -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1)
+    eacp_web_link_options(node_link_options NODE_FILESYSTEM)
+    set(web_suites "")
+
+    foreach (suite BlenderSupportTests BlenderSupportRenderTests)
+        if (TARGET ${suite})
+            target_link_options(${suite} PRIVATE ${node_link_options})
+            eacp_web_discover_tests(${suite})
+            list(APPEND web_suites ${suite})
+        endif ()
+    endforeach ()
+
+    file(WRITE "${CMAKE_BINARY_DIR}/CTestCustom.cmake"
+            "set(CTEST_CUSTOM_TESTS_IGNORE ${web_suites})\n")
+
+    foreach (app Viewer MaterialShowcase AnimatedCharacter)
+        if (TARGET ${app})
+            eacp_web_add_app_tests(${app} RUN_FOR 3)
+        endif ()
+    endforeach ()
 endif ()

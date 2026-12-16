@@ -166,8 +166,6 @@ std::string importScene(const cgltf_data& data, Model& model)
                 return "Cannot read inverse bind matrix";
         }
     }
-    if (data.animations_count)
-        model.warnings.add("Animation clips are not imported yet");
     return {};
 }
 } // namespace BlenderSupport::Detail

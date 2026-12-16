@@ -136,6 +136,13 @@ bool isModelFile(const FilePath& path)
     return formatFromPath(path) != ModelFormat::Unknown;
 }
 
+// A .gltf's buffers and images are picked with it, since a page reads only the
+// files it is handed, each pick copied into a folder of its own.
+Vector<std::string> pickableExtensions()
+{
+    return {"glb", "gltf", "hdr", "bin", "png", "jpg", "jpeg"};
+}
+
 struct ViewerFiles
 {
     std::optional<FilePath> model;
@@ -183,6 +190,7 @@ struct ViewerView final : GPU::GPUView
 {
     explicit ViewerView(const ViewerFiles& initialFiles = {}, int samples = 4)
     {
+        setSampleCount(1);
         options.sampleCount = samples;
         setHandlesMouseEvents(true);
         setGrabsFocusOnMouseDown(true);
@@ -195,11 +203,58 @@ struct ViewerView final : GPU::GPUView
             loadEnvironmentFile(*initialFiles.environment);
     }
 
-    void loadModel(const Model& model)
+    void loadModel(const Model& modelToShow)
     {
+        model = modelToShow;
         gpuModel = GpuModel::upload(model);
+        player.emplace(model);
+        playClip(0);
         camera.frame(gpuModel.bounds);
+        setContinuous(!model.animations.empty());
         repaint();
+    }
+
+    void playClip(int clip)
+    {
+        if (model.animations.empty())
+        {
+            pose.update(model, restPose(model));
+            return;
+        }
+
+        auto count = model.animations.size();
+        auto wrappedClip = ((clip % count) + count) % count;
+        player->play(wrappedClip);
+        player->setLooping(true);
+        pose.update(model, player->evaluate(model));
+
+        const auto& name = model.animations[wrappedClip].name;
+        Console::print(Strings::format("Viewer: clip {}/{} {}",
+                                       wrappedClip + 1,
+                                       count,
+                                       name.empty() ? "(unnamed)" : name));
+    }
+
+    void togglePlayback()
+    {
+        if (!player || model.animations.empty())
+            return;
+
+        if (player->isPlaying())
+            player->pause();
+        else
+            player->resume();
+
+        setContinuous(player->isPlaying());
+    }
+
+    void update(Threads::FrameTime time) override
+    {
+        if (!player || model.animations.empty())
+            return;
+
+        player->update(static_cast<float>(time.delta));
+        pose.update(model, player->evaluate(model));
     }
 
     void loadFiles(const ViewerFiles& files)
@@ -209,14 +264,6 @@ struct ViewerView final : GPU::GPUView
 
         if (files.environment)
             loadEnvironmentFile(*files.environment);
-    }
-
-    bool loadFile(const FilePath& path)
-    {
-        if (isEnvironmentFile(path))
-            return loadEnvironmentFile(path);
-
-        return loadModelFile(path);
     }
 
     bool loadEnvironmentFile(const FilePath& path)
@@ -260,15 +307,13 @@ struct ViewerView final : GPU::GPUView
     void openFilePicker()
     {
         auto pickerOptions = Apps::FilePickerOptions {};
-        pickerOptions.allowedExtensions = {"glb", "gltf", "hdr"};
+        pickerOptions.allowedExtensions = pickableExtensions();
         pickerOptions.title = "Open glTF Model or HDR Environment";
+        pickerOptions.allowMultiple = true;
 
-        Apps::chooseFileAsync(pickerOptions,
-                              [this](const std::optional<std::string>& chosen)
-                              {
-                                  if (chosen)
-                                      loadFile(FilePath {*chosen});
-                              });
+        Apps::chooseFilesAsync(pickerOptions,
+                               [this](const Vector<std::string>& chosen)
+                               { loadFiles(sortFiles(chosen)); });
     }
 
     void mouseDown(const Graphics::MouseEvent& event) override
@@ -350,6 +395,15 @@ struct ViewerView final : GPU::GPUView
         {
             changeExposure(-0.5f);
         }
+        else if (event.keyCode == Graphics::KeyCode::Space)
+        {
+            togglePlayback();
+        }
+        else if (event.keyCode == Graphics::KeyCode::N && player)
+        {
+            playClip(player->getClip() + 1);
+            repaint();
+        }
         else if (event.keyCode == Graphics::KeyCode::T)
         {
             options.tonemapper = nextTonemapper(options.tonemapper);
@@ -388,9 +442,13 @@ struct ViewerView final : GPU::GPUView
 
     void render(GPU::Frame& frame) override
     {
-        renderer.render(frame, gpuModel, camera, options);
+        auto deformation = pose.deformation();
+        renderer.render(frame, gpuModel, camera, options, deformation);
     }
 
+    Model model;
+    std::optional<AnimationPlayer> player;
+    PoseDeformation pose;
     GpuModel gpuModel;
     OrbitCamera camera;
     RenderOptions options;

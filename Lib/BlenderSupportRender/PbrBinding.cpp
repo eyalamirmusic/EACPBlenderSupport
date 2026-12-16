@@ -72,7 +72,7 @@ void setUvRows(Array<float, 16>& rows0,
     setColumn(rows1.data(), column, slot.uvTransform.row1, 0.f);
 }
 
-float lightRecordType(LightType type)
+float lightRecordKind(LightType type)
 {
     switch (type)
     {
@@ -105,6 +105,8 @@ GPU::OverrideValues PbrFeatures::overrides() const
     values.set("unlit", unlit);
     values.set("hasSpecularEnvironment", specularEnvironment);
     values.set("encodeForDisplay", encodeForDisplay);
+    values.set("hasSkinning", skinning);
+    values.set("hasMorphTargets", morphTargets);
     return values;
 }
 
@@ -135,8 +137,11 @@ PbrFeatures pbrFeaturesFor(const GpuModel& model,
 
 void bindMaterial(PbrShader& shader,
                   const GpuModel& model,
-                  const GpuMaterial& material)
+                  const GpuMaterial& material,
+                  int morphTargetCount)
 {
+    auto alphaCutoff =
+        material.alphaMode == AlphaMode::Mask ? material.alphaCutoff : 0.f;
     auto parameters = Array<float, 16> {};
     setColumn(parameters.data(), 0, material.baseColourFactor);
     setColumn(
@@ -144,10 +149,10 @@ void bindMaterial(PbrShader& shader,
         1,
         {material.metallicFactor, material.roughnessFactor, material.normalScale},
         material.occlusionStrength);
-    setColumn(parameters.data(), 2, material.emissiveFactor, 0.f);
+    setColumn(parameters.data(), 2, material.emissiveFactor, alphaCutoff);
+    setColumn(
+        parameters.data(), 3, {static_cast<float>(morphTargetCount), 0.f, 0.f}, 0.f);
     shader.materialParameters = parameters;
-    shader.alphaCutoff =
-        material.alphaMode == AlphaMode::Mask ? material.alphaCutoff : 0.f;
 
     auto rows0 = Array<float, 16> {};
     auto rows1 = Array<float, 16> {};
@@ -184,6 +189,43 @@ void bindLights(PbrShader& shader, const GpuModel& model)
 {
     shader.lights = *model.lightBuffer;
     shader.lightCount = static_cast<std::uint32_t>(model.lights.size());
+}
+
+void bindJointMatrices(PbrShader& shader, const GPU::BufferRange& palette)
+{
+    shader.jointMatrices = palette;
+}
+
+void bindNoJointMatrices(PbrShader& shader, const GpuModel& model)
+{
+    shader.jointMatrices = *model.fallbackStorageBuffer;
+}
+
+void bindMorphTargets(PbrShader& shader,
+                      const GpuModel& model,
+                      const GpuPrimitive& primitive,
+                      Span<const float> weights)
+{
+    auto packed = Array<float, 16> {};
+
+    if (!primitive.hasMorphTargets())
+    {
+        shader.morphDeltas = *model.fallbackStorageBuffer;
+        shader.morphWeights = packed;
+        return;
+    }
+
+    auto active = selectActiveMorphTargets(weights, primitive.morphTargetCount);
+
+    for (int slot = 0; slot < active.size(); ++slot)
+    {
+        packed[slot] = active[slot].weight;
+        packed[maxActiveMorphTargets + slot] =
+            static_cast<float>(active[slot].target);
+    }
+
+    shader.morphDeltas = *primitive.morphDeltaBuffer;
+    shader.morphWeights = packed;
 }
 
 void bindEnvironment(PbrShader& shader,
@@ -227,7 +269,7 @@ GPU::Buffer makeLightBuffer(GPU::Device& device, const Vector<PunctualLight>& li
         records.set<&LightRecord::position>(i, hostVec3(light.position));
         records.set<&LightRecord::range>(i, light.range);
         records.set<&LightRecord::direction>(i, hostVec3(light.direction));
-        records.set<&LightRecord::type>(i, lightRecordType(light.type));
+        records.set<&LightRecord::kind>(i, lightRecordKind(light.type));
         records.set<&LightRecord::colour>(i, hostVec3(light.colour));
         records.set<&LightRecord::intensity>(i, light.intensity);
         records.set<&LightRecord::spotScale>(i, cone.scale);

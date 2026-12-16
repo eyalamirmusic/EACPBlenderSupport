@@ -41,6 +41,7 @@ struct PbrRenderView final : GPUView
         : gpuModel(GpuModel::upload(model))
         , options(optionsToUse)
     {
+        setSampleCount(1);
         camera.frame(gpuModel.bounds);
         camera.yaw = 0.f;
         camera.pitch = 0.f;

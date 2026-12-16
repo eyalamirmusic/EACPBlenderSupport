@@ -22,6 +22,8 @@ struct PbrFeatures
     bool unlit = false;
     bool specularEnvironment = false;
     bool encodeForDisplay = false;
+    bool skinning = false;
+    bool morphTargets = false;
 
     bool operator==(const PbrFeatures&) const = default;
 
@@ -41,7 +43,20 @@ PbrFeatures pbrFeaturesFor(const GpuModel& model,
 
 void bindMaterial(PbrShader& shader,
                   const GpuModel& model,
-                  const GpuMaterial& material);
+                  const GpuMaterial& material,
+                  int morphTargetCount = 0);
+
+// The joint palette a skinned draw reads; any other draw binds the model's
+// fallback buffer.
+void bindJointMatrices(PbrShader& shader, const GPU::BufferRange& palette);
+void bindNoJointMatrices(PbrShader& shader, const GpuModel& model);
+
+// The primitive's morph deltas and its largest weights. A primitive without
+// targets binds the fallback buffer and zero weights.
+void bindMorphTargets(PbrShader& shader,
+                      const GpuModel& model,
+                      const GpuPrimitive& primitive,
+                      Span<const float> weights);
 void bindLights(PbrShader& shader, const GpuModel& model);
 void bindEnvironment(PbrShader& shader,
                      const GpuModel& model,

@@ -1,5 +1,13 @@
 #pragma once
 
+#include "Animation/AnimationPlayer.h"
+#include "Animation/Hierarchy.h"
+#include "Animation/Morph.h"
+#include "Animation/Pose.h"
+#include "Animation/PosedBounds.h"
+#include "Animation/Sampler.h"
+#include "Animation/Skeleton.h"
+#include "Animation/SkinPalette.h"
 #include "Import/GltfImporter.h"
 #include "Lighting/Directions.h"
 #include "Lighting/HdrImage.h"
@@ -9,5 +17,7 @@
 #include "Maths/UvTransform.h"
 #include "Model/Model.h"
 #include "ModelFormat.h"
+#include "Procedural/MaterialGrid.h"
+#include "Procedural/Sphere.h"
 #include "Scene/PunctualLights.h"
 #include "Scene/SceneTraversal.h"

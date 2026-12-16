@@ -163,6 +163,41 @@ auto tCubeFacesFollowConvention = test("EnvironmentDevice/equirectToCubeFaces") 
     }
 };
 
+auto tDrawnMipsMatchGenerated =
+    test("EnvironmentDevice/drawnCubeMipsMatchGeneratedOnes") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto drawnSettings = smallSettings();
+    drawnSettings.useGpuMipGeneration = false;
+
+    auto generated =
+        EnvironmentLighting::fromHdr(directionalEquirect(), smallSettings());
+    auto drawn = EnvironmentLighting::fromHdr(directionalEquirect(), drawnSettings);
+    check(generated.isValid() && drawn.isValid());
+    if (!generated.isValid() || !drawn.isValid())
+        return;
+
+    check(bakeAndDrawSky(generated).isValid());
+    check(bakeAndDrawSky(drawn).isValid());
+    check(drawn.environmentMaxLevel() == generated.environmentMaxLevel());
+
+    constexpr auto level = 2;
+    auto size = mipExtent(drawn.environmentCube().width(), level);
+
+    for (int face = 0; face < cubeFaceCount; ++face)
+    {
+        auto expected = readHalfLevel(generated.environmentCube(), level, face);
+        auto actual = readHalfLevel(drawn.environmentCube(), level, face);
+
+        for (int y = 0; y < size; ++y)
+            for (int x = 0; x < size; ++x)
+                check(near(
+                    rgbAt(actual, size, x, y), rgbAt(expected, size, x, y), 0.05f));
+    }
+};
+
 auto tPrefilterKeepsConstant =
     test("EnvironmentDevice/prefilterKeepsConstantRadiance") = []
 {
