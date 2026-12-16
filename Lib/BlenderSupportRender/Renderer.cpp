@@ -51,10 +51,11 @@ InstancePose poseOf(const DrawInstance& instance,
     if (animated == nullptr)
         return restPoseOf(instance);
 
-    auto det = animated->linearDeterminant();
+    auto world = *animated * instance.instanceMatrix;
+    auto det = world.linearDeterminant();
     auto normalMatrix =
-        std::abs(det) < 1e-8f ? Mat4 {} : animated->inverted().transposed();
-    return {*animated, normalMatrix, det < 0.f};
+        std::abs(det) < 1e-8f ? Mat4 {} : world.inverted().transposed();
+    return {world, normalMatrix, det < 0.f};
 }
 
 bool isSkinnedDraw(const DrawInstance& instance, const GpuPrimitive& primitive)

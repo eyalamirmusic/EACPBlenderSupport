@@ -485,8 +485,26 @@ stack) and read assets and goldens from the host's disk.
 
 ### Phase 8: extensions and polish (pick by need)
 - [ ] KHR_materials_emissive_strength / clearcoat / transmission / ior / specular / unlit
-- [ ] KHR_mesh_quantization, EXT_meshopt_compression. Draco / WebP / KTX2 by demand
+- [x] KHR_mesh_quantization, EXT_meshopt_compression. Draco / WebP / KTX2 by demand
 - [ ] Precompiled shader sets. Instanced draws for repeated meshes (EXT_mesh_gpu_instancing)
+
+*Status:* loader side done. KHR_mesh_quantization: 8/16-bit positions and
+texcoords (normalised or not) and signed normalised normals/tangents, also in
+morph targets, checked per semantic, quantised directions renormalised; a
+quantised file that doesn't declare the extension loads with a warning.
+EXT_/KHR_meshopt_compression: decoded at import with meshoptimizer v1.3 (MIT,
+decoder sources only) into zeroed storage for the `fallback` buffer, whose
+`uri` is never loaded; corrupt or out-of-range data is an error.
+EXT_mesh_gpu_instancing: `Node::instances` (TRS; custom attributes ignored with
+a warning), counted in model, posed and GPU bounds. Draco, WebP and KTX2 stay
+by demand: required → an "Unsupported required extension … not supported"
+error, used only → an "Ignored extension" warning. Tested against
+Avocado/AnimatedMorphCube glTF-Quantized, MeshoptCubeTest (both variants, no
+fallback .bin) and SimpleInstancing. Rendering expands instances into one draw
+each (`DrawInstance::instanceMatrix`); true GPU instancing needs per-instance
+inputs in `PbrShader`, so it waits for the shadows work to merge. Still
+pending: the KHR_materials_* shading extensions (after shadows) and
+precompiled shader sets.
 
 ---
 

@@ -27,10 +27,14 @@ function(attribute_sample name credit license_hash)
             "## [${name}](${url}/README.md) — ${credit}\n\n${terms}\n\n")
 endfunction()
 
-# A model whose variant is several files (a .gltf beside its .bin and images),
-# fetched into a directory of the model's name: pairs of file name and hash
-# follow the variant directory.
-function(fetch_sample_files name credit license_hash variant)
+function(download_sample source target hash)
+    file(DOWNLOAD "${sample_root}/${source}" "${sample_directory}/${target}"
+            EXPECTED_HASH "SHA256=${hash}")
+endfunction()
+
+# Files of one variant of a model, fetched into the given directory of the
+# test assets without attributing it: pairs of file name and hash follow.
+function(fetch_sample_variant name variant directory)
     set(files ${ARGN})
     list(LENGTH files count)
     math(EXPR last "${count} - 1")
@@ -38,10 +42,16 @@ function(fetch_sample_files name credit license_hash variant)
         math(EXPR hash_index "${index} + 1")
         list(GET files ${index} file_name)
         list(GET files ${hash_index} hash)
-        file(DOWNLOAD "${sample_root}/${name}/${variant}/${file_name}"
-                "${sample_directory}/${name}/${file_name}"
-                EXPECTED_HASH "SHA256=${hash}")
+        download_sample("${name}/${variant}/${file_name}"
+                "${directory}/${file_name}" ${hash})
     endforeach ()
+endfunction()
+
+# A model whose variant is several files (a .gltf beside its .bin and images),
+# fetched into a directory of the model's name: pairs of file name and hash
+# follow the variant directory.
+function(fetch_sample_files name credit license_hash variant)
+    fetch_sample_variant(${name} ${variant} ${name} ${ARGN})
     attribute_sample(${name} "${credit}" ${license_hash})
 endfunction()
 
@@ -95,6 +105,43 @@ fetch_sample_files(TextureTransformTest "© 2018 Microsoft (CC0)"
         Error.png 8d1032ef535a5c379bf78f9f565d3180ee3fc2d1cfef6892dee6e567728b619c
         NotSupported.png 1fbdeca7e5c105d677a39578e4bab82b89c8aa9f406ee681ede05635ea0f8c74
         UV.png ac37ff52fe06a4c8c35ad4e1e7e8da039dfa8afc9b629d40a44ca8b8cfe9d03d)
+
+# Phase 8 extensions. KHR_mesh_quantization variants of models attributed above.
+fetch_sample_variant(Avocado glTF-Quantized Avocado-Quantized
+        Avocado.gltf 0cb153be897b36ca62e7c08f6f9921c764063d791e4cef249b95c928bc324b85
+        Avocado.bin ec991f94879b1987d82e57e4edb13c0b48be65092177a541f146c2c71de27422
+        Avocado_baseColor.png 385dce948c3b9e8bc93e1c930d796e72b02cbd474b121a160d577de95ebbb48f
+        Avocado_normal.png 25783c211761b7e32497fdd3e2490f3bac05b738e5e2bc62fc5b78a270bb4e50
+        Avocado_roughnessMetallic.png 33ee80f7ccfd36825acfbd5ef0a51326bea49e33efed852dca44798798bd6901)
+fetch_sample_variant(AnimatedMorphCube glTF-Quantized AnimatedMorphCube-Quantized
+        AnimatedMorphCube.gltf ff514453beb4b2130fe4c0857a71f8af568a86258f814b4c7b9ac9a55722a850
+        AnimatedMorphCube.bin bde22d01f34dd8f5d83cfbb20a1a6d117ec48596157df5d484a58eba13cdff51)
+
+# KHR_meshopt_compression: the variant with optional compression, fetched
+# without its fallback .bin, which a decoder never reads, and beside it the
+# variant that requires the extension, which shares MeshoptCubeTest.bin.
+fetch_sample_files(MeshoptCubeTest "© 2025 Public (CC0), by Arseny Kapoulkine"
+        e1bc648cc7d7c387332d82e73431b7e0c79ac40fbae051d2bedeefcaee769c0d
+        glTF
+        MeshoptCubeTest.gltf 8721150e3409425acf83aa21986e55880360ab084c17e96409c25fac53477f72
+        MeshoptCubeTest.bin 6578c1d82c5cc2b228e9513e37f348ca89cdb24b5985aa0567efef8d3c014360
+        row0.png a26715d56e91e83b19e336174494bd3e39cfc3a5f1b6f1166951a9ec38bf6baa
+        row1.png 8b005615419b1efb98d3cce2fd9529fc53bd34337a317aece8cd4a7558053ec4
+        row2.png b4e1d53d2a5492adc2d148b19b421733fb23edf1a0aded6fea1ec11c710f11b0
+        row3.png ae96accde34a0a35ffe63a2fa4f777eaeacf6d3157e6ef69ba5da285949d7f77
+        row4.png 689cf0ae16c22125a4a1ad44e0431aed1a92a101def096161d133ec56906bca3
+        col0.png 250410286de74c532ee877b51b039228742a2e4d7fd611dce29230e841ab75f7
+        col1.png 10a6db3432385dceaacb15a66f94ce79c6c2460d9b1ef1f25c3399bd2d0ee521
+        col2.png 28f15b21a88b213315e13cdcb7914007934e69f3ed8b8dc9495f469d865d57e7
+        col3.png d518c528b85d9c2c5915c5822b152ac8c162da1bc11a9581e5486d53ebaeb11a
+        col4.png 8f5659a0451392c567217b432a6c83f65a6c22eb3a225e853daa45ec847abdb3)
+download_sample(MeshoptCubeTest/glTF-Meshopt/MeshoptCubeTest.gltf
+        MeshoptCubeTest/MeshoptCubeTest-Meshopt.gltf
+        b5947609f3d8aba58de3d43101df3b635ffaaab5849431f8518af6a98a040433)
+
+fetch_sample(SimpleInstancing "© 2023 Public (CC0), by Marco Hutter"
+        1c9425627481346a8c226118f7000db7cd7f80198e9f54331f8b664d16726f3f
+        bcf3b5efc3cffc3471dc2aafbd6ce3c2d91375976ef8c785d9b36e910615bb02)
 
 target_compile_definitions(BlenderSupportTests PRIVATE
         BLENDER_SAMPLE_DIRECTORY="${sample_directory}")

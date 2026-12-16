@@ -455,15 +455,12 @@ void collectDrawInstances(const Model& model, GpuModel& result)
 {
     auto restWorlds = worldMatrices(model);
 
-    auto addInstance = [&](int nodeIndex, const Mat4& worldMatrix)
+    auto addInstance = [&](int nodeIndex, const Mat4& nodeWorld, const Mat4& local)
     {
         const auto& node = model.nodes[nodeIndex];
         auto meshIndex = node.meshIndex;
-
-        if (meshIndex < 0 || meshIndex >= result.meshes.size())
-            return;
-
         const auto& mesh = result.meshes[meshIndex];
+        auto worldMatrix = nodeWorld * local;
         auto det = worldMatrix.linearDeterminant();
         auto instance = DrawInstance {};
         instance.nodeIndex = nodeIndex;
@@ -473,6 +470,7 @@ void collectDrawInstances(const Model& model, GpuModel& result)
         instance.normalMatrix = safeNormalMatrix(worldMatrix, det);
         instance.mirrored = det < 0.f;
         instance.morphWeights = defaultMorphWeights(node, mesh);
+        instance.instanceMatrix = local;
 
         if (node.skinIndex >= 0 && node.skinIndex < model.skins.size())
         {
@@ -488,7 +486,20 @@ void collectDrawInstances(const Model& model, GpuModel& result)
         result.instances.add(std::move(instance));
     };
 
-    visitSceneNodes(model, addInstance);
+    // Instances are expanded into separate draws: GPU instancing needs per-
+    // instance inputs in PbrShader.
+    auto addNode = [&](int nodeIndex, const Mat4& nodeWorld)
+    {
+        const auto& node = model.nodes[nodeIndex];
+
+        if (node.meshIndex < 0 || node.meshIndex >= result.meshes.size())
+            return;
+
+        for (const auto& local: instanceMatrices(node))
+            addInstance(nodeIndex, nodeWorld, local);
+    };
+
+    visitSceneNodes(model, addNode);
 
     if (model.nodes.empty() && !result.meshes.empty())
     {
