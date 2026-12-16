@@ -15,11 +15,6 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/CMake")
 
 include(CPM)
 
-# Nothing here or in eacp uses C++20 modules. Set before eacp is added so its
-# subtree inherits it: eacp_default_setup() below turns scanning off too, but
-# only for what comes after it.
-set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
-
 find_package(eacp REQUIRED)
 
 # eacp runs this for itself only when it is the top-level project: the Apple
