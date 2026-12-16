@@ -9,6 +9,7 @@ target_sources(blender-support-render PRIVATE
         PbrBinding.cpp
         PoseDeformation.cpp
         Renderer.cpp
+        Shadows/ShadowRenderer.cpp
         SkeletonOverlay.cpp
         Tonemap.cpp)
 

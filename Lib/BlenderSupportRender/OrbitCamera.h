@@ -2,6 +2,7 @@
 
 #include <BlenderSupport/Common.h>
 #include <BlenderSupport/Maths/Bounds.h>
+#include <BlenderSupport/Scene/SceneCamera.h>
 
 namespace BlenderSupport::Render
 {
@@ -24,5 +25,7 @@ struct OrbitCamera
     Mat4 viewMatrix() const;
     Mat4 projectionMatrix(float aspectRatio) const;
     Mat4 viewProjectionMatrix(float aspectRatio) const;
+
+    SceneCamera sceneCamera() const;
 };
 } // namespace BlenderSupport::Render

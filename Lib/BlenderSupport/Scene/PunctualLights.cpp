@@ -35,13 +35,15 @@ PunctualLight placedLight(const Light& source, const Mat4& world)
     return light;
 }
 
-PunctualLight directional(const Vec3& travel, const Vec3& colour, float lux)
+PunctualLight
+    directional(const Vec3& travel, const Vec3& colour, float lux, bool castsShadows)
 {
     auto light = PunctualLight {};
     light.type = LightType::Directional;
     light.direction = normalize(travel);
     light.colour = colour;
     light.intensity = lux;
+    light.castsShadows = castsShadows;
     return light;
 }
 } // namespace
@@ -76,9 +78,9 @@ Vector<PunctualLight> gatherSceneLights(const Model& model)
 Vector<PunctualLight> defaultLightRig()
 {
     auto rig = Vector<PunctualLight> {};
-    rig.add(directional({-0.5f, -0.8f, -0.6f}, {1.f, 0.96f, 0.9f}, 3.f));
-    rig.add(directional({0.8f, -0.3f, -0.5f}, {0.85f, 0.9f, 1.f}, 1.f));
-    rig.add(directional({0.2f, -0.5f, 0.9f}, {1.f, 1.f, 1.f}, 2.f));
+    rig.add(directional({-0.5f, -0.8f, -0.6f}, {1.f, 0.96f, 0.9f}, 3.f, true));
+    rig.add(directional({0.8f, -0.3f, -0.5f}, {0.85f, 0.9f, 1.f}, 1.f, false));
+    rig.add(directional({0.2f, -0.5f, 0.9f}, {1.f, 1.f, 1.f}, 2.f, false));
     return rig;
 }
 

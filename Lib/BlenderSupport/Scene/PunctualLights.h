@@ -23,6 +23,9 @@ struct PunctualLight
     float range = 0;
     float innerConeAngle = 0;
     float outerConeAngle = std::numbers::pi_v<float> / 4;
+    // Whether the light gets a shadow map when the renderer's shadows are on
+    // (see assignShadowSlots for how many of each kind fit).
+    bool castsShadows = true;
 };
 
 // Spot cone attenuation as saturate(cos(angle) * scale + offset)^2, the form

@@ -107,6 +107,7 @@ GPU::OverrideValues PbrFeatures::overrides() const
     values.set("encodeForDisplay", encodeForDisplay);
     values.set("hasSkinning", skinning);
     values.set("hasMorphTargets", morphTargets);
+    values.set("hasShadows", shadows);
     return values;
 }
 

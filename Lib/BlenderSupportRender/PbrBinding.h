@@ -24,6 +24,7 @@ struct PbrFeatures
     bool encodeForDisplay = false;
     bool skinning = false;
     bool morphTargets = false;
+    bool shadows = false;
 
     bool operator==(const PbrFeatures&) const = default;
 

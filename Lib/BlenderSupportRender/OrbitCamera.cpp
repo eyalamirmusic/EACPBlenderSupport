@@ -79,4 +79,9 @@ Mat4 OrbitCamera::viewProjectionMatrix(float aspectRatio) const
 {
     return projectionMatrix(aspectRatio) * viewMatrix();
 }
+
+SceneCamera OrbitCamera::sceneCamera() const
+{
+    return {viewMatrix(), eyePosition(), verticalFov, nearPlane, farPlane};
+}
 } // namespace BlenderSupport::Render
