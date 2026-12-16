@@ -144,10 +144,9 @@ int changedPixels(const Image& a, const Image& b)
     return changed;
 }
 
-#ifdef BLENDER_SAMPLE_DIRECTORY
-std::optional<Model> loadSample(std::string_view fileName)
+std::optional<Model> loadModel(const FilePath& path)
 {
-    auto result = importGltf(FilePath {BLENDER_SAMPLE_DIRECTORY} / fileName);
+    auto result = importGltf(path);
     check(result.model.has_value(), result.error);
     return result.model;
 }
@@ -155,16 +154,16 @@ std::optional<Model> loadSample(std::string_view fileName)
 // Renders a clip at a quarter, half and three quarters of its length: every
 // frame keeps its lit pixels inside the pose's projected CPU bounds, and at
 // least one differs from the rest pose by minimumChanged pixels.
-void checkSampleAnimates(std::string_view fileName,
-                         int minimumChanged,
-                         int clipIndex = 0)
+void checkModelAnimates(const FilePath& path, int minimumChanged, int clipIndex = 0)
 {
     if (!Device::shared().isValid())
         return;
 
-    auto model = loadSample(fileName);
+    auto model = loadModel(path);
     if (!model)
         return;
+
+    auto fileName = path.fileName();
 
     check(clipIndex < model->animations.size(), std::string {fileName});
     if (clipIndex >= model->animations.size())
@@ -211,6 +210,15 @@ void checkSampleAnimates(std::string_view fileName,
 
     check(mostChanged >= minimumChanged,
           std::string {fileName} + " changed " + std::to_string(mostChanged));
+}
+
+#ifdef BLENDER_SAMPLE_DIRECTORY
+void checkSampleAnimates(std::string_view fileName,
+                         int minimumChanged,
+                         int clipIndex = 0)
+{
+    checkModelAnimates(
+        FilePath {BLENDER_SAMPLE_DIRECTORY} / fileName, minimumChanged, clipIndex);
 }
 #endif
 
@@ -284,4 +292,12 @@ auto tMorphCubeAnimates = test("AnimatedRender/animatedMorphCubeAnimates") = []
 
 auto tMorphStressAnimates = test("AnimatedRender/morphStressTestAnimates") = []
 { checkSampleAnimates("MorphStressTest.glb", 50, morphStressPulse); };
+#endif
+
+#ifdef BLENDER_OWN_ASSET_DIRECTORY
+auto tTwoBoneRigAnimates = test("AnimatedRender/twoBoneRigAnimates") = []
+{
+    checkModelAnimates(FilePath {BLENDER_OWN_ASSET_DIRECTORY} / "TwoBoneRig.glb",
+                       100);
+};
 #endif

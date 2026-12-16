@@ -21,17 +21,22 @@ target_sources(blender-support PRIVATE
         Animation/Sampler.cpp
         Animation/Skeleton.cpp
         Animation/SkinPalette.cpp
+        Blender/BlendImport.cpp
+        Blender/BlenderLocator.cpp
         Import/GltfAnimations.cpp
         Import/GltfImporter.cpp
         Import/GltfMaterials.cpp
         Import/GltfMeshes.cpp
         Import/GltfScene.cpp
         Import/ImageDecode.cpp
+        Import/ModelImporter.cpp
+        Import/ObjImporter.cpp
         Lighting/Directions.cpp
         Lighting/HdrImage.cpp
         Lighting/NeutralEnvironment.cpp
         Lighting/SpecularBrdf.cpp
         Lighting/SphericalHarmonics.cpp
+        Live/LiveModel.cpp
         ModelFormat.cpp
         Procedural/MaterialGrid.cpp
         Procedural/Sphere.cpp
@@ -40,6 +45,26 @@ target_sources(blender-support PRIVATE
 # The include root is Lib/, so code spells its includes
 # <BlenderSupport/BlenderSupport.h>, the same shape as eacp's <eacp/GPU/GPU.h>.
 target_include_directories(blender-support PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
+
+# Tools/blender/export_gltf.py goes into the library as a string, so opening a
+# .blend exports with the pinned settings without the repo at hand.
+set(export_script "${PROJECT_SOURCE_DIR}/Tools/blender/export_gltf.py")
+set(generated_directory "${CMAKE_CURRENT_BINARY_DIR}/Generated")
+file(READ "${export_script}" export_script_source)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${export_script}")
+file(CONFIGURE
+        OUTPUT "${generated_directory}/BlenderSupportGenerated/ExportScript.h"
+        CONTENT [=[#pragma once
+
+#include <string_view>
+
+namespace BlenderSupport::Generated
+{
+inline constexpr std::string_view exportScript = R"blenderscript(@export_script_source@)blenderscript";
+}
+]=]
+        @ONLY)
+target_include_directories(blender-support PRIVATE "${generated_directory}")
 
 target_link_libraries(blender-support PUBLIC eacp-core PRIVATE blender-import-dependencies)
 

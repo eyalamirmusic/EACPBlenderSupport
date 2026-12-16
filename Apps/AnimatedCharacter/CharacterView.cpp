@@ -107,7 +107,7 @@ void CharacterView::loadModel(Model newModel, const std::string& name)
 
 bool CharacterView::loadModelFile(const FilePath& path)
 {
-    auto result = importGltf(path);
+    auto result = importModel(path);
 
     if (!result.model)
     {

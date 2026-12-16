@@ -1,19 +1,41 @@
 #!/usr/bin/env python3
+"""Rebuild Assets/*.glb from Assets/src/*.blend with Blender.
+
+First runs each source builder (a script that makes Assets/src/<Name>.blend)
+whose .blend is missing, or all of them with --regenerate, then exports every
+Assets/src/*.blend to Assets/<Name>.glb through export_gltf.py.
+"""
+
 import argparse
+import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 MACOS_BLENDER_PATH = Path("/Applications/Blender.app/Contents/MacOS/Blender")
+BLENDER_VARIABLE = "BLENDER_SUPPORT_BLENDER"
+
+# Assets/src/<name>.blend is made by Tools/blender/<script>.
+SOURCE_BUILDERS = {
+    "TwoBoneRig": "make_two_bone_rig.py",
+}
+
+
+def executable_in(path: Path) -> Path:
+    if path.suffix == ".app":
+        return path / "Contents" / "MacOS" / "Blender"
+    return path
 
 
 def find_blender(explicit: str | None) -> Path:
-    if explicit:
-        candidate = Path(explicit)
+    named = explicit or os.environ.get(BLENDER_VARIABLE)
+
+    if named:
+        candidate = executable_in(Path(named))
         if candidate.is_file():
             return candidate
-        raise FileNotFoundError(f"Blender executable not found at: {explicit}")
+        raise FileNotFoundError(f"Blender executable not found at: {named}")
 
     which = shutil.which("blender")
     if which:
@@ -23,7 +45,8 @@ def find_blender(explicit: str | None) -> Path:
         return MACOS_BLENDER_PATH
 
     raise FileNotFoundError(
-        "Could not locate Blender. Pass --blender <path>, add blender to PATH, "
+        f"Could not locate Blender. Pass --blender <path>, set {BLENDER_VARIABLE}, "
+        "add blender to PATH, "
         f"or install it at {MACOS_BLENDER_PATH}."
     )
 
@@ -50,17 +73,62 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=repo_root / "Assets",
         help="Directory for exported .glb files.",
     )
+    parser.add_argument(
+        "--regenerate",
+        action="store_true",
+        help="Run every source builder again, even where its .blend exists.",
+    )
     return parser.parse_args(argv)
+
+
+def build_sources(blender_bin: Path, src_dir: Path, regenerate: bool) -> None:
+    tools = Path(__file__).resolve().parent
+
+    for name, script in SOURCE_BUILDERS.items():
+        blend_path = src_dir / f"{name}.blend"
+
+        if blend_path.is_file() and not regenerate:
+            continue
+
+        print(f"Building {blend_path} with {script}")
+        subprocess.run(
+            [
+                str(blender_bin),
+                "-b",
+                "--factory-startup",
+                "--python-exit-code",
+                "1",
+                "--python",
+                str(tools / script),
+                "--",
+                str(blend_path),
+            ],
+            check=True,
+        )
+
+
+def export_blend(blender_bin: Path, blend_path: Path, out_path: Path) -> None:
+    export_script = Path(__file__).resolve().with_name("export_gltf.py")
+    print(f"Exporting {blend_path.name} -> {out_path}")
+    subprocess.run(
+        [
+            str(blender_bin),
+            "-b",
+            "--factory-startup",
+            str(blend_path),
+            "--python-exit-code",
+            "1",
+            "--python",
+            str(export_script),
+            "--",
+            str(out_path),
+        ],
+        check=True,
+    )
 
 
 def main(argv: list[str]) -> int:
     args = parse_args(argv)
-    export_script = Path(__file__).resolve().with_name("export_gltf.py")
-    blend_files = sorted(args.src_dir.glob("*.blend")) if args.src_dir.is_dir() else []
-
-    if not blend_files:
-        print(f"No .blend files found in {args.src_dir}")
-        return 0
 
     try:
         blender_bin = find_blender(args.blender)
@@ -68,21 +136,19 @@ def main(argv: list[str]) -> int:
         print(str(exc), file=sys.stderr)
         return 1
 
+    args.src_dir.mkdir(parents=True, exist_ok=True)
+    build_sources(blender_bin, args.src_dir, args.regenerate)
+
+    blend_files = sorted(args.src_dir.glob("*.blend"))
+
+    if not blend_files:
+        print(f"No .blend files found in {args.src_dir}")
+        return 0
+
     args.out_dir.mkdir(parents=True, exist_ok=True)
 
     for blend_path in blend_files:
-        out_path = args.out_dir / f"{blend_path.stem}.glb"
-        cmd = [
-            str(blender_bin),
-            "-b",
-            str(blend_path),
-            "--python",
-            str(export_script),
-            "--",
-            str(out_path),
-        ]
-        print(f"Exporting {blend_path.name} -> {out_path}")
-        subprocess.run(cmd, check=True)
+        export_blend(blender_bin, blend_path, args.out_dir / f"{blend_path.stem}.glb")
 
     return 0
 

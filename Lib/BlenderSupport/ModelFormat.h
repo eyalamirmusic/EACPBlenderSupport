@@ -8,8 +8,12 @@ enum class ModelFormat
 {
     Unknown,
     GLTF,
-    GLB
+    GLB,
+    OBJ,
+    Blend
 };
 
 ModelFormat formatFromPath(const FilePath& path);
+
+bool isGltfFormat(ModelFormat format);
 } // namespace BlenderSupport

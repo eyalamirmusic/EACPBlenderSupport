@@ -7,19 +7,33 @@ set(NANO_TEST_GROUP_BY PREFIX)
 nano_add_executable(BlenderSupportTests
         SOURCES
             AnimationTests.cpp
+            BlenderTests.cpp
             Bounds.cpp
             EnvironmentTests.cpp
             GltfImporter.cpp
             ImageDecode.cpp
             KhronosMaterials.cpp
             LightsAndUvTransform.cpp
+            LiveModelTests.cpp
             ModelFormatTests.cpp
+            ObjImporterTests.cpp
             OwnAssets.cpp
             ProceduralTests.cpp
         TARGETS blender-support)
 
 target_compile_definitions(BlenderSupportTests PRIVATE
         BLENDER_OWN_ASSET_DIRECTORY="${CMAKE_SOURCE_DIR}/Assets")
+
+# A stand-in Blender executable, so opening a .blend is tested end to end
+# (subprocess, export script, temporary .glb) on boxes without Blender.
+if (NOT EMSCRIPTEN)
+    add_executable(FakeBlender FakeBlender.cpp)
+    target_link_libraries(FakeBlender PRIVATE eacp-core)
+    set_default_target_setting(FakeBlender)
+    add_dependencies(BlenderSupportTests FakeBlender)
+    target_compile_definitions(BlenderSupportTests PRIVATE
+            BLENDER_FAKE_BLENDER="$<TARGET_FILE:FakeBlender>")
+endif ()
 
 option(BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS "Test pinned Khronos glTF samples" ON)
 if (BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS)
@@ -48,6 +62,38 @@ if (EACP_HAS_GPU)
             BLENDER_OWN_ASSET_DIRECTORY="${CMAKE_SOURCE_DIR}/Assets"
             BLENDER_GOLDEN_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/Goldens"
             BLENDER_GOLDEN_OUTPUT_DIRECTORY="${CMAKE_CURRENT_BINARY_DIR}/GoldenOutput")
+endif ()
+
+# The Viewer's hot reload, headless: a half-written model is ignored, the
+# complete one replaces it within two seconds and the camera stays put.
+if (TARGET Viewer AND NOT EMSCRIPTEN)
+    add_test(NAME Viewer.hotReload
+            COMMAND Viewer --check-reload
+                "${CMAKE_SOURCE_DIR}/Assets/CheckerCube.glb"
+                "${CMAKE_SOURCE_DIR}/Assets/MultiMaterial.glb")
+
+    # Save in a real headless Blender with the eacp_live_link add-on, reload in
+    # the Viewer in under two seconds with the camera kept. Skipped where no
+    # Blender is found (BLENDER_SUPPORT_BLENDER, PATH, /Applications).
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+
+    if (Python3_Interpreter_FOUND)
+        add_test(NAME Viewer.liveLinkBlender
+                COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_SOURCE_DIR}/Tools/blender/measure_live_link.py"
+                    --viewer "$<TARGET_FILE:Viewer>")
+        set_tests_properties(Viewer.liveLinkBlender PROPERTIES
+                SKIP_RETURN_CODE 77
+                TIMEOUT 300)
+    endif ()
+endif ()
+
+# The Blender-made rig (Tools/blender/make_two_bone_rig.py) through the
+# AnimatedCharacter demo's headless check.
+if (TARGET AnimatedCharacter AND NOT EMSCRIPTEN)
+    add_test(NAME AnimatedCharacter.twoBoneRig
+            COMMAND AnimatedCharacter --check
+                "${CMAKE_SOURCE_DIR}/Assets/TwoBoneRig.glb")
 endif ()
 
 # The web runs the suites under node on the host's file system, so the asset

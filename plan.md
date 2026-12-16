@@ -257,8 +257,14 @@ or Khronos PBR Neutral, plus exposure).
   animations as actions/NLA tracks, shape keys on, selected-only optional). Run as
   `blender -b in.blend --python export_gltf.py -- out.glb`.
 - `rebuild_assets.py`: re-exports every `Assets/src/*.blend` → `Assets/*.glb`, so test
-  assets are reproducible and reviewable. Run on studio (macOS, where Blender is likeliest
-  installed; confirm, §13 Q4).
+  assets are reproducible and reviewable, after building any missing source `.blend`
+  from its script (`make_two_bone_rig.py` → `TwoBoneRig.blend`; `--regenerate` rebuilds
+  them all). Run as `python3 Tools/blender/rebuild_assets.py [--blender <path>]` where
+  Blender is installed (the MacBook so far, §13 Q4). Each export records
+  `asset.extras.blenderVersion`.
+- `measure_live_link.py --viewer <Viewer>`: times save-in-Blender → Viewer reload end to
+  end (headless Blender + add-on + `live_link_saves.py`, `Viewer --check-live-link`);
+  the ctest `Viewer.liveLinkBlender`.
 - `eacp_live_link` add-on (Phase 7): a panel button / on-save handler that exports to a
   watched folder. The Viewer's eacp `FileWatcher` reloads the model and keeps the camera.
   No socket protocol needed. An HTTP push through eacp `Network` is a possible later step.
@@ -425,8 +431,14 @@ stack) and read assets and goldens from the host's disk.
   *Status:* the six Khronos samples animate on Metal, Vulkan and D3D12
   (`AnimatedRender/*` tests and `AnimatedCharacter --check`, which keep every
   frame inside the pose's CPU-skinned bounds; frames inspected by eye).
-  MorphStressTest's "Pulse" moves all eight blocks at once. Still open: a
-  Blender-made rig (no rigged asset in `Assets/` yet).
+  MorphStressTest's "Pulse" moves all eight blocks at once. The Blender-made
+  rig round-trips: `Assets/TwoBoneRig.glb` (CC0, from `Assets/src/TwoBoneRig.blend`,
+  built by `Tools/blender/make_two_bone_rig.py` in Blender 5.3.1) has one skin
+  with two joints and one action, "Bend". `OwnAssets/twoBoneRig` checks the
+  skin, the clip and the CPU-skinned bounds through the clip (upright at both
+  ends, folded at the middle), and `AnimatedRender/twoBoneRigAnimates` and the
+  ctest `AnimatedCharacter.twoBoneRig` (`AnimatedCharacter --check`) render it
+  inside those bounds on Metal, Vulkan and D3D12.
 
 ### Phase 5: web
 - [x] Viewer + MaterialShowcase as web executables
@@ -457,10 +469,96 @@ stack) and read assets and goldens from the host's disk.
 - **Accept:** stable, acne-free shadows on all backends.
 
 ### Phase 7: Blender workflow
-- [ ] `eacp_live_link` add-on + Viewer hot reload via `FileWatcher`
-- [ ] Open `.blend` through a headless Blender subprocess (`Processes`) when available
-- [ ] OBJ import (optional)
+- [x] `eacp_live_link` add-on + Viewer hot reload via `FileWatcher`
+- [x] Open `.blend` through a headless Blender subprocess (`Processes`) when available
+- [x] OBJ import (optional)
 - **Accept:** save in Blender, Viewer updates in < 2 s with camera preserved.
+  *Status:* met, in real Blender 5.3.1 (§13 Q4). On studio, saving in a
+  headless Blender with the add-on reloads the Viewer in 228 to 344 ms (mean
+  279 ms over 8 saves, the first one 344 ms as it frames a new model) with the
+  camera bit-identical and no half-written file ever imported. The add-on's
+  save and export take 20 to 50 ms of that; the rest is the Viewer's 100 ms
+  poll and 150 ms settle.
+  - `LiveModel` (`Live/LiveModel.h`, eacp-core only) wraps a `FileWatcher`
+    (100 ms poll, 150 ms settle). Open a model file and it reloads whenever that
+    file changes (for `.gltf`/`.obj`, whenever anything in its folder changes).
+    Open a folder and it shows whichever model was written there last. A file
+    that fails to import, such as one caught half-written, keeps the current
+    model and reports the error, and the write that completes it triggers the
+    reload. Loading the same path again counts as a reload, so the Viewer keeps
+    its camera and clip; a new path frames the camera.
+  - The Viewer now opens every model through `LiveModel`, so every opened file
+    hot-reloads. `--live-link` watches `<temp>/eacp_live_link`
+    (`defaultLiveLinkFolder()`), `--watch <folder|file>` watches any path, and
+    `--blender <path>` picks the Blender executable. MaterialShowcase and
+    AnimatedCharacter switched to `importModel` (glTF, OBJ, `.blend`).
+  - `Tools/blender/eacp_live_link.py` is a single-file legacy add-on with a
+    3D-view sidebar panel ("eacp": folder, Export on Save, Selected Only,
+    Export button) and a `save_post` handler. It exports with
+    `export_gltf.py`'s `export_glb` (found next to the add-on or set in the
+    add-on preferences) to `<folder>/.partial/<blend>.glb`, then renames the
+    file into place. For one session without installing:
+    `blender scene.blend --python Tools/blender/eacp_live_link.py`. Checked in
+    Blender 5.3.1 headless, both as an installed add-on (enabled through
+    `addon_utils`, export script set in its preferences) and run as a script:
+    the `save_post` handler exports on every save (`.partial` left empty, the
+    `.glb` renamed into place), the panel's operator exports too, and Python's
+    `tempfile.gettempdir()` in Blender matches the Viewer's
+    `defaultLiveLinkFolder()`. Nothing in the add-on needed changing.
+  - `.blend`: `findBlender` checks, in order, `--blender`, `BLENDER_SUPPORT_BLENDER`,
+    `blender` on PATH, then the standard installs (newest version first:
+    `/Applications/Blender*.app`, `C:/Program Files/Blender Foundation/Blender*`,
+    `/usr/bin`, snap, flatpak, `/opt/blender*`). `importBlend` and
+    `importBlendAsync` run `blender -b --factory-startup <blend>
+    --python-exit-code 1 --python export_gltf.py -- <tmp>.glb` through
+    `Processes` and import the result. `export_gltf.py` is built into the
+    library as a string, so it is the one copy of the pinned settings. If Blender
+    is missing, the error names the variable and PATH. A `.blend` opened in the
+    Viewer is converted off the main thread and re-exported on every save, so
+    plain Ctrl+S works even without the add-on.
+  - OBJ: `importObj` handles `v`/`vt`/`vn`/`f` (fans, negative indices), vertex
+    colours, `o` objects as meshes, `usemtl` batches as primitives, flat normals
+    where none are given, and UVs flipped to a top-left origin. MTL support is
+    Kd, d/Tr, Ke, Ns (Blender's `(1 - r)^2 * 1000` mapping), Pr, Pm and map_Kd
+    (sRGB, shared images).
+  - Tests: `LiveModel/*` (rewrite reloads; a half-written file is reported and
+    never shown; folder mode; `.mtl` sidecar; missing-then-created; close),
+    `BlendImport/*` and `BlenderLocator/*` against `FakeBlender`, a test
+    executable that checks it was called like Blender and "exports" a `.glb`
+    renamed `.blend`, `ObjImporter/*`, and the ctest `Viewer.hotReload`
+    (`Viewer --check-reload A B`). That last one is headless: it overwrites a
+    shown copy of A with half of B, then all of B, and checks that the partial
+    write was ignored, that the reload arrived in < 2 s with the camera
+    bit-identical, and that the frame is lit. Measured write-to-reload:
+    293 ms on studio (Metal), 303 ms on linux (Vulkan), 341 ms on win-desktop
+    (D3D12). The add-on's export time comes on top of that.
+  - Real Blender: `export_gltf.py` ran unchanged in Blender 5.3.1 (every pinned
+    exporter option still exists under the same name and enum values). It now
+    also writes `asset.extras.blenderVersion` into every `.glb` it exports, as
+    §12 asks. `rebuild_assets.py` also honours `BLENDER_SUPPORT_BLENDER`, runs
+    the source builders (`make_two_bone_rig.py`) whose `.blend` is missing (all
+    of them with `--regenerate`), and exports with `--factory-startup` and
+    `--python-exit-code 1`, as `importBlend` does. Exports are deterministic:
+    two runs give byte-identical `.glb`s.
+  - Real-Blender tests, which pass without checking anything where
+    `findBlender` finds no Blender: `RealBlender/importsTheTwoBoneRigBlend`
+    (`importBlend` on `Assets/src/TwoBoneRig.blend` gives the committed
+    `.glb`'s skin, clip and bounds; 1.2 s on studio) and
+    `RealBlender/liveModelReexportsASavedBlend` (a `LiveModel` on a copy of
+    it reloads in place when it is saved again). The ctest
+    `Viewer.liveLinkBlender` runs `Tools/blender/measure_live_link.py`:
+    `Viewer --check-live-link <n> --watch <folder>` (headless; prints the
+    wall-clock time of every update and fails on a moved camera or a failed
+    import) against a headless Blender with the add-on that saves the scene
+    `n + 1` times (`live_link_saves.py`), and fails if any save takes 2 s or
+    more to reach the Viewer. Without Blender it exits 77, which ctest
+    reports as skipped.
+  - Still open: none of the build boxes has Blender installed. It is on this
+    MacBook only, so the real-Blender tests and `Viewer.liveLinkBlender` were
+    run on studio against a temporary copy of the MacBook's Blender.app
+    (`BLENDER_SUPPORT_BLENDER`), since removed; on linux and win they skip.
+    The add-on has not been clicked through in Blender's GUI (panel layout,
+    Install from Disk).
 
 ### Phase 8: extensions and polish (pick by need)
 - [ ] KHR_materials_emissive_strength / clearcoat / transmission / ior / specular / unlit
@@ -498,6 +596,17 @@ stack) and read assets and goldens from the host's disk.
    glTF-Sample-Viewer does; exposure brings scenes into range.
 4. **Blender availability:** which boxes have Blender (version)? Needed for
    `rebuild_assets.py`, `.blend` opening and the live-link tests.
+   *Answer (checked again 2026-12-16):* Blender **5.3.1** (built 2026-12-08,
+   glTF exporter "Khronos glTF Blender I/O v5.3.43") is installed on the
+   **MacBook** only, at `/Applications/Blender.app`. studio, linux and win still
+   have none (no `/Applications/Blender*.app` or Spotlight hit on studio,
+   nothing on PATH, `/opt` or flatpak on linux, no `C:/Program Files/Blender
+   Foundation` or winget package on win). The assets were rebuilt with the
+   MacBook's Blender, and the real-Blender tests ran on studio against a
+   temporary copy of it. For those tests to run on their own, install
+   Blender on studio as well (`/Applications`, where `findBlender`,
+   `rebuild_assets.py` and `measure_live_link.py` look), or point
+   `BLENDER_SUPPORT_BLENDER` at one.
 5. **Render goldens:** per-backend goldens committed to the repo, or tolerance-only
    structural checks plus manual comparison?
    *Decided (Phase 3):* both. Structural checks stay, and `Golden/*` tests in

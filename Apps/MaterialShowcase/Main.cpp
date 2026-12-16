@@ -130,7 +130,7 @@ struct ShowcaseView final : GPU::GPUView
 
     bool loadModelFile(const FilePath& path)
     {
-        auto result = importGltf(path);
+        auto result = importModel(path);
 
         if (!result.model)
         {
