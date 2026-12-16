@@ -452,7 +452,7 @@ struct PbrShader final : GPU::ShaderProgram
         {
             return select(encoded <= 0.04045f,
                           encoded * (1.f / 12.92f),
-                          pow((encoded + 0.055f) * (1.f / 1.055f), 2.4f));
+                          pow(max((encoded + 0.055f) * (1.f / 1.055f), 0.f), 2.4f));
         };
         auto srgbToLinear = [&](const Float3& encoded)
         {
@@ -486,10 +486,12 @@ struct PbrShader final : GPU::ShaderProgram
         auto alphaRoughness = roughness * roughness;
         auto alphaSquared = alphaRoughness * alphaRoughness;
 
+        auto schlickWeight = [&](const Float& cosine)
+        { return pow(max(1.f - cosine, 0.f), 5.f); };
         auto fresnelSchlick = [&](const Float3& normalF0,
                                   const Float3& grazingF90,
                                   const Float& cosine)
-        { return normalF0 + (grazingF90 - normalF0) * pow(1.f - cosine, 5.f); };
+        { return normalF0 + (grazingF90 - normalF0) * schlickWeight(cosine); };
         auto ggxDistribution = [&](const Float& nDotH, const Float& alphaSq)
         {
             auto lobe = nDotH * nDotH * (alphaSq - 1.f) + 1.f;
@@ -826,7 +828,7 @@ struct PbrShader final : GPU::ShaderProgram
             auto fresnelRoughness =
                 normalF0
                 + (max(splat(smoothness) * grazingF90, normalF0) - normalF0)
-                      * pow(1.f - cosine, 5.f);
+                      * schlickWeight(cosine);
             auto table = brdfTable(cosine, surfaceRoughness);
             auto prefilterLevel = surfaceRoughness * specularMaxLevel;
             auto prefiltered =
