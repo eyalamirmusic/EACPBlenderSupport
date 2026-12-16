@@ -16,6 +16,7 @@ nano_add_executable(BlenderSupportTests
             ModelFormatTests.cpp
             OwnAssets.cpp
             ProceduralTests.cpp
+            ShadowMathsTests.cpp
         TARGETS blender-support)
 
 target_compile_definitions(BlenderSupportTests PRIVATE
@@ -36,6 +37,7 @@ if (EACP_HAS_GPU)
                 KhronosMaterialRenderTests.cpp
                 PbrRenderTests.cpp
                 RenderTests.cpp
+                ShadowRenderTests.cpp
                 SkinningRenderTests.cpp
             TARGETS blender-support-render eacp-test-support)
 
@@ -70,7 +72,7 @@ if (EMSCRIPTEN)
     file(WRITE "${CMAKE_BINARY_DIR}/CTestCustom.cmake"
             "set(CTEST_CUSTOM_TESTS_IGNORE ${web_suites})\n")
 
-    foreach (app Viewer MaterialShowcase AnimatedCharacter)
+    foreach (app Viewer MaterialShowcase AnimatedCharacter LitScene)
         if (TARGET ${app})
             eacp_web_add_app_tests(${app} RUN_FOR 3)
         endif ()

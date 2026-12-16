@@ -255,6 +255,11 @@ int Renderer::hdrSampleCount() const
     return hdrTexture.has_value() ? hdrTexture->sampleCount() : 0;
 }
 
+const ShadowFrame& Renderer::shadowFrame() const
+{
+    return shadowMaps.lastFrame();
+}
+
 PbrShader& Renderer::shaderFor(const PipelineKey& key)
 {
     for (auto& entry: pipelines)
@@ -331,9 +336,80 @@ GPU::BufferRange Renderer::streamPalette(Span<const Mat4> palette)
     return jointPalettes->write(palette.data(), bytes);
 }
 
+Vector<ShadowCaster> Renderer::shadowCasters(const GpuModel& model,
+                                             const ModelDeformation& deformation)
+{
+    static const auto fallbackMaterial = GpuMaterial {};
+    auto casters = Vector<ShadowCaster> {};
+
+    if (!model.isValid())
+        return casters;
+
+    for (const auto& instance: model.instances)
+    {
+        if (instance.meshIndex < 0 || instance.meshIndex >= model.meshes.size())
+            continue;
+
+        const auto& mesh = model.meshes[instance.meshIndex];
+        auto pose = poseOf(instance, deformation);
+        auto palette = std::optional<GPU::BufferRange> {};
+
+        for (const auto& primitive: mesh.primitives)
+        {
+            if (!isDrawable(primitive))
+                continue;
+
+            if (isSkinnedDraw(instance, primitive) && !palette.has_value())
+            {
+                auto joints =
+                    mergedPalette(instance.restPalette,
+                                  deformation.skinPalette(instance.nodeIndex));
+                palette = streamPalette(joints);
+            }
+
+            auto caster = ShadowCaster {};
+            caster.primitive = &primitive;
+            caster.material = &materialFor(model, primitive, fallbackMaterial);
+            caster.worldMatrix = pose.worldMatrix;
+            caster.jointPalette =
+                isSkinnedDraw(instance, primitive) ? palette : std::nullopt;
+            caster.morphWeights = morphWeightsFor(instance, deformation);
+            casters.add(caster);
+        }
+    }
+
+    return casters;
+}
+
 void Renderer::render(GPU::Frame& frame,
                       const GpuModel& model,
                       const OrbitCamera& camera,
+                      const RenderOptions& options,
+                      const ModelDeformation& deformation)
+{
+    render(frame, model, camera.sceneCamera(), options, deformation);
+}
+
+void Renderer::drawScene(GPU::RenderPass& pass,
+                         const GpuModel& model,
+                         const OrbitCamera& camera,
+                         GPU::PixelFormat colorFormat,
+                         int sampleCount,
+                         const RenderOptions& options,
+                         const ModelDeformation& deformation)
+{
+    drawScene(pass,
+              model,
+              camera.sceneCamera(),
+              colorFormat,
+              sampleCount,
+              options,
+              deformation);
+}
+
+void Renderer::render(GPU::Frame& frame,
+                      const GpuModel& model,
+                      const SceneCamera& camera,
                       const RenderOptions& options,
                       const ModelDeformation& deformation)
 {
@@ -354,6 +430,15 @@ void Renderer::render(GPU::Frame& frame,
 
     if (!target.isValid())
         return;
+
+    auto casters = options.shadows.enabled ? shadowCasters(model, deformation)
+                                           : Vector<ShadowCaster> {};
+    shadowMaps.render(frame,
+                      model,
+                      Span<const ShadowCaster>(casters.data(), casters.size()),
+                      camera,
+                      static_cast<float>(width) / static_cast<float>(height),
+                      options.shadows);
 
     {
         auto scenePass = GPU::RenderPassDescriptor {};
@@ -399,7 +484,7 @@ void Renderer::drawSky(GPU::RenderPass& pass,
 
 void Renderer::drawScene(GPU::RenderPass& pass,
                          const GpuModel& model,
-                         const OrbitCamera& camera,
+                         const SceneCamera& camera,
                          GPU::PixelFormat colorFormat,
                          int sampleCount,
                          const RenderOptions& options,
@@ -409,10 +494,11 @@ void Renderer::drawScene(GPU::RenderPass& pass,
                       ? static_cast<float>(pass.targetWidth())
                             / static_cast<float>(pass.targetHeight())
                       : 1.f;
-    auto viewMatrix = camera.viewMatrix();
-    auto projection = camera.projectionMatrix(aspect);
+    auto viewMatrix = camera.view;
+    auto projection = camera.projection(aspect);
     auto viewProjection = projection * viewMatrix;
-    auto cameraPosition = camera.eyePosition();
+    auto cameraPosition = camera.eye;
+    auto drawsShadows = options.shadows.enabled && shadowMaps.hasMaps();
     auto environmentForDraws = pbrEnvironment(options);
 
     const auto fallbackMaterial = GpuMaterial {};
@@ -465,6 +551,7 @@ void Renderer::drawScene(GPU::RenderPass& pass,
                 model, material, environmentForDraws, colorFormat, options.unlit);
             key.features.skinning = item.skinned;
             key.features.morphTargets = primitive.hasMorphTargets();
+            key.features.shadows = drawsShadows && !key.features.unlit;
 
             auto& shader = shaderFor(key);
             shader.modelMatrix = item.pose.worldMatrix;
@@ -482,6 +569,7 @@ void Renderer::drawScene(GPU::RenderPass& pass,
 
             bindLights(shader, model);
             bindEnvironment(shader, model, environmentForDraws);
+            shadowMaps.bind(shader, model);
 
             pass.bind(shader, *primitive.vertexBuffer);
 

@@ -3,6 +3,7 @@
 #include "../Deformation.h"
 #include "../Environment/ShIrradiance.h"
 #include "../GpuModel.h"
+#include "../Shadows/ShadowLayout.h"
 
 #include <eacp/GPU/GPU.h>
 
@@ -117,33 +118,54 @@ struct PbrShader final : GPU::ShaderProgram
     GPU::Uniform<GPU::Float4x4> irradianceShA;
     GPU::Uniform<GPU::Float4x4> irradianceShB;
 
-    EACP_SHADER(baseColourSampler,
-                metallicRoughnessSampler,
-                normalSampler,
-                occlusionSampler,
-                emissiveSampler,
-                baseColourTexture,
-                metallicRoughnessTexture,
-                normalTexture,
-                occlusionTexture,
-                emissiveTexture,
-                specularEnvironment,
-                brdfLut,
-                lights,
-                jointMatrices,
-                morphDeltas,
-                morphWeights,
-                modelMatrix,
-                normalMatrix,
-                viewProjection,
-                cameraPosition,
-                materialParameters,
-                uvRow0s,
-                uvRow1s,
-                emissiveUv,
-                lightCount,
-                irradianceShA,
-                irradianceShB)
+    // Shadows (the hasShadows variant), texture slots 12-14: the directional
+    // cascades, the spot lights' layers and one point light's cube, all depth
+    // planes read through a LessEqual comparison, plus the frame's
+    // ShadowRecords buffer saying which light reads which map and how.
+    GPU::Uniform<GPU::TextureDepth2DArray> cascadeShadowMaps;
+    GPU::Uniform<GPU::TextureDepth2DArray> spotShadowMaps;
+    GPU::Uniform<GPU::TextureDepthCube> pointShadowMap;
+    GPU::Uniform<GPU::InputBuffer> shadowData;
+
+    // EACP_SHADER's list stops at 27 members, so the reflection is written
+    // out as two lists, the shadow members after the rest so every slot the
+    // others had stays where it was.
+    void reflectMembers(eacp::GPU::ShaderVisitor& visitor) override
+    {
+        reflectSurfaceMembers(visitor);
+        EACP_GPU_FIELDS(
+            visitor, cascadeShadowMaps, spotShadowMaps, pointShadowMap, shadowData)
+    }
+
+    void reflectSurfaceMembers(eacp::GPU::ShaderVisitor& visitor) {
+        EACP_GPU_FIELDS(visitor,
+                        baseColourSampler,
+                        metallicRoughnessSampler,
+                        normalSampler,
+                        occlusionSampler,
+                        emissiveSampler,
+                        baseColourTexture,
+                        metallicRoughnessTexture,
+                        normalTexture,
+                        occlusionTexture,
+                        emissiveTexture,
+                        specularEnvironment,
+                        brdfLut,
+                        lights,
+                        jointMatrices,
+                        morphDeltas,
+                        morphWeights,
+                        modelMatrix,
+                        normalMatrix,
+                        viewProjection,
+                        cameraPosition,
+                        materialParameters,
+                        uvRow0s,
+                        uvRow1s,
+                        emissiveUv,
+                        lightCount,
+                        irradianceShA,
+                        irradianceShB)}
 
     PbrShader()
     {
@@ -151,11 +173,19 @@ struct PbrShader final : GPU::ShaderProgram
                                                    GPU::TextureAddressMode::Clamp};
         specularEnvironment.sampling = smoothClamped;
         brdfLut.sampling = smoothClamped;
+
+        auto shadowCompare = GPU::TextureSampling {GPU::TextureFilter::Linear,
+                                                   GPU::TextureAddressMode::Clamp,
+                                                   GPU::TextureCompare::LessEqual};
+        cascadeShadowMaps.sampling = shadowCompare;
+        spotShadowMaps.sampling = shadowCompare;
+        pointShadowMap.sampling = shadowCompare;
         compile();
     }
 
     void define() override
     {
+        using eacp::GPU::abs;
         using eacp::GPU::Bool;
         using eacp::GPU::clamp;
         using eacp::GPU::cross;
@@ -174,9 +204,11 @@ struct PbrShader final : GPU::ShaderProgram
         using eacp::GPU::reflect;
         using eacp::GPU::rsqrt;
         using eacp::GPU::sample;
+        using eacp::GPU::sampleCompareLevel;
         using eacp::GPU::sampleLevel;
         using eacp::GPU::select;
         using eacp::GPU::sqrt;
+        using eacp::GPU::toInt;
         using eacp::GPU::toUInt;
         constexpr auto pi = std::numbers::pi_v<float>;
 
@@ -193,6 +225,7 @@ struct PbrShader final : GPU::ShaderProgram
         auto encodeForDisplay = overrideConstant<Bool>("encodeForDisplay", false);
         auto hasSkinning = overrideConstant<Bool>("hasSkinning", false);
         auto hasMorphTargets = overrideConstant<Bool>("hasMorphTargets", false);
+        auto hasShadows = overrideConstant<Bool>("hasShadows", false);
 
         auto restPosition = vertexInput(&GpuVertex::position);
         auto restNormal = vertexInput(&GpuVertex::normal);
@@ -366,6 +399,145 @@ struct PbrShader final : GPU::ShaderProgram
         auto alphaRoughness = roughness * roughness;
         auto alphaSquared = alphaRoughness * alphaRoughness;
 
+        auto shadowRecord = [&](const GPU::UInt& index)
+        { return shadowData.read4(index); };
+        auto recordAt = [&](unsigned index)
+        { return shadowRecord(unsignedInteger(index)); };
+        auto transformedBy = [&](const GPU::UInt& firstColumn, const Float3& p)
+        {
+            return shadowRecord(firstColumn) * p.x()
+                   + shadowRecord(firstColumn + 1u) * p.y()
+                   + shadowRecord(firstColumn + 2u) * p.z()
+                   + shadowRecord(firstColumn + 3u);
+        };
+        auto componentAt = [&](const Float4& values, const Float& index)
+        {
+            return select(index < 0.5f,
+                          values.x(),
+                          select(index < 1.5f,
+                                 values.y(),
+                                 select(index < 2.5f, values.z(), values.w())));
+        };
+        auto shadowUv = [&](const Float4& clip)
+        { return float2(clip.x() * 0.5f + 0.5f, 0.5f - clip.y() * 0.5f); };
+        auto filteredCompare = [&](const GPU::Uniform<GPU::TextureDepth2DArray>& map,
+                                   const GPU::Float2& uv,
+                                   const GPU::UInt& layer,
+                                   const Float& reference,
+                                   const Float& step)
+        {
+            auto sum = constant(0.f);
+
+            for (int y = -1; y <= 1; ++y)
+                for (int x = -1; x <= 1; ++x)
+                {
+                    auto offset = float2(constant(static_cast<float>(x)),
+                                         static_cast<float>(y))
+                                  * step;
+                    sum = sum
+                          + sampleCompareLevel(
+                              map, uv + offset, toInt(layer), reference);
+                }
+
+            return sum * (1.f / 9.f);
+        };
+        auto majorAxis = [&](const Float3& d)
+        { return max(abs(d.x()), max(abs(d.y()), abs(d.z()))); };
+
+        auto shadowHeader = [&] { return recordAt(ShadowRecords::header); };
+        auto normalOffsetBy = [&](const Float& texelWorldSize)
+        {
+            return fragPosition
+                   + geometricNormal * (shadowHeader().y() * texelWorldSize);
+        };
+
+        auto cascadeShadow = [&]
+        {
+            auto header = shadowHeader();
+            auto forward = recordAt(ShadowRecords::cameraForward).xyz();
+            auto viewDepth = dot(fragPosition - cameraPosition, forward);
+            auto ends = recordAt(ShadowRecords::cascadeFarDistances);
+            auto beyond = [&](const Float& end)
+            { return select(viewDepth > end, constant(1.f), constant(0.f)); };
+            auto cascade = beyond(ends.x()) + beyond(ends.y()) + beyond(ends.z())
+                           + beyond(ends.w());
+            auto texelWorldSize =
+                componentAt(recordAt(ShadowRecords::cascadeTexelSizes), cascade);
+            auto layer = toUInt(min(cascade, constant(3.f)));
+            auto clip = transformedBy(unsignedInteger(ShadowRecords::cascadeMatrices)
+                                          + layer * 4u,
+                                      normalOffsetBy(texelWorldSize));
+            auto lit = filteredCompare(cascadeShadowMaps,
+                                       shadowUv(clip),
+                                       layer,
+                                       min(clip.z(), constant(1.f)),
+                                       header.z());
+            return select(cascade < header.x(), lit, constant(1.f));
+        };
+
+        auto spotShadow =
+            [&](const Float& layerIndex, const Float3& origin, const Float3& axis)
+        {
+            auto header = shadowHeader();
+            auto distance = max(dot(fragPosition - origin, axis), 1e-3f);
+            auto texelWorldSize =
+                componentAt(recordAt(ShadowRecords::spotTexelFactors), layerIndex)
+                * distance;
+            auto layer = toUInt(layerIndex);
+            auto clip = transformedBy(unsignedInteger(ShadowRecords::spotMatrices)
+                                          + layer * 4u,
+                                      normalOffsetBy(texelWorldSize));
+            auto w = max(clip.w(), 1e-6f);
+            auto projected = float4(clip.xyz() / w, 1.f);
+            auto lit = filteredCompare(spotShadowMaps,
+                                       shadowUv(projected),
+                                       layer,
+                                       min(projected.z(), constant(1.f)),
+                                       header.w());
+            return select(clip.w() > 0.f, lit, constant(1.f));
+        };
+
+        auto pointShadow = [&](const Float3& origin)
+        {
+            auto parameters = recordAt(ShadowRecords::pointParameters);
+            auto nearPlane = parameters.x();
+            auto farPlane = parameters.y();
+            auto texelPerDistance = parameters.z();
+            auto unbiased = majorAxis(fragPosition - origin);
+            auto toFragment = normalOffsetBy(texelPerDistance * unbiased) - origin;
+            auto major = max(majorAxis(toFragment), 1e-4f);
+            auto reference =
+                farPlane * (major - nearPlane) / ((farPlane - nearPlane) * major);
+            auto spread = texelPerDistance * parameters.w() * major;
+            auto tap = [&](float x, float y, float z)
+            {
+                auto offset = float3(constant(x), y, z) * spread;
+                return sampleCompareLevel(
+                    pointShadowMap, toFragment + offset, min(reference, 1.f));
+            };
+
+            return (tap(1.f, 1.f, 1.f) + tap(-1.f, -1.f, 1.f) + tap(1.f, -1.f, -1.f)
+                    + tap(-1.f, 1.f, -1.f))
+                   * 0.25f;
+        };
+
+        auto lightVisibility =
+            [&](const GPU::UInt& index, const Float3& origin, const Float3& axis)
+        {
+            auto slot =
+                shadowRecord(unsignedInteger(ShadowRecords::lightSlots) + index);
+            auto kind = slot.x();
+            auto visibility = var(constant(1.f));
+
+            ifThen(kind > 0.5f && kind < 1.5f,
+                   [&] { visibility = cascadeShadow(); });
+            ifThen(kind > 1.5f && kind < 2.5f,
+                   [&] { visibility = spotShadow(slot.y(), origin, axis); });
+            ifThen(kind > 2.5f, [&] { visibility = pointShadow(origin); });
+
+            return visibility.get();
+        };
+
         auto direct = var(float3(constant(0.f), 0.f, 0.f));
         auto lightIndex = var(0u);
 
@@ -411,7 +583,18 @@ struct PbrShader final : GPU::ShaderProgram
             auto specular = fresnel * (visibility * distribution);
             auto radiance = light.colour * (light.intensity * attenuation);
 
-            direct += radiance * nDotL * (diffuse + specular);
+            auto reflectedLight = var(radiance * nDotL * (diffuse + specular));
+
+            ifThen(hasShadows,
+                   [&]
+                   {
+                       reflectedLight = reflectedLight.get()
+                                        * lightVisibility(lightIndex.get(),
+                                                          light.position,
+                                                          light.direction);
+                   });
+
+            direct += reflectedLight.get();
             lightIndex += 1u;
         };
 

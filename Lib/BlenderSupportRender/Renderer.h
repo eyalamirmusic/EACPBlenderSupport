@@ -7,8 +7,11 @@
 #include "OrbitCamera.h"
 #include "PbrBinding.h"
 #include "PbrEnvironment.h"
+#include "Shadows/ShadowRenderer.h"
+#include "Shadows/ShadowSettings.h"
 #include "Tonemap.h"
 
+#include <BlenderSupport/Scene/SceneCamera.h>
 #include <eacp/GPU/GPU.h>
 #include <eacp/Graphics/Graphics.h>
 
@@ -46,6 +49,9 @@ struct RenderOptions
 
     // 0 shows the sky sharp; up to 1 blurs it through the prefiltered levels.
     float skyBlur = 0.f;
+
+    // Shadow maps for the lights that cast them; off by default.
+    ShadowSettings shadows;
 };
 
 // The display colour the clear colour ends up as after exposure, the
@@ -72,6 +78,13 @@ struct Renderer
 
     // deformation is this frame's skin palettes, morph weights and node
     // matrices (see ModelDeformation); empty renders the rest pose.
+    // With options.shadows on, the shadow maps are drawn first.
+    void render(GPU::Frame& frame,
+                const GpuModel& model,
+                const SceneCamera& camera,
+                const RenderOptions& options = {},
+                const ModelDeformation& deformation = {});
+
     void render(GPU::Frame& frame,
                 const GpuModel& model,
                 const OrbitCamera& camera,
@@ -80,7 +93,16 @@ struct Renderer
 
     // Draws into a pass already open on a target with depth: the HDR target
     // render() makes, or a caller's own. Uses the environment only once it is
-    // baked (render() bakes it), else a grey SH-only ambient.
+    // baked (render() bakes it), else a grey SH-only ambient, and the shadow
+    // maps only when render() drew them this frame.
+    void drawScene(GPU::RenderPass& pass,
+                   const GpuModel& model,
+                   const SceneCamera& camera,
+                   GPU::PixelFormat colorFormat,
+                   int sampleCount,
+                   const RenderOptions& options = {},
+                   const ModelDeformation& deformation = {});
+
     void drawScene(GPU::RenderPass& pass,
                    const GpuModel& model,
                    const OrbitCamera& camera,
@@ -91,6 +113,9 @@ struct Renderer
 
     const GPU::Texture* hdrTarget() const;
     int hdrSampleCount() const;
+
+    // What the last render() drew into the shadow maps.
+    const ShadowFrame& shadowFrame() const;
 
 private:
     struct PipelineKey
@@ -136,6 +161,8 @@ private:
     const GPU::Texture& hdrTargetFor(const HdrTargetKey& key);
     PbrEnvironment pbrEnvironment(const RenderOptions& options) const;
     GPU::BufferRange streamPalette(Span<const Mat4> palette);
+    Vector<ShadowCaster> shadowCasters(const GpuModel& model,
+                                       const ModelDeformation& deformation);
 
     void drawSky(GPU::RenderPass& pass,
                  const Mat4& view,
@@ -152,5 +179,6 @@ private:
     std::optional<EnvironmentLighting> environmentLighting;
     SkyRenderer sky;
     OwningPointer<GPU::StreamingBuffers> jointPalettes;
+    ShadowRenderer shadowMaps;
 };
 } // namespace BlenderSupport::Render

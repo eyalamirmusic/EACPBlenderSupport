@@ -10,5 +10,7 @@
 #include "PbrEnvironment.h"
 #include "PoseDeformation.h"
 #include "Renderer.h"
+#include "Shadows/ShadowRenderer.h"
+#include "Shadows/ShadowSettings.h"
 #include "SkeletonOverlay.h"
 #include "Tonemap.h"

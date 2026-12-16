@@ -20,4 +20,6 @@
 #include "Procedural/MaterialGrid.h"
 #include "Procedural/Sphere.h"
 #include "Scene/PunctualLights.h"
+#include "Scene/SceneCamera.h"
 #include "Scene/SceneTraversal.h"
+#include "Shadows/ShadowMaths.h"

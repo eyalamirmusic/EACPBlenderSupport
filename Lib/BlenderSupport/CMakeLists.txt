@@ -35,7 +35,9 @@ target_sources(blender-support PRIVATE
         ModelFormat.cpp
         Procedural/MaterialGrid.cpp
         Procedural/Sphere.cpp
-        Scene/PunctualLights.cpp)
+        Scene/PunctualLights.cpp
+        Scene/SceneCamera.cpp
+        Shadows/ShadowMaths.cpp)
 
 # The include root is Lib/, so code spells its includes
 # <BlenderSupport/BlenderSupport.h>, the same shape as eacp's <eacp/GPU/GPU.h>.

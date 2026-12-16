@@ -230,4 +230,64 @@ auto tOwnDoubleSided = test("OwnAssets/doubleSided") = []
         check(nearVec4(material.baseColourFactor, {0.15f, 0.85f, 0.9f, 1.0f}));
     }
 };
+
+auto tOwnLitRoom = test("OwnAssets/litRoom") = []
+{
+    auto result = importGltf(ownAssetPath("LitRoom.glb"));
+    check(result.model.has_value(), result.error);
+    if (!result.model)
+        return;
+
+    const auto& model = *result.model;
+    check(model.lights.size() == 3);
+    check(model.cameras.size() == 1);
+    check(model.animations.size() == 1);
+    checkBounds(model.bounds, {-4.1f, -0.1f, -4.1f}, {4.f, 3.f, 4.1f});
+
+    auto lights = gatherSceneLights(model);
+    check(lights.size() == 3);
+    auto lightOfType = [&](LightType type) -> const PunctualLight*
+    {
+        for (const auto& light: lights)
+            if (light.type == type)
+                return &light;
+
+        return nullptr;
+    };
+
+    const auto* sun = lightOfType(LightType::Directional);
+    const auto* lamp = lightOfType(LightType::Point);
+    const auto* spot = lightOfType(LightType::Spot);
+    check(sun != nullptr && lamp != nullptr && spot != nullptr);
+
+    if (sun != nullptr && lamp != nullptr && spot != nullptr)
+    {
+        auto sunDirection = normalize(Vec3 {-0.45f, -0.75f, -0.5f});
+        check(length(sun->direction - sunDirection) < 1e-4f);
+        check(nearVec3(lamp->position, {-2.3f, 2.3f, 0.6f}));
+        check(std::fabs(spot->outerConeAngle - 0.45f) < 1e-5f);
+    }
+
+    auto emissive = false;
+    for (const auto& material: model.materials)
+        emissive = emissive || material.emissiveStrength > 1.f;
+    check(emissive);
+
+    auto cameras = cameraNodes(model);
+    check(cameras.size() == 1);
+    if (cameras.size() == 1 && model.animations.size() == 1)
+    {
+        auto start =
+            cameraFromNode(model.cameras[0], worldMatrices(model)[cameras[0]]);
+        check(nearVec3(start.eye, {3.2f, 1.8f, 4.2f}));
+
+        auto pose = animatedPose(model, model.animations[0], 4.f);
+        auto later =
+            cameraFromNode(model.cameras[0], worldMatrices(model, pose)[cameras[0]]);
+        check(length(later.eye - Vec3 {-2.6f, 1.7f, 2.6f}) < 1e-4f);
+
+        auto towardsTable = normalize(Vec3 {0.5f, 0.8f, -1.5f} - later.eye);
+        check(length(later.forward() - towardsTable) < 1e-3f);
+    }
+};
 #endif

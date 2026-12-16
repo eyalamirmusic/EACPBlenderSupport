@@ -451,10 +451,31 @@ stack) and read assets and goldens from the host's disk.
   (they need the nested pump and assets/goldens served to the page), Firefox/Safari.
 
 ### Phase 6: shadows and the LitScene
-- [ ] Directional CSM (depth array + `sampleCompare` PCF + `depthBias`), spot and
+- [x] Directional CSM (depth array + `sampleCompare` PCF + `depthBias`), spot and
   point-light cube shadows
-- [ ] LitScene demo with Blender-authored lights and camera
+- [x] LitScene demo with lights, emissive and camera fly-through
+- [ ] Blender-authored LitRoom (procedural for now)
 - **Accept:** stable, acne-free shadows on all backends.
+  *Status:* `RenderOptions::shadows` (off by default, so every existing golden is
+  unchanged) and `PunctualLight::castsShadows` (the default rig's key light casts,
+  fill and rim don't). Budget per frame: one directional light with up to four
+  cascades in a depth 2D array, up to four spots in another, one point light in a
+  depth cube (no cube arrays); lights past the budget stay unshadowed. Casters
+  draw with slope-scaled `depthBias` and cull none, skinned/morphed and
+  alpha-masked ones included, blended ones skipped. Receivers add a normal
+  offset scaled to the texel size and take 3x3 hardware-compare PCF taps (four
+  jittered taps in the cube). Cascades fit a sphere around each slice computed from
+  the lens alone and snap to whole texels, so they neither resize nor swim as the
+  camera turns; their reach defaults to the distance to the scene bounds' farthest
+  corner. `SceneCamera` lets the renderer draw through a glTF camera node.
+  `Apps/LitScene` flies the room's camera animation (`--check` passes on Metal,
+  Vulkan and D3D12). Tests: `Shadows/*` maths (splits, cascade choice, cover,
+  texel snapping, rotation stability, cube faces, spot cone, slot budget),
+  render tests that each light type darkens the ground under a cube, no acne on a
+  lit plane for sun, spot and point lights, and goldens `ShadowedCube` and
+  `LitRoom` per backend. Still open: `Assets/LitRoom.glb` is procedural
+  (`generate_own_assets.py`), a Blender-authored version is pending; shadows on
+  the web are untried.
 
 ### Phase 7: Blender workflow
 - [ ] `eacp_live_link` add-on + Viewer hot reload via `FileWatcher`
