@@ -684,7 +684,7 @@ to one size (≤ 2048), always linear/repeat. 8 new CC0/CC-BY Khronos samples
 goldens for ClearCoat, Specular, Transmission, IORTestGrid, Attenuation,
 EmissiveStrength and Unlit, now with Metal and D3D12 ones too. Remaining:
 maybe frame ClearCoatTest tighter, MaterialShowcase
-additions, README, and the §13 Q6 answer. FXC warned X3571 ("pow(f, e) will
+additions and README; real transmission follows (§13 Q6). FXC warned X3571 ("pow(f, e) will
 not work for negative f") 6 times in `PbrShader` on D3D12, which would fail a
 Windows build with `EACP_SHADER_WARNINGS_AS_ERRORS=1`. Fixed on branch
 `fix-fxc-pow-warnings` (merged into main):
