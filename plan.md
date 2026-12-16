@@ -621,9 +621,12 @@ before the merge; merged main passed ctest 44/44 (one expected skip,
 `AnimatedCharacter --check` on linux (Vulkan) and win (D3D12 via win-desktop).
 The post-merge macOS/Metal run is still pending: studio was unreachable.
 
-*Status (WIP), KHR_materials_*:* on the local branch `phase8-materials` (WIP
-commit 426aca4, worktree `../eacpblendersupport-wt-materials`, based on
-1a767e8), not merged and not pushed. Done and tested on linux/Vulkan:
+*Status (WIP), KHR_materials_*:* the `phase8-materials` branch (WIP commit
+426aca4) is merged into main in 2c8fff2. The only conflicts were the
+`PbrFeatures` flags, `overrides()` and `Tests/CMakeLists.txt`, resolved by
+keeping both sides. The merged main is **untested on every box and has not
+been built against the instancing changes**. Before the merge, done and tested
+on linux/Vulkan only:
 emissive_strength, unlit, ior, specular, clearcoat, transmission and volume.
 Transmission is an approximation that samples the prefiltered environment cube,
 not a copy of the scene colour, so glass shows the environment but not the
@@ -634,10 +637,10 @@ maps, 15 one per-material texture array holding every extension map, resampled
 to one size (≤ 2048), always linear/repeat. 8 new CC0/CC-BY Khronos samples
 (the Compare* ones are left out because they carry the Khronos logo); Vulkan
 goldens for ClearCoat, Specular, Transmission, IORTestGrid, Attenuation,
-EmissiveStrength and Unlit. Remaining: rebase or merge onto current main
-(expect a small conflict with instancing in `PbrFeatures`/`overrides()`), build
-and ctest on studio and win, generate and review the Metal and D3D12 goldens
-(`ExtensionGolden` fails there until then), maybe frame ClearCoatTest tighter,
+EmissiveStrength and Unlit. The Metal and D3D12 `ExtensionGolden` goldens are
+missing, so those tests fail on studio and win until they are generated.
+Remaining: build and ctest main on all three boxes, generate and review the
+Metal and D3D12 goldens, maybe frame ClearCoatTest tighter,
 MaterialShowcase additions, README, and the §13 Q6 answer.
 
 *Precompiled shader sets:* still open. The `hasInstances` override doubles the
@@ -651,13 +654,16 @@ in the `EACP_SHADER_SET` once materials merge.
 - The Blender-authored LitRoom is still open (procedural for now).
 - Shadows and the newer features (instancing, material extensions) are untried
   in the web build.
-- Leftover on studio: `~/Code/eacpblendersupport-materials` (a copy plus build
-  dir, maybe a tmux session `materials`); delete it once studio is reachable.
+- The studio leftover `~/Code/eacpblendersupport-materials` is deleted (no
+  `materials` tmux session was left).
 
 ### Next steps (in order)
-1. Verify merged main on studio (Metal): build, ctest, `--check` apps.
-2. Finish `phase8-materials` (rebase, studio and win runs, Metal/D3D12
-   goldens) and merge it.
+1. Build and ctest merged main (instancing plus material extensions) on all
+   three boxes: studio (Metal), linux (Vulkan), win (D3D12 via win-desktop),
+   plus the `--check` apps.
+2. Generate and review the Metal and D3D12 `ExtensionGolden` goldens, then the
+   rest of the materials work (ClearCoatTest framing, MaterialShowcase, README,
+   §13 Q6).
 3. Precompiled shader sets.
 4. Blender-authored LitRoom.
 5. Web checks for shadows, instancing and the material extensions.
