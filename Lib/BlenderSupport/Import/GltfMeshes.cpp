@@ -1,75 +1,109 @@
-#include "GltfInternal.h"
+#include "AccessorReading.h"
 #include "Tangents.h"
 
-#include <cmath>
 #include <limits>
+#include <string_view>
 
 namespace BlenderSupport::Detail
 {
 namespace
 {
 
-// Sparse values are tightly packed even when the base view is interleaved.
-// cgltf's per-element sparse path uses the base stride for both.
-template <typename Store>
-bool readElements(cgltf_accessor base, Store store)
+// The formats KHR_mesh_quantization allows, which include core glTF's.
+bool hasValidFormat(const cgltf_attribute& attribute)
 {
-    auto sparse = base.is_sparse;
-    base.is_sparse = false;
-    for (auto i = cgltf_size {}; i < base.count; ++i)
-        if (!store(base, i, i))
-            return false;
-
-    if (!sparse)
-        return true;
-
-    auto& patch = base.sparse;
-    auto indices = cgltf_accessor {};
-    indices.buffer_view = patch.indices_buffer_view;
-    indices.offset = patch.indices_byte_offset;
-    indices.component_type = patch.indices_component_type;
-    indices.type = cgltf_type_scalar;
-    indices.stride = cgltf_component_size(indices.component_type);
-    indices.count = patch.count;
-    auto values = base;
-    values.buffer_view = patch.values_buffer_view;
-    values.offset = patch.values_byte_offset;
-    values.count = patch.count;
-    values.stride = cgltf_calc_size(values.type, values.component_type);
-
-    auto previous = cgltf_size {};
-    for (auto i = cgltf_size {}; i < patch.count; ++i)
+    if (!attribute.data)
+        return false;
+    switch (attribute.type)
     {
-        auto index = cgltf_accessor_read_index(&indices, i);
-        if (index >= base.count || (i && index <= previous)
-            || !store(values, i, index))
-            return false;
-        previous = index;
+        case cgltf_attribute_type_position:
+        case cgltf_attribute_type_texcoord:
+            return isFloatOrSmallInteger(*attribute.data);
+        case cgltf_attribute_type_normal:
+        case cgltf_attribute_type_tangent:
+            return isFloatOrSignedNormalized(*attribute.data);
+        default:
+            return true;
     }
+}
+
+bool hasValidFormats(const cgltf_primitive& source)
+{
+    for (const auto& attribute: Span(source.attributes, source.attributes_count))
+        if (!hasValidFormat(attribute))
+            return false;
+    for (const auto& target: Span(source.targets, source.targets_count))
+        for (const auto& attribute: Span(target.attributes, target.attributes_count))
+            if (!hasValidFormat(attribute))
+                return false;
     return true;
 }
 
-template <typename Store>
-bool readAttribute(const cgltf_accessor* attribute, cgltf_type type, Store store)
+bool isCoreFormat(const cgltf_attribute& attribute)
 {
-    if (!attribute)
+    if (!attribute.data || isFloat(*attribute.data))
         return true;
-    if (attribute->type != type)
-        return false;
-    return readElements(*attribute,
-                        [&](const cgltf_accessor& data, auto i, auto index)
-                        {
-                            auto v = Array<float, 4> {};
-                            if (!cgltf_accessor_read_float(&data, i, v.data(), 4))
-                                return false;
-                            for (auto value: v)
-                                if (!std::isfinite(value))
-                                    return false;
-                            if (type == cgltf_type_vec3)
-                                v[3] = 1;
-                            store(index, Vec4 {v[0], v[1], v[2], v[3]});
-                            return true;
-                        });
+    const auto& data = *attribute.data;
+    return attribute.type == cgltf_attribute_type_texcoord && data.normalized
+           && (data.component_type == cgltf_component_type_r_8u
+               || data.component_type == cgltf_component_type_r_16u);
+}
+
+bool isQuantized(const cgltf_attribute& attribute)
+{
+    switch (attribute.type)
+    {
+        case cgltf_attribute_type_position:
+        case cgltf_attribute_type_normal:
+        case cgltf_attribute_type_tangent:
+        case cgltf_attribute_type_texcoord:
+            return !isCoreFormat(attribute);
+        default:
+            return false;
+    }
+}
+
+bool usesQuantization(const cgltf_primitive& source)
+{
+    for (const auto& attribute: Span(source.attributes, source.attributes_count))
+        if (isQuantized(attribute))
+            return true;
+    for (const auto& target: Span(source.targets, source.targets_count))
+        for (const auto& attribute: Span(target.attributes, target.attributes_count))
+            if (isQuantized(attribute))
+                return true;
+    return false;
+}
+
+bool usesQuantization(const cgltf_data& data)
+{
+    for (const auto& mesh: Span(data.meshes, data.meshes_count))
+        for (const auto& primitive: Span(mesh.primitives, mesh.primitives_count))
+            if (usesQuantization(primitive))
+                return true;
+    return false;
+}
+
+bool declares(const cgltf_data& data, std::string_view extension)
+{
+    for (auto name: Span(data.extensions_used, data.extensions_used_count))
+        if (extension == name)
+            return true;
+    return false;
+}
+
+// Quantised directions lose their unit length; a tangent's w must stay +-1.
+Vec3 unitNormal(const cgltf_accessor& accessor, const Vec3& normal)
+{
+    return isFloat(accessor) ? normal : normalize(normal);
+}
+
+Vec4 unitTangent(const cgltf_accessor& accessor, const Vec4& tangent)
+{
+    if (isFloat(accessor))
+        return tangent;
+    auto direction = normalize(tangent.xyz());
+    return {direction.x, direction.y, direction.z, tangent.w < 0 ? -1.f : 1.f};
 }
 
 bool readVertices(const cgltf_primitive& source, Primitive& p)
@@ -90,15 +124,20 @@ bool readVertices(const cgltf_primitive& source, Primitive& p)
                 && joints->component_type != cgltf_component_type_r_16u)))
         return false;
 
+    auto normals = find(cgltf_attribute_type_normal);
+    auto tangents = find(cgltf_attribute_type_tangent);
+
     return readAttribute(positions,
                          cgltf_type_vec3,
                          [&](auto i, Vec4 v) { vertices[i].position = v.xyz(); })
-           && readAttribute(find(cgltf_attribute_type_normal),
+           && readAttribute(normals,
                             cgltf_type_vec3,
-                            [&](auto i, Vec4 v) { vertices[i].normal = v.xyz(); })
-           && readAttribute(find(cgltf_attribute_type_tangent),
+                            [&](auto i, Vec4 v)
+                            { vertices[i].normal = unitNormal(*normals, v.xyz()); })
+           && readAttribute(tangents,
                             cgltf_type_vec4,
-                            [&](auto i, Vec4 v) { vertices[i].tangent = v; })
+                            [&](auto i, Vec4 v)
+                            { vertices[i].tangent = unitTangent(*tangents, v); })
            && readAttribute(find(cgltf_attribute_type_texcoord),
                             cgltf_type_vec2,
                             [&](auto i, Vec4 v) { vertices[i].uv0 = v.xy(); })
@@ -259,6 +298,8 @@ std::string readPrimitive(const cgltf_data& data,
                           Primitive& p,
                           Model& model)
 {
+    if (!hasValidFormats(source))
+        return "Invalid vertex attribute format";
     if (!readVertices(source, p) || !readTargets(source, p))
         return "Missing POSITION or invalid vertex attribute";
     if (!readIndices(source, p))
@@ -301,6 +342,10 @@ std::string readPrimitive(const cgltf_data& data,
 
 std::string importMeshes(const cgltf_data& data, Model& model)
 {
+    if (usesQuantization(data) && !declares(data, "KHR_mesh_quantization"))
+        model.warnings.add(
+            "Quantized vertex attributes without KHR_mesh_quantization");
+
     for (auto i = cgltf_size {}; i < data.meshes_count; ++i)
     {
         auto& source = data.meshes[i];

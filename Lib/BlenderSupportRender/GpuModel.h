@@ -95,6 +95,11 @@ struct DrawInstance
     bool mirrored = false;
     Vector<float> morphWeights;
 
+    // One EXT_mesh_gpu_instancing instance's transform relative to its node
+    // (the identity otherwise): an instanced node becomes one draw instance
+    // per instance, each drawn at node world x instanceMatrix.
+    Mat4 instanceMatrix;
+
     // For a skinned node, the joint palette of the file's rest pose relative
     // to this node (see ModelDeformation::skinPalettes), padded with
     // identities to cover every joint index its primitives use.

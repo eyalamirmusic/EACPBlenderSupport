@@ -3,6 +3,7 @@
 
 #include <eacp/Core/Utils/MemoryMappedFile.h>
 
+#include <limits>
 #include <string_view>
 
 namespace BlenderSupport
@@ -15,7 +16,29 @@ bool supported(std::string_view extension)
 {
     return extension == "KHR_lights_punctual" || extension == "KHR_texture_transform"
            || extension == "KHR_materials_unlit"
-           || extension == "KHR_materials_emissive_strength";
+           || extension == "KHR_materials_emissive_strength"
+           || extension == "KHR_mesh_quantization"
+           || extension == "EXT_meshopt_compression"
+           || extension == "KHR_meshopt_compression"
+           || extension == "EXT_mesh_gpu_instancing";
+}
+
+// Compressions the importer leaves out until there is demand for them.
+std::string_view unsupportedHint(std::string_view extension)
+{
+    if (extension == "KHR_draco_mesh_compression")
+        return " (Draco meshes are not supported: export without Draco)";
+    if (extension == "EXT_texture_webp")
+        return " (WebP textures are not supported: export PNG or JPEG)";
+    if (extension == "KHR_texture_basisu")
+        return " (KTX2 textures are not supported: export PNG or JPEG)";
+    return {};
+}
+
+std::string unsupportedRequired(std::string_view extension)
+{
+    return std::string("Unsupported required extension: ") + std::string(extension)
+           + std::string(unsupportedHint(extension));
 }
 
 // cgltf_validate reads index buffers. Check ranges without overflowing before
@@ -102,7 +125,7 @@ ImportResult importGltf(Span<const std::uint8_t> bytes, const FilePath& director
     auto model = Model {};
     for (auto name: Span(data.extensions_required, data.extensions_required_count))
         if (!supported(name))
-            return failure(std::string("Unsupported required extension: ") + name);
+            return failure(unsupportedRequired(name));
     for (auto name: Span(data.extensions_used, data.extensions_used_count))
         if (!supported(name))
             model.warnings.add(std::string("Ignored extension: ") + name);
@@ -110,6 +133,16 @@ ImportResult importGltf(Span<const std::uint8_t> bytes, const FilePath& director
     auto buffers = Vector<Vector<std::uint8_t>> {};
     for (auto& buffer: Span(data.buffers, data.buffers_count))
     {
+        if (Detail::isMeshoptFallback(buffer))
+        {
+            if (buffer.size
+                > static_cast<cgltf_size>(std::numeric_limits<int>::max()))
+                return failure("Meshopt fallback buffer is too large");
+            auto& decoded = buffers.emplace_back();
+            decoded.resize(static_cast<int>(buffer.size), 0);
+            buffer.data = decoded.data();
+            continue;
+        }
         if (!buffer.uri)
         {
             if (&buffer != data.buffers || !data.bin || data.bin_size < buffer.size)
@@ -122,6 +155,8 @@ ImportResult importGltf(Span<const std::uint8_t> bytes, const FilePath& director
             return failure("Missing or truncated glTF buffer");
         buffer.data = content.data();
     }
+    if (auto error = Detail::decodeMeshopt(data); !error.empty())
+        return failure(error);
     if (!validLayout(data) || cgltf_validate(&data) != cgltf_result_success)
         return failure("Invalid glTF layout or references");
     if (auto error = Detail::importMaterials(data, model, directory); !error.empty())

@@ -96,11 +96,12 @@ Bounds posedBounds(const Model& model, const Pose& pose)
 
         auto weights = morphWeights(model, pose, nodeIndex);
         auto palette = jointMatrices(model, node.skinIndex, worlds);
-        includeMesh(bounds,
-                    model.meshes[node.meshIndex],
-                    weights,
-                    palette,
-                    worlds[nodeIndex]);
+        for (const auto& instance: instanceMatrices(node))
+            includeMesh(bounds,
+                        model.meshes[node.meshIndex],
+                        weights,
+                        palette,
+                        worlds[nodeIndex] * instance);
     };
 
     visitSceneNodes(model, includeNode);

@@ -1,11 +1,78 @@
-#include "GltfInternal.h"
+#include "../Scene/SceneTraversal.h"
+#include "AccessorReading.h"
 
 #include <algorithm>
+#include <limits>
+#include <string_view>
 
 namespace BlenderSupport::Detail
 {
 namespace
 {
+bool hasValidInstanceFormat(std::string_view name, const cgltf_accessor& data)
+{
+    if (name == "ROTATION")
+        return data.type == cgltf_type_vec4 && isFloatOrSignedNormalized(data);
+    return data.type == cgltf_type_vec3 && isFloatOrSmallInteger(data);
+}
+
+bool readInstanceAttribute(std::string_view name,
+                           const cgltf_accessor& data,
+                           Vector<TRS>& instances)
+{
+    if (!hasValidInstanceFormat(name, data))
+        return false;
+    if (name == "TRANSLATION")
+        return readAttribute(&data,
+                             cgltf_type_vec3,
+                             [&](auto i, Vec4 v)
+                             { instances[i].translation = v.xyz(); });
+    if (name == "SCALE")
+        return readAttribute(&data,
+                             cgltf_type_vec3,
+                             [&](auto i, Vec4 v) { instances[i].scale = v.xyz(); });
+    return readAttribute(
+        &data,
+        cgltf_type_vec4,
+        [&](auto i, Vec4 v)
+        { instances[i].rotation = normalize(Quat {v.x, v.y, v.z, v.w}); });
+}
+
+bool isTransformAttribute(std::string_view name)
+{
+    return name == "TRANSLATION" || name == "ROTATION" || name == "SCALE";
+}
+
+std::string readInstances(const cgltf_node& source, Node& node, Model& model)
+{
+    if (!source.has_mesh_gpu_instancing)
+        return {};
+    const auto& instancing = source.mesh_gpu_instancing;
+    auto attributes = Span(instancing.attributes, instancing.attributes_count);
+    if (attributes.empty() || !attributes[0].data)
+        return "Invalid EXT_mesh_gpu_instancing attributes";
+    auto count = attributes[0].data->count;
+    if (!count || count > static_cast<cgltf_size>(std::numeric_limits<int>::max()))
+        return "Invalid EXT_mesh_gpu_instancing instance count";
+    node.instances.resize(static_cast<int>(count));
+    for (const auto& attribute: attributes)
+    {
+        auto name = std::string_view(attribute.name ? attribute.name : "");
+        if (!attribute.data || attribute.data->count != count)
+            return "Invalid EXT_mesh_gpu_instancing attributes";
+        if (!isTransformAttribute(name))
+        {
+            auto warning = "Ignored instance attribute: " + std::string(name);
+            if (std::find(model.warnings.begin(), model.warnings.end(), warning)
+                == model.warnings.end())
+                model.warnings.add(std::move(warning));
+            continue;
+        }
+        if (!readInstanceAttribute(name, *attribute.data, node.instances))
+            return "Invalid EXT_mesh_gpu_instancing " + std::string(name);
+    }
+    return {};
+}
 
 template <typename T>
 int indexOf(const T* item, const T* array)
@@ -61,8 +128,9 @@ void calculateBounds(Model& model)
         const auto& t = node.local;
         auto world = parent * Mat4::fromTRS(t.translation, t.rotation, t.scale);
         if (node.meshIndex >= 0)
-            model.bounds.include(
-                model.meshes[node.meshIndex].bounds.transformed(world));
+            for (const auto& instance: instanceMatrices(node))
+                model.bounds.include(model.meshes[node.meshIndex].bounds.transformed(
+                    world * instance));
         for (auto child: node.children)
             stack.add(Visit {child, world});
     }
@@ -132,6 +200,8 @@ std::string importScene(const cgltf_data& data, Model& model)
         if (source.weights_count)
             node.weights.assign(source.weights,
                                 source.weights + source.weights_count);
+        if (auto error = readInstances(source, node, model); !error.empty())
+            return error;
     }
     for (const auto& source: Span(data.scenes, data.scenes_count))
     {

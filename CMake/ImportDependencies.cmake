@@ -27,3 +27,11 @@ CPMAddPackage(
         GIT_TAG 3e895b49d05ea07e4c2133156cfa94369e19e409
         DOWNLOAD_ONLY YES
         ${import_fetch_quiet})
+
+# v1.3. Only the decoder sources are compiled (EXT/KHR_meshopt_compression).
+CPMAddPackage(
+        NAME meshoptimizer
+        GITHUB_REPOSITORY zeux/meshoptimizer
+        GIT_TAG 9e1f07b159d3cb777f1c67ed31fc11fd117986f4
+        DOWNLOAD_ONLY YES
+        ${import_fetch_quiet})

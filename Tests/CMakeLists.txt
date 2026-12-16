@@ -9,6 +9,7 @@ nano_add_executable(BlenderSupportTests
             AnimationTests.cpp
             Bounds.cpp
             EnvironmentTests.cpp
+            ExtensionTests.cpp
             GltfImporter.cpp
             ImageDecode.cpp
             KhronosMaterials.cpp
@@ -33,6 +34,7 @@ if (EACP_HAS_GPU)
                 EnvironmentRenderTests.cpp
                 GoldenImages.cpp
                 GoldenRenderTests.cpp
+                InstancingRenderTests.cpp
                 KhronosMaterialRenderTests.cpp
                 PbrRenderTests.cpp
                 RenderTests.cpp

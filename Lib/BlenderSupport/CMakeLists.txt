@@ -1,13 +1,17 @@
 include(ImportDependencies)
 
-# Compile third-party C sources separately from the project's C++ settings.
+# Compile third-party sources separately from the project's C++ settings.
 add_library(blender-import-dependencies OBJECT
         Import/Cgltf.c
-        "${mikktspace_SOURCE_DIR}/mikktspace.c")
+        "${mikktspace_SOURCE_DIR}/mikktspace.c"
+        "${meshoptimizer_SOURCE_DIR}/src/indexcodec.cpp"
+        "${meshoptimizer_SOURCE_DIR}/src/vertexcodec.cpp"
+        "${meshoptimizer_SOURCE_DIR}/src/vertexfilter.cpp")
 
 target_include_directories(blender-import-dependencies SYSTEM PUBLIC
         "${cgltf_SOURCE_DIR}"
         "${mikktspace_SOURCE_DIR}"
+        "${meshoptimizer_SOURCE_DIR}/src"
         "${stb_SOURCE_DIR}")
 
 add_library(blender-support STATIC)
@@ -25,6 +29,7 @@ target_sources(blender-support PRIVATE
         Import/GltfImporter.cpp
         Import/GltfMaterials.cpp
         Import/GltfMeshes.cpp
+        Import/GltfMeshopt.cpp
         Import/GltfScene.cpp
         Import/ImageDecode.cpp
         Lighting/Directions.cpp

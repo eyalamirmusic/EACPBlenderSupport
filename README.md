@@ -46,6 +46,10 @@ private to `blender-support`.
   the loader can coexist with eacp's image codec on Linux and the web.
 - [MikkTSpace](https://github.com/mmikk/MikkTSpace) (zlib) generates tangent
   frames for normal mapping.
+- [meshoptimizer](https://github.com/zeux/meshoptimizer) v1.3 (MIT) decodes
+  `EXT_meshopt_compression` and `KHR_meshopt_compression` buffer views. Only
+  its three decoder sources are compiled, into the static library.
 
-For local sources, set `CPM_cgltf_SOURCE`, `CPM_stb_SOURCE` or
-`CPM_mikktspace_SOURCE` to the corresponding checkout path at configure time.
+For local sources, set `CPM_cgltf_SOURCE`, `CPM_stb_SOURCE`,
+`CPM_mikktspace_SOURCE` or `CPM_meshoptimizer_SOURCE` to the corresponding
+checkout path at configure time.

@@ -6,6 +6,27 @@
 
 namespace BlenderSupport
 {
+// Where a node's mesh is drawn relative to the node: once at the identity, or
+// once per EXT_mesh_gpu_instancing instance.
+inline Vector<Mat4> instanceMatrices(const Node& node)
+{
+    auto matrices = Vector<Mat4> {};
+
+    if (node.instances.empty())
+    {
+        matrices.add(Mat4 {});
+        return matrices;
+    }
+
+    matrices.reserve(node.instances.size());
+
+    for (const auto& instance: node.instances)
+        matrices.add(
+            Mat4::fromTRS(instance.translation, instance.rotation, instance.scale));
+
+    return matrices;
+}
+
 inline Vector<int> sceneRoots(const Model& model)
 {
     auto scene = model.defaultScene;
