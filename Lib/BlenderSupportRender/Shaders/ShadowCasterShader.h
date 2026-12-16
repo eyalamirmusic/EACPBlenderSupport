@@ -62,6 +62,9 @@ struct ShadowCasterShader final : GPU::ShaderProgram
         auto colour = vertexInput(&GpuVertex::colour);
         auto joints = vertexInput(&GpuVertex::joints);
         auto jointWeights = vertexInput(&GpuVertex::weights);
+        auto instance = pullInstanceTransform(
+            overrideConstant<Bool>("hasInstances", false),
+            [this](auto field) { return instanceInput(field, instanceBufferSlot); });
 
         auto morphTargetCount = toUInt(parameters[3].y());
         auto morphDelta = [&](int slot)
@@ -94,7 +97,8 @@ struct ShadowCasterShader final : GPU::ShaderProgram
                            .xyz();
         auto position = select(hasSkinning, skinned, morphed);
 
-        setPosition(lightViewProjection * (modelMatrix * float4(position, 1.f)));
+        setPosition(lightViewProjection
+                    * (modelMatrix * float4(instance.point(position), 1.f)));
 
         auto row0 = parameters[1];
         auto row1 = parameters[2];

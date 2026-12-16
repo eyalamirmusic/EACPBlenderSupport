@@ -486,7 +486,8 @@ stack) and read assets and goldens from the host's disk.
 ### Phase 8: extensions and polish (pick by need)
 - [ ] KHR_materials_emissive_strength / clearcoat / transmission / ior / specular / unlit
 - [x] KHR_mesh_quantization, EXT_meshopt_compression. Draco / WebP / KTX2 by demand
-- [ ] Precompiled shader sets. Instanced draws for repeated meshes (EXT_mesh_gpu_instancing)
+- [x] Instanced draws for repeated meshes (EXT_mesh_gpu_instancing)
+- [ ] Precompiled shader sets
 
 *Status:* loader side done. KHR_mesh_quantization: 8/16-bit positions and
 texcoords (normalised or not) and signed normalised normals/tangents, also in
@@ -500,11 +501,23 @@ a warning), counted in model, posed and GPU bounds. Draco, WebP and KTX2 stay
 by demand: required → an "Unsupported required extension … not supported"
 error, used only → an "Ignored extension" warning. Tested against
 Avocado/AnimatedMorphCube glTF-Quantized, MeshoptCubeTest (both variants, no
-fallback .bin) and SimpleInstancing. Rendering expands instances into one draw
-each (`DrawInstance::instanceMatrix`); true GPU instancing needs per-instance
-inputs in `PbrShader`, so it waits for the shadows work to merge. Still
-pending: the KHR_materials_* shading extensions (after shadows) and
-precompiled shader sets.
+fallback .bin) and SimpleInstancing. Rendering uses GPU instancing: an
+instanced node is one `DrawInstance` whose `InstanceBatch`es hold each
+instance's matrix relative to the node (`GpuInstanceTransform`: model columns
+plus inverse-transpose columns) in a static vertex buffer, read through
+`instanceInput` at slot 1 behind the `hasInstances` override in `PbrShader`
+and `ShadowCasterShader` and applied before the node's own uniform matrices,
+so an animated node moves its instances with no per-frame upload. Non-instanced
+draws bind a one-entry identity buffer and keep their path. One instanced draw
+per primitive per batch in the scene pass and every shadow map pass
+(SimpleInstancing: 1 draw for 125 instances, was 125). Instances that mirror
+(negative determinant) form a second batch drawn with the opposite front face.
+Fallbacks: blended primitives draw once per instance so they still sort back
+to front; skinned and morphed instanced nodes need none (skinning and morphs
+run before the instance matrix). Tests: draw counts, mirrored batches (also
+under a mirrored node), and instanced vs per-instance-node renders equal
+within golden tolerance, lit and with every shadow map kind. Still pending: the
+KHR_materials_* shading extensions and precompiled shader sets.
 
 ---
 

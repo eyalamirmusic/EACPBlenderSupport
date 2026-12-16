@@ -173,6 +173,7 @@ ShadowCasterShader& ShadowRenderer::casterFor(const CasterKey& key)
     overrides.set("hasSkinning", key.skinning);
     overrides.set("hasMorphTargets", key.morphTargets);
     overrides.set("alphaMasked", key.alphaMasked);
+    overrides.set("hasInstances", key.instanced);
     shader->prepare(desc, overrides);
 
     auto* pointer = shader.get();
@@ -250,6 +251,7 @@ void ShadowRenderer::drawCasters(GPU::Frame& frame,
         key.alphaMasked = masked;
         key.skinning = caster.jointPalette.has_value();
         key.morphTargets = hasMorphs;
+        key.instanced = caster.instances != nullptr;
         key.biasConstant = settings.depthBiasConstant;
         key.biasSlope = settings.depthBiasSlope;
 
@@ -313,15 +315,10 @@ void ShadowRenderer::drawCasters(GPU::Frame& frame,
 
         shader.morphWeights = weights;
 
+        setInstanceTransforms(shader, model, caster.instances);
         pass.bind(shader, *primitive.vertexBuffer);
         ++frameDrawn.casterDraws;
-
-        if (primitive.indexCount > 0 && primitive.indexBuffer.has_value()
-            && primitive.indexBuffer->isValid())
-            pass.drawIndexed(
-                *primitive.indexBuffer, primitive.indexCount, primitive.indexFormat);
-        else
-            pass.draw(primitive.vertexCount);
+        drawPrimitive(pass, shader, primitive, caster.instances);
     }
 }
 

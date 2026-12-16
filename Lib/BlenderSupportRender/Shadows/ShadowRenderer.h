@@ -23,6 +23,10 @@ struct ShadowCaster
     Mat4 worldMatrix;
     std::optional<GPU::BufferRange> jointPalette;
     Span<const float> morphWeights;
+
+    // An instanced node's batch, drawn at worldMatrix by one instanced draw;
+    // null for a single draw.
+    const InstanceBatch* instances = nullptr;
 };
 
 // What one frame's shadow pass drew: each light's slot, the cascades, the spot
@@ -78,6 +82,7 @@ private:
         bool alphaMasked = false;
         bool skinning = false;
         bool morphTargets = false;
+        bool instanced = false;
         float biasConstant = 0.f;
         float biasSlope = 0.f;
 

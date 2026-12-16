@@ -1,4 +1,5 @@
 #include "GoldenImages.h"
+#include "InstanceExpansion.h"
 
 #include <BlenderSupport/BlenderSupport.h>
 #include <BlenderSupportRender/BlenderSupportRender.h>
@@ -395,7 +396,8 @@ auto tInstancedShadows = test("Shadows/everyInstanceOfAnInstancedMeshCasts") = [
     auto camera = overheadCamera();
     auto lit = renderShadowScene(model, lights, false);
     auto shadowed = renderShadowScene(model, lights, true);
-    check(shadowed.shadows.casterDraws == shadowed.shadows.mapPasses * 4);
+    check(shadowed.shadows.casterDraws == shadowed.shadows.mapPasses * 2,
+          "the ground and one instanced draw per shadow map pass");
 
     if (!lit.image.isValid() || !shadowed.image.isValid())
         return;
@@ -412,6 +414,42 @@ auto tInstancedShadows = test("Shadows/everyInstanceOfAnInstancedMeshCasts") = [
                   before,
                   after));
     }
+};
+
+// Every map kind (cascades, a spot layer, the point cube's faces) drawn from
+// instanced casters, one of them mirrored, against the same scene with each
+// instance a node of its own.
+auto tInstancedShadowsMatch =
+    test("Shadows/instancedCastersMatchPerInstanceCasters") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto model = groundAndCube();
+    auto& instances = model.nodes[1].instances;
+    instances.add(TRS {{-1.2f, 0.f, 0.f}, {}, {1.f, 1.f, 1.f}});
+    instances.add(TRS {{0.f, 0.2f, 0.f},
+                       Quat::fromAxisAngle({0.f, 1.f, 0.f}, 0.7f),
+                       {-1.f, 1.f, 1.f}});
+    instances.add(TRS {{1.2f, 0.f, 0.3f}, {}, {0.7f, 1.4f, 0.7f}});
+
+    auto lights =
+        Vector<PunctualLight> {sunLight({1.f, -1.2f, 0.3f}),
+                               pointLightAt({-1.f, 2.5f, -0.6f}),
+                               spotLightAt({0.8f, 2.2f, 1.2f}, {0.f, 0.f, 0.f})};
+
+    auto instanced = renderShadowScene(model, lights, true);
+    auto expanded = renderShadowScene(expandInstances(model), lights, true);
+    const auto& passes = instanced.shadows.mapPasses;
+    check(instanced.shadows.casterDraws == passes * 3, "ground + two batches");
+    check(expanded.shadows.casterDraws == expanded.shadows.mapPasses * 4);
+
+    if (!instanced.image.isValid() || !expanded.image.isValid())
+        return;
+
+    auto comparison = GoldenImages::compareImages(
+        instanced.image, expanded.image, GoldenImages::Tolerance {}.pixelThreshold);
+    check(comparison.passes(GoldenImages::Tolerance {}), comparison.describe());
 };
 
 auto tGoldenShadowedCube = test("Golden/shadowedCube") = []
