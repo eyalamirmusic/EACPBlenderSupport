@@ -3,19 +3,22 @@
 Models made in [Blender](https://www.blender.org), rendered with
 [eacp](https://github.com/eyalamirmusic/eacp).
 
-Blender exports a scene as glTF 2.0 (`.gltf` with its buffers, or a single
-binary `.glb`). This library is where loading those files into meshes,
-materials and textures eacp's GPU module can draw will live, along with demo
-apps that show them.
-
-The library provides CPU scene types, bounds maths and file format detection.
-The `Viewer` demo draws a triangle in an eacp `GPUView`.
+Load glTF 2.0 scenes from Blender into CPU memory without a GPU. The importer
+reads meshes, PBR materials, textures, nodes, cameras, punctual lights, skin
+bindings and morph targets. Animation clips and rendering are planned. The
+`Viewer` demo still draws a triangle.
 
 ```cpp
 #include <BlenderSupport/BlenderSupport.h>
 
-auto format = BlenderSupport::formatFromPath("Scene.glb");
+auto result = BlenderSupport::importGltf("Scene.glb");
 ```
+
+On success, `result.model` contains the scene and any warnings. On failure,
+`result.error` describes the problem. The overload taking a byte span accepts
+an optional directory for external resources. Relative URIs must resolve
+within that directory (the working directory by default) or within the file's
+parent directory for path-based imports. Embedded data URIs also work.
 
 ## Building
 
@@ -27,6 +30,10 @@ ctest --test-dir build --output-on-failure
 
 CPM fetches eacp from the `develop` branch. Pass
 `-DCPM_eacp_SOURCE=$HOME/Code/eacp` to build against a local checkout instead.
+
+Tests fetch the Khronos Box and Avocado GLBs by default. CMake verifies their
+hashes and writes the credits and licenses to `build/Tests/Assets/ATTRIBUTION.md`.
+Pass `-DBLENDER_SUPPORT_FETCH_SAMPLE_ASSETS=OFF` to skip these downloads and tests.
 
 ## Import dependencies
 

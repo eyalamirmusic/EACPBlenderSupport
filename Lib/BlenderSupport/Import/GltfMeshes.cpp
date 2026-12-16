@@ -1,0 +1,325 @@
+#include "GltfInternal.h"
+#include "Tangents.h"
+
+#include <cmath>
+#include <limits>
+
+namespace BlenderSupport::Detail
+{
+namespace
+{
+using namespace eacp::Maths;
+
+// Sparse values are tightly packed even when the base view is interleaved.
+// cgltf's per-element sparse path uses the base stride for both.
+template <typename Store>
+bool readElements(cgltf_accessor base, Store store)
+{
+    auto sparse = base.is_sparse;
+    base.is_sparse = false;
+    for (cgltf_size i = 0; i < base.count; ++i)
+        if (!store(base, i, i))
+            return false;
+
+    if (!sparse)
+        return true;
+
+    auto& patch = base.sparse;
+    cgltf_accessor indices {};
+    indices.buffer_view = patch.indices_buffer_view;
+    indices.offset = patch.indices_byte_offset;
+    indices.component_type = patch.indices_component_type;
+    indices.type = cgltf_type_scalar;
+    indices.stride = cgltf_component_size(indices.component_type);
+    indices.count = patch.count;
+    auto values = base;
+    values.buffer_view = patch.values_buffer_view;
+    values.offset = patch.values_byte_offset;
+    values.count = patch.count;
+    values.stride = cgltf_calc_size(values.type, values.component_type);
+
+    cgltf_size previous = 0;
+    for (cgltf_size i = 0; i < patch.count; ++i)
+    {
+        auto index = cgltf_accessor_read_index(&indices, i);
+        if (index >= base.count || (i && index <= previous)
+            || !store(values, i, index))
+            return false;
+        previous = index;
+    }
+    return true;
+}
+
+template <typename Store>
+bool readAttribute(const cgltf_accessor* attribute, cgltf_type type, Store store)
+{
+    if (!attribute)
+        return true;
+    if (attribute->type != type)
+        return false;
+    return readElements(*attribute,
+                        [&](const cgltf_accessor& data, auto i, auto index)
+                        {
+                            float v[4] {};
+                            if (!cgltf_accessor_read_float(&data, i, v, 4))
+                                return false;
+                            for (auto value: v)
+                                if (!std::isfinite(value))
+                                    return false;
+                            if (type == cgltf_type_vec3)
+                                v[3] = 1;
+                            store(index, Vec4 {v[0], v[1], v[2], v[3]});
+                            return true;
+                        });
+}
+
+bool readVertices(const cgltf_primitive& source, Primitive& p)
+{
+    auto find = [&](cgltf_attribute_type type, int index = 0)
+    { return cgltf_find_accessor(&source, type, index); };
+    auto positions = find(cgltf_attribute_type_position);
+    if (!positions || !positions->count
+        || positions->count > std::numeric_limits<int>::max())
+        return false;
+    auto& vertices = p.vertices;
+    vertices.resize(positions->count);
+    auto colour = find(cgltf_attribute_type_color);
+    auto joints = find(cgltf_attribute_type_joints);
+    if (joints
+        && (joints->normalized
+            || (joints->component_type != cgltf_component_type_r_8u
+                && joints->component_type != cgltf_component_type_r_16u)))
+        return false;
+
+    return readAttribute(positions,
+                         cgltf_type_vec3,
+                         [&](auto i, Vec4 v) { vertices[i].position = v.xyz(); })
+           && readAttribute(find(cgltf_attribute_type_normal),
+                            cgltf_type_vec3,
+                            [&](auto i, Vec4 v) { vertices[i].normal = v.xyz(); })
+           && readAttribute(find(cgltf_attribute_type_tangent),
+                            cgltf_type_vec4,
+                            [&](auto i, Vec4 v) { vertices[i].tangent = v; })
+           && readAttribute(find(cgltf_attribute_type_texcoord),
+                            cgltf_type_vec2,
+                            [&](auto i, Vec4 v) { vertices[i].uv0 = v.xy(); })
+           && readAttribute(find(cgltf_attribute_type_texcoord, 1),
+                            cgltf_type_vec2,
+                            [&](auto i, Vec4 v) { vertices[i].uv1 = v.xy(); })
+           && readAttribute(colour,
+                            colour && colour->type == cgltf_type_vec3
+                                ? cgltf_type_vec3
+                                : cgltf_type_vec4,
+                            [&](auto i, Vec4 v) { vertices[i].colour = v; })
+           && readAttribute(joints,
+                            cgltf_type_vec4,
+                            [&](auto i, Vec4 v)
+                            {
+                                for (int j = 0; j < 4; ++j)
+                                    vertices[i].joints[j] =
+                                        static_cast<std::uint16_t>(v[j]);
+                            })
+           && readAttribute(find(cgltf_attribute_type_weights),
+                            cgltf_type_vec4,
+                            [&](auto i, Vec4 v) { vertices[i].weights = v; });
+}
+
+bool readTargets(const cgltf_primitive& source, Primitive& p)
+{
+    for (cgltf_size i = 0; i < source.targets_count; ++i)
+    {
+        auto& target = p.morphTargets.emplace_back();
+        auto& input = source.targets[i];
+        for (cgltf_size j = 0; j < input.attributes_count; ++j)
+        {
+            auto& a = input.attributes[j];
+            auto* values =
+                a.type == cgltf_attribute_type_position  ? &target.positions
+                : a.type == cgltf_attribute_type_normal  ? &target.normals
+                : a.type == cgltf_attribute_type_tangent ? &target.tangents
+                                                         : nullptr;
+            if (!values)
+                continue;
+            values->resize(p.vertices.size());
+            if (!readAttribute(a.data,
+                               cgltf_type_vec3,
+                               [&](auto k, Vec4 v) { (*values)[k] = v.xyz(); }))
+                return false;
+        }
+    }
+    return true;
+}
+
+bool readIndices(const cgltf_primitive& source, Primitive& p)
+{
+    auto count = source.indices ? source.indices->count : p.vertices.getSize();
+    if (!count || count > std::numeric_limits<int>::max() / 3)
+        return false;
+    eacp::Vector<std::uint32_t> in;
+    in.resize(count);
+    if (source.indices)
+    {
+        if (!readElements(*source.indices,
+                          [&](auto& data, auto i, auto index)
+                          {
+                              auto value = cgltf_accessor_read_index(&data, i);
+                              if (value >= p.vertices.getSize())
+                                  return false;
+                              in[index] = static_cast<std::uint32_t>(value);
+                              return true;
+                          }))
+            return false;
+    }
+    else
+    {
+        for (int i = 0; i < in.size(); ++i)
+            in[i] = i;
+    }
+
+    auto& out = p.indices;
+    switch (source.type)
+    {
+        case cgltf_primitive_type_points:
+            p.topology = Topology::Points;
+            out = std::move(in);
+            return true;
+        case cgltf_primitive_type_lines:
+            p.topology = Topology::Lines;
+            out = std::move(in);
+            return count % 2 == 0;
+        case cgltf_primitive_type_line_loop:
+        case cgltf_primitive_type_line_strip:
+            p.topology = Topology::Lines;
+            for (int i = 1; i < in.size(); ++i)
+                out.add({in[i - 1], in[i]});
+            if (source.type == cgltf_primitive_type_line_loop)
+                out.add({in.back(), in.front()});
+            return count >= 2;
+        case cgltf_primitive_type_triangles:
+            out = std::move(in);
+            return count % 3 == 0;
+        case cgltf_primitive_type_triangle_strip:
+            for (int i = 2; i < in.size(); ++i)
+            {
+                int flip = i % 2;
+                out.add({in[i - 2 + flip], in[i - 1 - flip], in[i]});
+            }
+            return count >= 3;
+        case cgltf_primitive_type_triangle_fan:
+            for (int i = 2; i < in.size(); ++i)
+                out.add({in[0], in[i - 1], in[i]});
+            return count >= 3;
+        default:
+            return false;
+    }
+}
+
+// Split only where a second corner needs a different normal or tangent.
+// Each morph stream must follow the same remap as the base vertex stream.
+template <typename V>
+void assignCorners(Primitive& p, V Vertex::* field, const eacp::Vector<V>& values)
+{
+    eacp::Vector<std::uint8_t> used;
+    used.resize(p.vertices.size(), 0);
+    for (int i = 0; i < p.indices.size(); ++i)
+    {
+        auto& index = p.indices[i];
+        if (used[index] && p.vertices[index].*field != values[i])
+        {
+            p.vertices.add(p.vertices[index]);
+            for (auto& target: p.morphTargets)
+                for (auto* stream:
+                     {&target.positions, &target.normals, &target.tangents})
+                    if (stream->size())
+                        stream->add((*stream)[index]);
+            index = p.vertices.size() - 1;
+        }
+        else
+            used[index] = 1;
+        p.vertices[index].*field = values[i];
+    }
+}
+
+void flatNormals(Primitive& p)
+{
+    eacp::Vector<Vec3> corners;
+    corners.reserve(p.indices.size());
+    for (int i = 0; i < p.indices.size(); i += 3)
+    {
+        auto a = p.vertices[p.indices[i]].position;
+        auto b = p.vertices[p.indices[i + 1]].position;
+        auto c = p.vertices[p.indices[i + 2]].position;
+        auto n = normalize(cross(b - a, c - a));
+        corners.add({n, n, n});
+    }
+    assignCorners(p, &Vertex::normal, corners);
+}
+
+std::string readPrimitive(const cgltf_data& data,
+                          const cgltf_primitive& source,
+                          Primitive& p,
+                          Model& model)
+{
+    if (!readVertices(source, p) || !readTargets(source, p))
+        return "Missing POSITION or invalid vertex attribute";
+    if (!readIndices(source, p))
+        return "Invalid primitive indices or topology";
+
+    for (auto index: p.indices)
+        p.bounds.include(p.vertices[index].position);
+    if (source.material)
+        p.materialIndex =
+            static_cast<int>(cgltf_material_index(&data, source.material));
+    if (p.topology != Topology::Triangles)
+        return {};
+
+    auto missingNormals =
+        !cgltf_find_accessor(&source, cgltf_attribute_type_normal, 0);
+    if (missingNormals)
+        flatNormals(p);
+    if (p.materialIndex < 0
+        || (!missingNormals
+            && cgltf_find_accessor(&source, cgltf_attribute_type_tangent, 0)))
+        return {};
+
+    auto& slot = model.materials[p.materialIndex].normalTexture;
+    if (slot.textureIndex < 0)
+        return {};
+    if (slot.texCoord < 0 || slot.texCoord > 1
+        || !cgltf_find_accessor(
+            &source, cgltf_attribute_type_texcoord, slot.texCoord))
+    {
+        model.warnings.add("Cannot generate tangents without normal map UVs");
+        return {};
+    }
+    Tangents tangents {p, slot.texCoord, {}};
+    if (!tangents.generate())
+        return "MikkTSpace tangent generation failed";
+    assignCorners(p, &Vertex::tangent, tangents.corners);
+    return {};
+}
+} // namespace
+
+std::string importMeshes(const cgltf_data& data, Model& model)
+{
+    for (cgltf_size i = 0; i < data.meshes_count; ++i)
+    {
+        auto& source = data.meshes[i];
+        auto& mesh = model.meshes.emplace_back();
+        if (source.name)
+            mesh.name = source.name;
+        if (source.weights_count)
+            mesh.weights.assign(source.weights,
+                                source.weights + source.weights_count);
+        for (cgltf_size j = 0; j < source.primitives_count; ++j)
+        {
+            auto& primitive = mesh.primitives.emplace_back();
+            auto error = readPrimitive(data, source.primitives[j], primitive, model);
+            if (!error.empty())
+                return error;
+            mesh.bounds.include(primitive.bounds);
+        }
+    }
+    return {};
+}
+} // namespace BlenderSupport::Detail

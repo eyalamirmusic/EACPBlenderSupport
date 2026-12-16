@@ -13,6 +13,10 @@ target_include_directories(blender-import-dependencies SYSTEM PUBLIC
 add_library(blender-support STATIC)
 
 target_sources(blender-support PRIVATE
+        Import/GltfImporter.cpp
+        Import/GltfMaterials.cpp
+        Import/GltfMeshes.cpp
+        Import/GltfScene.cpp
         Import/ImageDecode.cpp
         ModelFormat.cpp)
 

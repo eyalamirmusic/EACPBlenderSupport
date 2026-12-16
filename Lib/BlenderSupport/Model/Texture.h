@@ -63,5 +63,6 @@ struct TextureSlot
     int textureIndex = -1;
     int texCoord = 0;
     TextureTransform transform;
+    bool srgb = false;
 };
 } // namespace BlenderSupport

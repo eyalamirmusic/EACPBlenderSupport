@@ -92,7 +92,7 @@ Assets/      small own Blender-made test files + LICENSE/ATTRIBUTION
 Tools/blender/  export_gltf.py, eacp_live_link addon, batch re-export script
 ```
 
-The CPU library exposes model types, bounds and format detection through
+The CPU library exposes glTF import, model types, bounds and format detection through
 `BlenderSupport.h`. The initial RGBA8 decoder lives in `Import/ImageDecode.h`.
 The Viewer still draws a triangle. Phase 2 adds the separate
 `blender-support-render` target in `Lib/BlenderSupportRender/` (namespace
@@ -369,12 +369,13 @@ Never build or test on this MacBook. Remote machines, per the global instruction
 
 ### Phase 1: CPU glTF loader
 - [x] CPU `Model` types
-- [ ] `GltfImporter` (glb/gltf/data URIs/external files), accessor unpack, sparse
-- [ ] Normal/tangent generation, bounds, error reporting, unsupported-extension reporting
+- [x] `GltfImporter` (glb/gltf/data URIs/external files), accessor unpack, sparse
+- [x] Normal/tangent generation, bounds, error reporting, unsupported-extension reporting
 - [x] Decode RGBA8 from memory with static stb and preserve straight alpha
-- [ ] sRGB vs data flags per texture use, parallel decode with main-loop fallback
+- [x] sRGB vs data flags per texture use, parallel decode with main-loop fallback
 - [x] `Bounds` maths + tests
-- [ ] Own asset set v1 + `export_gltf.py`, Khronos allow-list fetch
+- [x] Khronos allow-list fetch and tests (Box, Avocado)
+- [ ] Own asset set v1 + `export_gltf.py`
 - **Accept:** all unit tests pass on 3 desktop lanes + web/node. Every allow-listed
   Khronos static model loads with zero errors. Fuzz-ish malformed corpus never crashes.
 
