@@ -6,5 +6,7 @@ set(NANO_TEST_GROUP_BY PREFIX)
 
 nano_add_executable(BlenderSupportTests
         SOURCES
+            Bounds.cpp
+            ImageDecode.cpp
             ModelFormatTests.cpp
         TARGETS blender-support)

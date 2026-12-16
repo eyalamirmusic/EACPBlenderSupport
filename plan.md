@@ -92,13 +92,11 @@ Assets/      small own Blender-made test files + LICENSE/ATTRIBUTION
 Tools/blender/  export_gltf.py, eacp_live_link addon, batch re-export script
 ```
 
-Today the repo has the `blender-support` library (`ModelFormat.{h,cpp}`,
-`formatFromPath` → GLTF/GLB/Unknown, and the umbrella header), the `Viewer` app and
-the `BlenderSupportTests` NanoTest executable. `CMake/Findeacp.cmake` fetches eacp
-`develop`, which floats: pin it to a commit (Phase 0). Subfolders of
-`Lib/BlenderSupport/` and the `blender-support-render` target
-(`Lib/BlenderSupportRender/`, namespace `BlenderSupport::Render`) are added as phases
-need them. New test files go into `BlenderSupportTests`, plus a separate
+The CPU library exposes model types, bounds and format detection through
+`BlenderSupport.h`. The initial RGBA8 decoder lives in `Import/ImageDecode.h`.
+The Viewer still draws a triangle. Phase 2 adds the separate
+`blender-support-render` target in `Lib/BlenderSupportRender/` (namespace
+`BlenderSupport::Render`). New test files go into `BlenderSupportTests`, plus a separate
 `BlenderSupportRenderTests` for device tests.
 
 ---
@@ -357,8 +355,7 @@ Never build or test on this MacBook. Remote machines, per the global instruction
 - **When an eacp change is needed:** stage a workspace with the `workspace` skill
   (sibling checkouts `eacp/` + `EACPBlenderSupport/` under one folder, master
   CMakeLists with `CPM_eacp_SOURCE` pointing at the sibling), configure **from the
-  workspace root only**, commit inside each checkout, land the eacp PR first, then bump
-  the pinned eacp commit (`GIT_TAG`) in `CMake/Findeacp.cmake`.
+  workspace root only**, commit inside each checkout, and land the eacp PR first.
 - Tests: `ctest` runs `BlenderSupportTests` (NanoTest, grouped by prefix).
 
 ---
@@ -366,15 +363,17 @@ Never build or test on this MacBook. Remote machines, per the global instruction
 ## 11. Milestones
 
 ### Phase 0: dependencies
-- [ ] Pin eacp to a commit instead of `develop`
-- [ ] Fetch cgltf, stb (static), mikktspace via CPM. Dependency notes in README
+- [x] Track eacp’s `develop` branch
+- [x] Fetch cgltf, stb (static), mikktspace via CPM. Dependency notes in README
 - **Accept:** clean configure+build+ctest on all three boxes.
 
 ### Phase 1: CPU glTF loader
-- [ ] `Model` types, `GltfImporter` (glb/gltf/data URIs/external files), accessor unpack, sparse
+- [x] CPU `Model` types
+- [ ] `GltfImporter` (glb/gltf/data URIs/external files), accessor unpack, sparse
 - [ ] Normal/tangent generation, bounds, error reporting, unsupported-extension reporting
-- [ ] `ImageDecode` (stb, sRGB vs data flags), parallel decode with main-loop fallback
-- [ ] `Bounds` maths + tests
+- [x] Decode RGBA8 from memory with static stb and preserve straight alpha
+- [ ] sRGB vs data flags per texture use, parallel decode with main-loop fallback
+- [x] `Bounds` maths + tests
 - [ ] Own asset set v1 + `export_gltf.py`, Khronos allow-list fetch
 - **Accept:** all unit tests pass on 3 desktop lanes + web/node. Every allow-listed
   Khronos static model loads with zero errors. Fuzz-ish malformed corpus never crashes.
