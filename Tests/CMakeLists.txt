@@ -10,11 +10,25 @@ nano_add_executable(BlenderSupportTests
             GltfImporter.cpp
             ImageDecode.cpp
             ModelFormatTests.cpp
+            OwnAssets.cpp
         TARGETS blender-support)
+
+target_compile_definitions(BlenderSupportTests PRIVATE
+        BLENDER_OWN_ASSET_DIRECTORY="${CMAKE_SOURCE_DIR}/Assets")
 
 option(BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS "Test pinned Khronos glTF samples" ON)
 if (BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS)
     include(SampleAssets)
+endif ()
+
+if (EACP_HAS_GPU)
+    nano_add_executable(BlenderSupportRenderTests
+            SOURCES
+                RenderTests.cpp
+            TARGETS blender-support-render eacp-test-support)
+
+    target_compile_definitions(BlenderSupportRenderTests PRIVATE
+            BLENDER_OWN_ASSET_DIRECTORY="${CMAKE_SOURCE_DIR}/Assets")
 endif ()
 
 if (EMSCRIPTEN)

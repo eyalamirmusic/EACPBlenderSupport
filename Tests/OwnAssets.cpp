@@ -1,0 +1,233 @@
+#include <BlenderSupport/BlenderSupport.h>
+
+#include <NanoTest/NanoTest.h>
+
+#include <cmath>
+#include <string_view>
+
+#ifdef BLENDER_OWN_ASSET_DIRECTORY
+using namespace nano;
+using namespace BlenderSupport;
+
+namespace
+{
+FilePath ownAssetPath(std::string_view name)
+{
+    return FilePath(BLENDER_OWN_ASSET_DIRECTORY) / name;
+}
+
+bool nearVec3(const Vec3& a, const Vec3& b)
+{
+    return length(a - b) < 1e-5f;
+}
+
+bool nearVec4(const Vec4& a, const Vec4& b)
+{
+    return std::fabs(a.x - b.x) < 1e-5f && std::fabs(a.y - b.y) < 1e-5f
+           && std::fabs(a.z - b.z) < 1e-5f && std::fabs(a.w - b.w) < 1e-5f;
+}
+
+void checkBounds(const Bounds& bounds,
+                 const Vec3& expectedMin,
+                 const Vec3& expectedMax)
+{
+    check(nearVec3(bounds.minimum, expectedMin));
+    check(nearVec3(bounds.maximum, expectedMax));
+}
+} // namespace
+
+auto tOwnCheckerCube = test("OwnAssets/checkerCube") = []
+{
+    auto result = importGltf(ownAssetPath("CheckerCube.glb"));
+    check(result.model.has_value(), result.error);
+    if (!result.model)
+        return;
+
+    const auto& model = *result.model;
+    check(model.meshes.size() == 1);
+    check(model.materials.size() == 1);
+    check(model.textures.size() == 1);
+    check(model.images.size() == 1);
+    checkBounds(model.bounds, {-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f});
+
+    if (model.meshes.size() == 1)
+    {
+        check(model.meshes[0].primitives.size() == 1);
+        if (model.meshes[0].primitives.size() == 1)
+        {
+            const auto& prim = model.meshes[0].primitives[0];
+            check(prim.vertices.size() == 24);
+            check(prim.indices.size() == 36);
+            check(prim.materialIndex == 0);
+        }
+    }
+
+    if (model.materials.size() == 1)
+    {
+        const auto& material = model.materials[0];
+        check(material.baseColourTexture.textureIndex == 0);
+        check(material.baseColourTexture.srgb);
+        check(material.alphaMode == AlphaMode::Opaque);
+        check(!material.doubleSided);
+    }
+
+    if (model.images.size() == 1)
+    {
+        check(model.images[0].width == 8);
+        check(model.images[0].height == 8);
+        check(model.images[0].rgba.size() == 8 * 8 * 4);
+    }
+};
+
+auto tOwnMirroredNode = test("OwnAssets/mirroredNode") = []
+{
+    auto result = importGltf(ownAssetPath("MirroredNode.glb"));
+    check(result.model.has_value(), result.error);
+    if (!result.model)
+        return;
+
+    const auto& model = *result.model;
+    check(model.meshes.size() == 1);
+    check(model.materials.size() == 1);
+    check(model.textures.empty());
+    check(model.images.empty());
+    check(model.nodes.size() == 1);
+    checkBounds(model.bounds, {-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f});
+
+    if (model.meshes.size() == 1)
+        check(model.meshes[0].primitives.size() == 1);
+
+    if (model.nodes.size() == 1)
+        check(nearVec3(model.nodes[0].local.scale, {-1.0f, 1.0f, 1.0f}));
+
+    if (model.materials.size() == 1)
+    {
+        check(nearVec4(model.materials[0].baseColourFactor,
+                       {0.2f, 0.85f, 0.3f, 1.0f}));
+        check(!model.materials[0].doubleSided);
+    }
+};
+
+auto tOwnMultiMaterial = test("OwnAssets/multiMaterial") = []
+{
+    auto result = importGltf(ownAssetPath("MultiMaterial.glb"));
+    check(result.model.has_value(), result.error);
+    if (!result.model)
+        return;
+
+    const auto& model = *result.model;
+    check(model.meshes.size() == 1);
+    check(model.materials.size() == 2);
+    check(model.textures.empty());
+    check(model.images.empty());
+    checkBounds(model.bounds, {-1.2f, -0.5f, -0.5f}, {1.2f, 0.5f, 0.5f});
+
+    if (model.meshes.size() == 1)
+    {
+        const auto& primitives = model.meshes[0].primitives;
+        check(primitives.size() == 2);
+        if (primitives.size() == 2)
+        {
+            check(primitives[0].materialIndex == 0);
+            check(primitives[1].materialIndex == 1);
+            checkBounds(
+                primitives[0].bounds, {-1.2f, -0.5f, -0.5f}, {-0.2f, 0.5f, 0.5f});
+            checkBounds(
+                primitives[1].bounds, {0.2f, -0.5f, -0.5f}, {1.2f, 0.5f, 0.5f});
+        }
+    }
+
+    if (model.materials.size() == 2)
+    {
+        check(!model.materials[0].unlit);
+        check(!model.materials[1].unlit);
+        check(nearVec4(model.materials[0].baseColourFactor,
+                       {0.9f, 0.15f, 0.15f, 1.0f}));
+        check(nearVec4(model.materials[1].baseColourFactor,
+                       {0.15f, 0.25f, 0.9f, 1.0f}));
+    }
+};
+
+auto tOwnAlphaMaskAndBlend = test("OwnAssets/alphaMaskAndBlend") = []
+{
+    auto result = importGltf(ownAssetPath("AlphaMaskAndBlend.glb"));
+    check(result.model.has_value(), result.error);
+    if (!result.model)
+        return;
+
+    const auto& model = *result.model;
+    check(model.meshes.size() == 1);
+    check(model.materials.size() == 1);
+    check(model.textures.size() == 1);
+    check(model.images.size() == 1);
+    checkBounds(model.bounds, {-0.8f, -0.8f, 0.0f}, {0.8f, 0.8f, 0.0f});
+
+    if (model.meshes.size() == 1)
+    {
+        check(model.meshes[0].primitives.size() == 1);
+        if (model.meshes[0].primitives.size() == 1)
+        {
+            const auto& prim = model.meshes[0].primitives[0];
+            check(prim.vertices.size() == 4);
+            check(prim.indices.size() == 6);
+        }
+    }
+
+    if (model.materials.size() == 1)
+    {
+        const auto& material = model.materials[0];
+        check(material.alphaMode == AlphaMode::Mask);
+        check(std::fabs(material.alphaCutoff - 0.5f) < 1e-5f);
+        check(material.baseColourTexture.textureIndex == 0);
+        check(material.baseColourTexture.srgb);
+    }
+
+    if (model.images.size() == 1)
+    {
+        const auto& image = model.images[0];
+        check(image.width == 16);
+        check(image.height == 16);
+        check(image.rgba.size() == 16 * 16 * 4);
+        if (image.rgba.size() == 16 * 16 * 4)
+        {
+            check(image.rgba[3] == 255);
+            const auto centerPixel = (8 * 16 + 8) * 4;
+            check(image.rgba[centerPixel + 3] == 0);
+        }
+    }
+};
+
+auto tOwnDoubleSided = test("OwnAssets/doubleSided") = []
+{
+    auto result = importGltf(ownAssetPath("DoubleSided.glb"));
+    check(result.model.has_value(), result.error);
+    if (!result.model)
+        return;
+
+    const auto& model = *result.model;
+    check(model.meshes.size() == 1);
+    check(model.materials.size() == 1);
+    check(model.textures.empty());
+    check(model.images.empty());
+    checkBounds(model.bounds, {-0.8f, -0.8f, 0.0f}, {0.8f, 0.8f, 0.0f});
+
+    if (model.meshes.size() == 1)
+    {
+        check(model.meshes[0].primitives.size() == 1);
+        if (model.meshes[0].primitives.size() == 1)
+        {
+            const auto& prim = model.meshes[0].primitives[0];
+            check(prim.vertices.size() == 4);
+            check(prim.indices.size() == 6);
+        }
+    }
+
+    if (model.materials.size() == 1)
+    {
+        const auto& material = model.materials[0];
+        check(material.doubleSided);
+        check(material.alphaMode == AlphaMode::Opaque);
+        check(nearVec4(material.baseColourFactor, {0.15f, 0.85f, 0.9f, 1.0f}));
+    }
+};
+#endif

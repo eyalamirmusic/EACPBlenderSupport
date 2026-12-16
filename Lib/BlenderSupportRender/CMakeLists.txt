@@ -1,0 +1,13 @@
+add_library(blender-support-render STATIC)
+
+target_sources(blender-support-render PRIVATE
+        GpuModel.cpp
+        OrbitCamera.cpp
+        Renderer.cpp)
+
+target_include_directories(blender-support-render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
+
+target_link_libraries(blender-support-render PUBLIC blender-support eacp-gpu)
+
+set_default_target_setting(blender-support-render)
+add_ide_sources(blender-support-render)

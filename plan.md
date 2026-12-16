@@ -375,15 +375,15 @@ Never build or test on this MacBook. Remote machines, per the global instruction
 - [x] sRGB vs data flags per texture use, parallel decode with main-loop fallback
 - [x] `Bounds` maths + tests
 - [x] Khronos allow-list fetch and tests (Box, Avocado)
-- [ ] Own asset set v1 + `export_gltf.py`
+- [x] Own asset set v1 + `export_gltf.py`
 - **Accept:** all unit tests pass on 3 desktop lanes + web/node. Every allow-listed
   Khronos static model loads with zero errors. Fuzz-ish malformed corpus never crashes.
 
 ### Phase 2: first pixels, static viewer
-- [ ] `GpuModel` upload (buffers, sRGB/linear textures + mips, samplers from glTF)
-- [ ] Unlit → simple lit shader, depth, MSAA, back-face culling + mirrored nodes, double-sided
-- [ ] `OrbitCamera`, frame-to-fit, open via picker / drag-drop / argv
-- [ ] Viewer `--check` + structural render tests
+- [x] `GpuModel` upload (buffers, sRGB/linear textures + mips, samplers from glTF)
+- [x] Unlit → simple lit shader, depth, MSAA, back-face culling + mirrored nodes, double-sided
+- [x] `OrbitCamera`, frame-to-fit, open via picker / drag-drop / argv
+- [x] Viewer `--check` + structural render tests
 - **Accept:** DamagedHelmet, Duck, own multi-material + mirrored assets render correctly
   on Metal, D3D12 (win-desktop), Vulkan. Render tests pass.
 
