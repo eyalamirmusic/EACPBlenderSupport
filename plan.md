@@ -614,8 +614,53 @@ Fallbacks: blended primitives draw once per instance so they still sort back
 to front; skinned and morphed instanced nodes need none (skinning and morphs
 run before the instance matrix). Tests: draw counts, mirrored batches (also
 under a mirrored node), and instanced vs per-instance-node renders equal
-within golden tolerance, lit and with every shadow map kind. Still pending: the
-KHR_materials_* shading extensions and precompiled shader sets.
+within golden tolerance, lit and with every shadow map kind. Merged to main in
+ef3a06f (no conflicts). The `phase8-instancing` branch passed 36/36 on studio
+before the merge; merged main passed ctest 44/44 (one expected skip,
+`Viewer.liveLinkBlender`, no Blender on the boxes) plus `LitScene --check` and
+`AnimatedCharacter --check` on linux (Vulkan) and win (D3D12 via win-desktop).
+The post-merge macOS/Metal run is still pending: studio was unreachable.
+
+*Status (WIP), KHR_materials_*:* on the local branch `phase8-materials` (WIP
+commit 426aca4, worktree `../eacpblendersupport-wt-materials`, based on
+1a767e8), not merged and not pushed. Done and tested on linux/Vulkan:
+emissive_strength, unlit, ior, specular, clearcoat, transmission and volume.
+Transmission is an approximation that samples the prefiltered environment cube,
+not a copy of the scene colour, so glass shows the environment but not the
+objects behind it, and lights in front of it transmit nothing (unlike
+glTF-Sample-Viewer). Volume thickness ignores the model's scale. Texture slots:
+0–4 samplers, 5–9 material maps, 10 specular cube, 11 BRDF LUT, 12–14 shadow
+maps, 15 one per-material texture array holding every extension map, resampled
+to one size (≤ 2048), always linear/repeat. 8 new CC0/CC-BY Khronos samples
+(the Compare* ones are left out because they carry the Khronos logo); Vulkan
+goldens for ClearCoat, Specular, Transmission, IORTestGrid, Attenuation,
+EmissiveStrength and Unlit. Remaining: rebase or merge onto current main
+(expect a small conflict with instancing in `PbrFeatures`/`overrides()`), build
+and ctest on studio and win, generate and review the Metal and D3D12 goldens
+(`ExtensionGolden` fails there until then), maybe frame ClearCoatTest tighter,
+MaterialShowcase additions, README, and the §13 Q6 answer.
+
+*Precompiled shader sets:* still open. The `hasInstances` override doubles the
+pipeline variants and the material-extension overrides add more; list them all
+in the `EACP_SHADER_SET` once materials merge.
+
+### Housekeeping and loose ends
+- Blender 5.3.1 is on the MacBook only (§13 Q4); the build boxes skip the
+  real-Blender tests unless `BLENDER_SUPPORT_BLENDER` points at a copy.
+- The live-link add-on has not been clicked through in Blender's GUI yet.
+- The Blender-authored LitRoom is still open (procedural for now).
+- Shadows and the newer features (instancing, material extensions) are untried
+  in the web build.
+- Leftover on studio: `~/Code/eacpblendersupport-materials` (a copy plus build
+  dir, maybe a tmux session `materials`); delete it once studio is reachable.
+
+### Next steps (in order)
+1. Verify merged main on studio (Metal): build, ctest, `--check` apps.
+2. Finish `phase8-materials` (rebase, studio and win runs, Metal/D3D12
+   goldens) and merge it.
+3. Precompiled shader sets.
+4. Blender-authored LitRoom.
+5. Web checks for shadows, instancing and the material extensions.
 
 ---
 
