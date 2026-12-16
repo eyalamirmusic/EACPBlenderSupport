@@ -1,5 +1,7 @@
 #pragma once
 
+#include "MaterialMaps.h"
+
 #include <BlenderSupport/Maths/UvTransform.h>
 #include <BlenderSupport/Model/Model.h>
 #include <BlenderSupport/Scene/PunctualLights.h>
@@ -64,6 +66,42 @@ struct GpuTextureSlot
     int sampler = -1;
     int texCoord = 0;
     UvTransform uvTransform;
+
+    // For a MaterialMap: its layer in the material's map array, -1 for none.
+    int layer = -1;
+};
+
+// The KHR_materials_* parameters as PbrShader reads them. Each extension is
+// a shader variant, on only where it changes the result.
+struct GpuMaterialExtensions
+{
+    float ior = 1.5f;
+
+    bool specular = false;
+    float specularFactor = 1.f;
+    Vec3 specularColourFactor {1.f, 1.f, 1.f};
+
+    float clearcoatFactor = 0.f;
+    float clearcoatRoughness = 0.f;
+    float clearcoatNormalScale = 1.f;
+
+    float transmissionFactor = 0.f;
+
+    bool volume = false;
+    float thicknessFactor = 0.f;
+
+    // 0 when light does not fade inside the volume.
+    float attenuationDistance = 0.f;
+    Vec3 attenuationColour {1.f, 1.f, 1.f};
+
+    Array<GpuTextureSlot, materialMapCount> maps;
+
+    // The material's array in GpuModel::materialMaps, -1 when it has no maps.
+    int mapArray = -1;
+
+    bool hasClearcoat() const { return clearcoatFactor > 0.f; }
+    bool hasTransmission() const { return transmissionFactor > 0.f; }
+    bool hasVolume() const { return hasTransmission() && volume; }
 };
 
 struct GpuMaterial
@@ -83,6 +121,7 @@ struct GpuMaterial
     float alphaCutoff = 0.5f;
     bool doubleSided = false;
     bool unlit = false;
+    GpuMaterialExtensions extensions;
 };
 
 struct DrawInstance
@@ -116,6 +155,8 @@ struct GpuModel
     Vector<GPU::Sampler> samplers;
     std::optional<GPU::Texture> fallbackWhiteTexture;
     std::optional<GPU::Texture> fallbackWhiteCube;
+    Vector<GPU::Texture> materialMaps;
+    std::optional<GPU::Texture> fallbackMaterialMaps;
     GPU::Sampler defaultSampler;
     Vector<DrawInstance> instances;
     Bounds bounds;

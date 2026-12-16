@@ -276,7 +276,15 @@ auto tUnsupportedCompression = test("Extensions/byDemandReportedCleanly") = []
     for (auto extension: {"KHR_mesh_quantization",
                           "EXT_meshopt_compression",
                           "KHR_meshopt_compression",
-                          "EXT_mesh_gpu_instancing"})
+                          "EXT_mesh_gpu_instancing",
+                          "KHR_materials_unlit",
+                          "KHR_materials_emissive_strength",
+                          "KHR_materials_ior",
+                          "KHR_materials_specular",
+                          "KHR_materials_clearcoat",
+                          "KHR_materials_transmission",
+                          "KHR_materials_volume",
+                          "KHR_xmp_json_ld"})
     {
         auto result = importGltf(bytesOf(extensionDocument(extension, true)));
         check(result.model.has_value(), result.error);

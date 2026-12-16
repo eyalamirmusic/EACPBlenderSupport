@@ -123,6 +123,71 @@ TextureSlot
     return result;
 }
 
+Vec3 vec3Of(const cgltf_float* values)
+{
+    return {values[0], values[1], values[2]};
+}
+
+SpecularLayer specularOf(const cgltf_data& data, const cgltf_specular& source)
+{
+    auto result = SpecularLayer {};
+    result.factor = source.specular_factor;
+    result.texture = slot(data, source.specular_texture);
+    result.colourFactor = vec3Of(source.specular_color_factor);
+    result.colourTexture = slot(data, source.specular_color_texture, true);
+    return result;
+}
+
+ClearcoatLayer clearcoatOf(const cgltf_data& data, const cgltf_clearcoat& source)
+{
+    auto result = ClearcoatLayer {};
+    result.factor = source.clearcoat_factor;
+    result.texture = slot(data, source.clearcoat_texture);
+    result.roughnessFactor = source.clearcoat_roughness_factor;
+    result.roughnessTexture = slot(data, source.clearcoat_roughness_texture);
+    result.normalTexture = slot(data, source.clearcoat_normal_texture);
+    if (source.clearcoat_normal_texture.texture)
+        result.normalScale = source.clearcoat_normal_texture.scale;
+    return result;
+}
+
+TransmissionLayer transmissionOf(const cgltf_data& data,
+                                 const cgltf_transmission& source)
+{
+    auto result = TransmissionLayer {};
+    result.factor = source.transmission_factor;
+    result.texture = slot(data, source.transmission_texture);
+    return result;
+}
+
+VolumeLayer volumeOf(const cgltf_data& data, const cgltf_volume& source)
+{
+    auto result = VolumeLayer {};
+    result.thicknessFactor = source.thickness_factor;
+    result.thicknessTexture = slot(data, source.thickness_texture);
+    result.attenuationColour = vec3Of(source.attenuation_color);
+    if (source.attenuation_distance > 0
+        && source.attenuation_distance < std::numeric_limits<float>::max())
+        result.attenuationDistance = source.attenuation_distance;
+    return result;
+}
+
+void importMaterialExtensions(const cgltf_data& data,
+                              const cgltf_material& source,
+                              Material& result)
+{
+    if (source.has_ior && source.ior.ior >= 1)
+        result.ior = source.ior.ior;
+    if (source.has_specular)
+        result.specular = specularOf(data, source.specular);
+    if (source.has_clearcoat)
+        result.clearcoat = clearcoatOf(data, source.clearcoat);
+    if (source.has_transmission)
+        result.transmission = transmissionOf(data, source.transmission);
+    if (source.has_volume)
+        result.volume = volumeOf(data, source.volume);
+}
+
 Material material(const cgltf_data& data, const cgltf_material& source)
 {
     auto result = Material {};
@@ -155,6 +220,7 @@ Material material(const cgltf_data& data, const cgltf_material& source)
     result.alphaCutoff = source.alpha_cutoff;
     result.doubleSided = source.double_sided != 0;
     result.unlit = source.unlit != 0;
+    importMaterialExtensions(data, source, result);
     return result;
 }
 

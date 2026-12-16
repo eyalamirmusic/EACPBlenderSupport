@@ -12,11 +12,27 @@ using eacp::MemoryMappedFile;
 
 namespace
 {
+bool isMaterialExtension(std::string_view extension)
+{
+    return extension == "KHR_materials_unlit"
+           || extension == "KHR_materials_emissive_strength"
+           || extension == "KHR_materials_ior"
+           || extension == "KHR_materials_specular"
+           || extension == "KHR_materials_clearcoat"
+           || extension == "KHR_materials_transmission"
+           || extension == "KHR_materials_volume";
+}
+
+// Metadata with nothing to draw, so nothing to warn about.
+bool isMetadataExtension(std::string_view extension)
+{
+    return extension == "KHR_xmp" || extension == "KHR_xmp_json_ld";
+}
+
 bool supported(std::string_view extension)
 {
     return extension == "KHR_lights_punctual" || extension == "KHR_texture_transform"
-           || extension == "KHR_materials_unlit"
-           || extension == "KHR_materials_emissive_strength"
+           || isMaterialExtension(extension) || isMetadataExtension(extension)
            || extension == "KHR_mesh_quantization"
            || extension == "EXT_meshopt_compression"
            || extension == "KHR_meshopt_compression"

@@ -87,6 +87,59 @@ float lightRecordKind(LightType type)
     return 1.f;
 }
 
+const GPU::Texture& mapArrayFor(const GpuModel& model,
+                                const GpuMaterialExtensions& extensions)
+{
+    auto index = extensions.mapArray;
+    auto valid = index >= 0 && index < model.materialMaps.size()
+                 && model.materialMaps[index].isValid();
+    return valid ? model.materialMaps[index] : *model.fallbackMaterialMaps;
+}
+
+void bindMaterialExtensions(PbrShader& shader,
+                            const GpuModel& model,
+                            const GpuMaterialExtensions& extensions)
+{
+    auto factors = Array<float, 16> {};
+    setColumn(factors.data(),
+              0,
+              extensions.specularColourFactor,
+              extensions.specularFactor);
+    setColumn(
+        factors.data(),
+        1,
+        {extensions.ior, extensions.clearcoatFactor, extensions.clearcoatRoughness},
+        extensions.clearcoatNormalScale);
+    setColumn(factors.data(),
+              2,
+              {extensions.transmissionFactor,
+               extensions.thicknessFactor,
+               extensions.attenuationDistance},
+              0.f);
+    setColumn(factors.data(), 3, extensions.attenuationColour, 0.f);
+    shader.materialExtensions = factors;
+
+    const auto& maps = mapArrayFor(model, extensions);
+    auto usesArray = &maps != &*model.fallbackMaterialMaps;
+    auto uvs = Array<Array<float, 16>, 4> {};
+
+    for (int map = 0; map < materialMapCount; ++map)
+    {
+        const auto& slot = extensions.maps[map];
+        auto layer = usesArray ? static_cast<float>(slot.layer) : -1.f;
+        auto* columns = uvs[map / 2].data();
+        auto first = (map % 2) * 2;
+        setColumn(columns, first, slot.uvTransform.row0, texCoordSet(slot));
+        setColumn(columns, first + 1, slot.uvTransform.row1, layer);
+    }
+
+    shader.materialMapUvs0 = uvs[0];
+    shader.materialMapUvs1 = uvs[1];
+    shader.materialMapUvs2 = uvs[2];
+    shader.materialMapUvs3 = uvs[3];
+    shader.materialMaps = maps;
+}
+
 Vec3 scaledCoefficient(const IrradianceSH& sh, int index, float intensity)
 {
     const auto& coefficient = sh.coefficients[index];
@@ -108,6 +161,10 @@ GPU::OverrideValues PbrFeatures::overrides() const
     values.set("hasSkinning", skinning);
     values.set("hasMorphTargets", morphTargets);
     values.set("hasShadows", shadows);
+    values.set("hasSpecularExtension", specularExtension);
+    values.set("hasClearcoat", clearcoat);
+    values.set("hasTransmission", transmission);
+    values.set("hasVolume", volume);
     return values;
 }
 
@@ -133,6 +190,15 @@ PbrFeatures pbrFeaturesFor(const GpuModel& model,
     features.unlit = forceUnlit || material.unlit;
     features.specularEnvironment = environment.hasSpecular();
     features.encodeForDisplay = needsDisplayEncode(colorFormat);
+
+    if (features.unlit)
+        return features;
+
+    const auto& extensions = material.extensions;
+    features.specularExtension = extensions.specular;
+    features.clearcoat = extensions.hasClearcoat();
+    features.transmission = extensions.hasTransmission();
+    features.volume = extensions.hasVolume();
     return features;
 }
 
@@ -184,6 +250,7 @@ void bindMaterial(PbrShader& shader,
         shader.occlusionSampler, shader.occlusionTexture, model, material.occlusion);
     bindSlot(
         shader.emissiveSampler, shader.emissiveTexture, model, material.emissive);
+    bindMaterialExtensions(shader, model, material.extensions);
 }
 
 void bindLights(PbrShader& shader, const GpuModel& model)
