@@ -19,6 +19,7 @@ BLENDER_VARIABLE = "BLENDER_SUPPORT_BLENDER"
 # Assets/src/<name>.blend is made by Tools/blender/<script>.
 SOURCE_BUILDERS = {
     "TwoBoneRig": "make_two_bone_rig.py",
+    "LitRoom": "make_lit_room.py",
 }
 
 
