@@ -379,6 +379,41 @@ auto tShadowFrame = test("Shadows/theFrameRecordsWhatItDrew") = []
     check(rendered.shadows.casterDraws == rendered.shadows.mapPasses * 2);
 };
 
+auto tInstancedShadows = test("Shadows/everyInstanceOfAnInstancedMeshCasts") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    constexpr auto spacing = 1.2f;
+    auto offsets = Array<float, 3> {-spacing, 0.f, spacing};
+    auto model = groundAndCube();
+    for (auto x: offsets)
+        model.nodes[1].instances.add(TRS {{x, 0.f, 0.f}, {}, {1.f, 1.f, 1.f}});
+
+    auto light = sunLight({1.f, -1.2f, 0.3f});
+    auto lights = Vector<PunctualLight> {light};
+    auto camera = overheadCamera();
+    auto lit = renderShadowScene(model, lights, false);
+    auto shadowed = renderShadowScene(model, lights, true);
+    check(shadowed.shadows.casterDraws == shadowed.shadows.mapPasses * 4);
+
+    if (!lit.image.isValid() || !shadowed.image.isValid())
+        return;
+
+    for (auto x: offsets)
+    {
+        auto under = groundShadowOf({x, 0.8f, 0.f}, light);
+        auto before = brightnessAt(lit.image, camera, under);
+        auto after = brightnessAt(shadowed.image, camera, under);
+        check(before - after > 0.2f,
+              eacp::Strings::format(
+                  "instance at x = {:.1f} shadows the ground: {:.3f} -> {:.3f}",
+                  x,
+                  before,
+                  after));
+    }
+};
+
 auto tGoldenShadowedCube = test("Golden/shadowedCube") = []
 {
     if (!Device::shared().isValid())
