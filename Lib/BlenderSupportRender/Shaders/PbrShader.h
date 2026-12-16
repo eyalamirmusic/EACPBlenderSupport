@@ -128,14 +128,39 @@ struct PbrShader final : GPU::ShaderProgram
     GPU::Uniform<GPU::TextureDepthCube> pointShadowMap;
     GPU::Uniform<GPU::InputBuffer> shadowData;
 
+    // KHR_materials_* (the hasSpecularExtension, hasClearcoat,
+    // hasTransmission and hasVolume variants; ior is always read), texture
+    // slot 15, the last of the 16: materialMaps holds the material's
+    // MaterialMap layers (see MaterialMaps.h). materialExtensions: [0] the
+    // specular colour factor in xyz and the specular factor in w, [1] (ior,
+    // clearcoat factor, clearcoat roughness, clearcoat normal scale), [2]
+    // (transmission factor, thickness factor, attenuation distance or 0 for
+    // none), [3] the attenuation colour in xyz. materialMapUvs0-3: MaterialMap
+    // k is in matrix k / 2, columns 2 (k % 2) and the next: its UvTransform
+    // rows in xyz, the texCoord set in the first's w, its layer (-1 for none)
+    // in the second's.
+    GPU::Uniform<GPU::Texture2DArray> materialMaps;
+    GPU::Uniform<GPU::Float4x4> materialExtensions;
+    GPU::Uniform<GPU::Float4x4> materialMapUvs0;
+    GPU::Uniform<GPU::Float4x4> materialMapUvs1;
+    GPU::Uniform<GPU::Float4x4> materialMapUvs2;
+    GPU::Uniform<GPU::Float4x4> materialMapUvs3;
+
     // EACP_SHADER's list stops at 27 members, so the reflection is written
-    // out as two lists, the shadow members after the rest so every slot the
-    // others had stays where it was.
+    // out as lists, the shadow members after the rest and the material
+    // extensions last, so every slot the others had stays where it was.
     void reflectMembers(eacp::GPU::ShaderVisitor& visitor) override
     {
         reflectSurfaceMembers(visitor);
         EACP_GPU_FIELDS(
             visitor, cascadeShadowMaps, spotShadowMaps, pointShadowMap, shadowData)
+        EACP_GPU_FIELDS(visitor,
+                        materialMaps,
+                        materialExtensions,
+                        materialMapUvs0,
+                        materialMapUvs1,
+                        materialMapUvs2,
+                        materialMapUvs3)
     }
 
     void reflectSurfaceMembers(eacp::GPU::ShaderVisitor& visitor) {
@@ -181,6 +206,9 @@ struct PbrShader final : GPU::ShaderProgram
         cascadeShadowMaps.sampling = shadowCompare;
         spotShadowMaps.sampling = shadowCompare;
         pointShadowMap.sampling = shadowCompare;
+
+        materialMaps.sampling = GPU::TextureSampling {
+            GPU::TextureFilter::Linear, GPU::TextureAddressMode::Repeat};
         compile();
     }
 
@@ -203,6 +231,7 @@ struct PbrShader final : GPU::ShaderProgram
         using eacp::GPU::normalize;
         using eacp::GPU::pow;
         using eacp::GPU::reflect;
+        using eacp::GPU::refract;
         using eacp::GPU::rsqrt;
         using eacp::GPU::sample;
         using eacp::GPU::sampleCompareLevel;
@@ -227,6 +256,11 @@ struct PbrShader final : GPU::ShaderProgram
         auto hasSkinning = overrideConstant<Bool>("hasSkinning", false);
         auto hasMorphTargets = overrideConstant<Bool>("hasMorphTargets", false);
         auto hasShadows = overrideConstant<Bool>("hasShadows", false);
+        auto hasSpecularExtension =
+            overrideConstant<Bool>("hasSpecularExtension", false);
+        auto hasClearcoat = overrideConstant<Bool>("hasClearcoat", false);
+        auto hasTransmission = overrideConstant<Bool>("hasTransmission", false);
+        auto hasVolume = overrideConstant<Bool>("hasVolume", false);
 
         auto restPosition = vertexInput(&GpuVertex::position);
         auto restNormal = vertexInput(&GpuVertex::normal);
@@ -398,12 +432,127 @@ struct PbrShader final : GPU::ShaderProgram
         auto v = normalize(cameraPosition - fragPosition);
         auto nDotV = clamp(dot(n, v), 1e-4f, 1.f);
 
+        const auto& extensionFactors = materialExtensions;
+        auto mapUvMatrices = Array<const GPU::Uniform<GPU::Float4x4>*, 4> {
+            &materialMapUvs0, &materialMapUvs1, &materialMapUvs2, &materialMapUvs3};
+        auto mapColumn = [&](MaterialMap map, int column)
+        {
+            auto index = indexOf(map);
+            return (*mapUvMatrices[index / 2])[(index % 2) * 2 + column];
+        };
+        auto mapLayer = [&](MaterialMap map) { return mapColumn(map, 1).w(); };
+        auto hasMap = [&](MaterialMap map) { return mapLayer(map) > -0.5f; };
+        auto mapSample = [&](MaterialMap map)
+        {
+            auto uv = uvFor(mapColumn(map, 0), mapColumn(map, 1));
+            auto layer = max(mapLayer(map), 0.f);
+            return select(hasMap(map), sample(materialMaps, uv, layer), white);
+        };
+        auto srgbChannelToLinear = [&](const Float& encoded)
+        {
+            return select(encoded <= 0.04045f,
+                          encoded * (1.f / 12.92f),
+                          pow((encoded + 0.055f) * (1.f / 1.055f), 2.4f));
+        };
+        auto srgbToLinear = [&](const Float3& encoded)
+        {
+            return float3(srgbChannelToLinear(encoded.x()),
+                          srgbChannelToLinear(encoded.y()),
+                          srgbChannelToLinear(encoded.z()));
+        };
+        auto splat = [&](const Float& value) { return float3(value, value, value); };
+        auto one = float3(constant(1.f), 1.f, 1.f);
+
+        auto ior = extensionFactors[1].x();
+        auto iorRatio = (ior - 1.f) / (ior + 1.f);
+        auto iorF0 = iorRatio * iorRatio;
+
+        auto specularColour =
+            extensionFactors[0].xyz()
+            * srgbToLinear(mapSample(MaterialMap::specularColour).xyz());
+        auto specularStrength =
+            extensionFactors[0].w() * mapSample(MaterialMap::specular).w();
+        auto specularTint = select(hasSpecularExtension, specularColour, one);
+        auto specularWeight =
+            select(hasSpecularExtension, specularStrength, constant(1.f));
+
         auto baseRgb = base.xyz();
         auto diffuseColour = baseRgb * (1.f - metallic);
-        auto f0 = float3(constant(0.04f), 0.04f, 0.04f) * (1.f - metallic)
-                  + baseRgb * metallic;
+        auto dielectricF0 = min(splat(iorF0) * specularTint, 1.f) * specularWeight;
+        auto f0 = dielectricF0 * (1.f - metallic) + baseRgb * metallic;
+        auto f90 = splat(select(hasSpecularExtension,
+                                specularWeight * (1.f - metallic) + metallic,
+                                constant(1.f)));
         auto alphaRoughness = roughness * roughness;
         auto alphaSquared = alphaRoughness * alphaRoughness;
+
+        auto fresnelSchlick = [&](const Float3& normalF0,
+                                  const Float3& grazingF90,
+                                  const Float& cosine)
+        { return normalF0 + (grazingF90 - normalF0) * pow(1.f - cosine, 5.f); };
+        auto ggxDistribution = [&](const Float& nDotH, const Float& alphaSq)
+        {
+            auto lobe = nDotH * nDotH * (alphaSq - 1.f) + 1.f;
+            return alphaSq / (pi * lobe * lobe);
+        };
+        auto smithVisibility =
+            [&](const Float& nDotL, const Float& viewCosine, const Float& alphaSq)
+        {
+            auto smithV =
+                nDotL * sqrt(viewCosine * viewCosine * (1.f - alphaSq) + alphaSq);
+            auto smithL =
+                viewCosine * sqrt(nDotL * nDotL * (1.f - alphaSq) + alphaSq);
+            return 0.5f / max(smithV + smithL, 1e-8f);
+        };
+
+        auto clearcoatFactor =
+            extensionFactors[1].y() * mapSample(MaterialMap::clearcoat).x();
+        auto clearcoatRoughness = clamp(
+            extensionFactors[1].z() * mapSample(MaterialMap::clearcoatRoughness).y(),
+            0.03f,
+            1.f);
+        auto clearcoatAlpha = clearcoatRoughness * clearcoatRoughness;
+        auto clearcoatAlphaSquared = clearcoatAlpha * clearcoatAlpha;
+        auto encodedCoatNormal =
+            mapSample(MaterialMap::clearcoatNormal).xyz() * 2.f - 1.f;
+        auto coatTangentNormal = float3(
+            encodedCoatNormal.xy() * extensionFactors[1].w(), encodedCoatNormal.z());
+        auto mappedCoatNormal =
+            normalize(normalize(surfaceTangent) * coatTangentNormal.x()
+                      + normalize(surfaceBitangent) * coatTangentNormal.y()
+                      + geometricNormal * coatTangentNormal.z());
+        auto coatNormal =
+            select(hasMap(MaterialMap::clearcoatNormal) && tangentFrameUsable,
+                   mappedCoatNormal,
+                   geometricNormal);
+        auto coatNDotV = clamp(dot(coatNormal, v), 1e-4f, 1.f);
+        auto coatF0 = splat(iorF0);
+
+        // Thin-walled transmission sees straight through; with a volume the
+        // view ray refracts into it and travels the thickness inside.
+        auto transmissionFactor =
+            extensionFactors[2].x() * mapSample(MaterialMap::transmission).x();
+        auto iorRoughnessScale = clamp(ior * 2.f - 2.f, 0.f, 1.f);
+        auto transmissionRoughness = roughness * iorRoughnessScale;
+        auto transmissionAlpha = max(alphaRoughness * iorRoughnessScale, 0.0009f);
+        auto transmissionAlphaSquared = transmissionAlpha * transmissionAlpha;
+        auto thickness =
+            extensionFactors[2].y() * mapSample(MaterialMap::thickness).y();
+        auto refracted = normalize(refract(-v, n, 1.f / ior));
+        auto throughDirection = select(hasVolume, refracted, -v);
+        auto volumeRay =
+            select(hasVolume, refracted * thickness, splat(constant(0.f)));
+        auto pathLength = select(hasVolume, thickness, constant(0.f));
+        auto attenuationDistance = extensionFactors[2].z();
+        auto attenuationColour = max(extensionFactors[3].xyz(), 1e-4f);
+        auto attenuated = [&](const Float3& radiance)
+        {
+            auto depth = pathLength / max(attenuationDistance, 1e-6f);
+            auto transmittance = pow(attenuationColour, splat(depth));
+            return select(attenuationDistance > 0.f && hasVolume,
+                          radiance * transmittance,
+                          radiance);
+        };
 
         auto shadowRecord = [&](const GPU::UInt& index)
         { return shadowData.read4(index); };
@@ -545,6 +694,9 @@ struct PbrShader final : GPU::ShaderProgram
         };
 
         auto direct = var(float3(constant(0.f), 0.f, 0.f));
+        auto directDiffuse = var(float3(constant(0.f), 0.f, 0.f));
+        auto directTransmission = var(float3(constant(0.f), 0.f, 0.f));
+        auto directClearcoat = var(float3(constant(0.f), 0.f, 0.f));
         auto lightIndex = var(0u);
 
         auto shadeLight = [&]
@@ -574,33 +726,69 @@ struct PbrShader final : GPU::ShaderProgram
             auto nDotH = clamp(dot(n, h), 0.f, 1.f);
             auto vDotH = clamp(dot(v, h), 0.f, 1.f);
 
-            auto fresnel = f0 + (1.f - f0) * pow(1.f - vDotH, 5.f);
-
-            auto smithV =
-                nDotL * sqrt(nDotV * nDotV * (1.f - alphaSquared) + alphaSquared);
-            auto smithL =
-                nDotV * sqrt(nDotL * nDotL * (1.f - alphaSquared) + alphaSquared);
-            auto visibility = 0.5f / max(smithV + smithL, 1e-8f);
-
-            auto lobe = nDotH * nDotH * (alphaSquared - 1.f) + 1.f;
-            auto distribution = alphaSquared / (pi * lobe * lobe);
+            auto fresnel = fresnelSchlick(f0, f90, vDotH);
+            auto visibility = smithVisibility(nDotL, nDotV, alphaSquared);
+            auto distribution = ggxDistribution(nDotH, alphaSquared);
 
             auto diffuse = (1.f - fresnel) * diffuseColour * (1.f / pi);
             auto specular = fresnel * (visibility * distribution);
             auto radiance = light.colour * (light.intensity * attenuation);
 
             auto reflectedLight = var(radiance * nDotL * (diffuse + specular));
+            auto shadowing = var(constant(1.f));
 
             ifThen(hasShadows,
                    [&]
                    {
-                       reflectedLight = reflectedLight.get()
-                                        * lightVisibility(lightIndex.get(),
-                                                          light.position,
-                                                          light.direction);
+                       shadowing = lightVisibility(
+                           lightIndex.get(), light.position, light.direction);
+                       reflectedLight = reflectedLight.get() * shadowing.get();
                    });
 
             direct += reflectedLight.get();
+
+            ifThen(hasClearcoat,
+                   [&]
+                   {
+                       auto coatNDotL = clamp(dot(coatNormal, l), 0.f, 1.f);
+                       auto coatNDotH = clamp(dot(coatNormal, h), 0.f, 1.f);
+                       auto coatSpecular =
+                           fresnelSchlick(coatF0, one, vDotH)
+                           * (smithVisibility(
+                                  coatNDotL, coatNDotV, clearcoatAlphaSquared)
+                              * ggxDistribution(coatNDotH, clearcoatAlphaSquared));
+                       directClearcoat +=
+                           radiance * coatNDotL * coatSpecular * shadowing.get();
+                   });
+
+            // Light from behind passes through to the viewer around the
+            // light's mirror image in the surface; the surface's own shadow
+            // map would hide it, so it is left unshadowed. Unlike
+            // glTF-Sample-Viewer, a light in front transmits nothing: its
+            // mirror image lies inside the surface.
+            ifThen(
+                hasTransmission,
+                [&]
+                {
+                    auto throughLight = normalize(toLight - volumeRay);
+                    auto mirrored =
+                        normalize(throughLight - n * (2.f * dot(n, throughLight)));
+                    auto halfway = normalize(mirrored + v);
+                    auto btdfFresnel =
+                        fresnelSchlick(f0, f90, clamp(dot(v, halfway), 0.f, 1.f));
+                    auto btdf =
+                        (1.f - btdfFresnel) * diffuseColour
+                        * (smithVisibility(clamp(dot(n, mirrored), 0.f, 1.f),
+                                           nDotV,
+                                           transmissionAlphaSquared)
+                           * ggxDistribution(clamp(dot(n, halfway), 0.f, 1.f),
+                                             transmissionAlphaSquared));
+                    auto fromBehind =
+                        select(dot(n, mirrored) > 0.f, constant(1.f), constant(0.f));
+                    directDiffuse += radiance * nDotL * diffuse * shadowing.get();
+                    directTransmission += attenuated(radiance * btdf) * fromBehind;
+                });
+
             lightIndex += 1u;
         };
 
@@ -609,35 +797,85 @@ struct PbrShader final : GPU::ShaderProgram
         auto ambientRadiance = [&](const Float3& d)
         { return max(evaluateIrradianceSH(irradianceSh, d), 0.f); };
 
-        auto reflected = reflect(-v, n);
+        // The BRDF table's scale and bias, from the LUT with a specular cube
+        // and from an analytic fit of it without.
+        auto brdfTable = [&](const Float& cosine, const Float& surfaceRoughness)
+        {
+            auto table =
+                sampleLevel(brdfLut, float2(cosine, surfaceRoughness), 0.f).xy();
 
-        auto smoothness = 1.f - roughness;
-        auto fresnelRoughness =
-            f0
-            + (max(float3(smoothness, smoothness, smoothness), f0) - f0)
-                  * pow(1.f - nDotV, 5.f);
-        auto table = sampleLevel(brdfLut, float2(nDotV, roughness), 0.f).xy();
-        auto prefilterLevel = roughness * specularMaxLevel;
-        auto prefiltered =
-            sampleLevel(specularEnvironment, reflected, prefilterLevel).xyz()
-            * environmentIntensity;
-        auto iblSpecular = prefiltered * (fresnelRoughness * table.x() + table.y());
+            auto fitLow = float4(constant(-1.f), -0.0275f, -0.572f, 0.022f);
+            auto fitHigh = float4(constant(1.f), 0.0425f, 1.04f, -0.04f);
+            auto fit = fitLow * surfaceRoughness + fitHigh;
+            auto fitBias =
+                min(fit.x() * fit.x(), exp2(-9.28f * cosine)) * fit.x() + fit.y();
+            auto fitTable = float2(constant(-1.04f), 1.04f) * fitBias + fit.zw();
 
-        auto fitLow = float4(constant(-1.f), -0.0275f, -0.572f, 0.022f);
-        auto fitHigh = float4(constant(1.f), 0.0425f, 1.04f, -0.04f);
-        auto fit = fitLow * roughness + fitHigh;
-        auto fitBias =
-            min(fit.x() * fit.x(), exp2(-9.28f * nDotV)) * fit.x() + fit.y();
-        auto fitTable = float2(constant(-1.04f), 1.04f) * fitBias + fit.zw();
-        auto shSpecular =
-            ambientRadiance(reflected) * (f0 * fitTable.x() + fitTable.y());
+            return select(hasSpecularIbl, table, fitTable);
+        };
 
-        auto ambientSpecular = select(hasSpecularIbl, iblSpecular, shSpecular);
+        auto environmentSpecular = [&](const Float3& normal,
+                                       const Float& cosine,
+                                       const Float& surfaceRoughness,
+                                       const Float3& normalF0,
+                                       const Float3& grazingF90)
+        {
+            auto reflected = reflect(-v, normal);
+
+            auto smoothness = 1.f - surfaceRoughness;
+            auto fresnelRoughness =
+                normalF0
+                + (max(splat(smoothness) * grazingF90, normalF0) - normalF0)
+                      * pow(1.f - cosine, 5.f);
+            auto table = brdfTable(cosine, surfaceRoughness);
+            auto prefilterLevel = surfaceRoughness * specularMaxLevel;
+            auto prefiltered =
+                sampleLevel(specularEnvironment, reflected, prefilterLevel).xyz()
+                * environmentIntensity;
+            auto iblSpecular =
+                prefiltered
+                * (fresnelRoughness * table.x() + grazingF90 * table.y());
+
+            auto shSpecular = ambientRadiance(reflected)
+                              * (normalF0 * table.x() + grazingF90 * table.y());
+
+            return select(hasSpecularIbl, iblSpecular, shSpecular);
+        };
+
+        auto ambientSpecular = environmentSpecular(n, nDotV, roughness, f0, f90);
         auto ambientDiffuse = ambientRadiance(n) * diffuseColour;
         auto ambient = (ambientDiffuse + ambientSpecular) * occlusion;
 
         auto lit = direct.get() + ambient + emissive;
-        auto linear = select(isUnlit, baseRgb, lit);
+
+        // glTF-Sample-Viewer samples a copy of the opaque scene behind the
+        // surface. PbrShader has no texture slot left for one, so the light
+        // through the surface is the environment's, blurred by the roughness.
+        auto throughLevel = transmissionRoughness * specularMaxLevel;
+        auto environmentThrough = select(
+            hasSpecularIbl,
+            sampleLevel(specularEnvironment, throughDirection, throughLevel).xyz()
+                * environmentIntensity,
+            ambientRadiance(throughDirection));
+        auto viewTable = brdfTable(nDotV, roughness);
+        auto reflectedShare = f0 * viewTable.x() + f90 * viewTable.y();
+        auto ambientTransmission =
+            (1.f - reflectedShare) * attenuated(environmentThrough) * diffuseColour;
+        auto transmitted = directTransmission.get() + ambientTransmission
+                           - (directDiffuse.get() + ambientDiffuse * occlusion);
+        auto withTransmission =
+            select(hasTransmission, lit + transmitted * transmissionFactor, lit);
+
+        auto coatFresnel = fresnelSchlick(coatF0, one, coatNDotV);
+        auto coatAmbient =
+            environmentSpecular(
+                coatNormal, coatNDotV, clearcoatRoughness, coatF0, one)
+            * occlusion;
+        auto coated = withTransmission * (1.f - clearcoatFactor * coatFresnel)
+                      + (directClearcoat.get() + coatAmbient) * clearcoatFactor;
+        auto shaded = select(hasClearcoat, coated, withTransmission);
+
+        auto linear = select(isUnlit, baseRgb, shaded);
         auto displayed = pow(clamp(linear, 0.f, 1.f), 1.f / 2.2f);
         auto output = select(encodeForDisplay, displayed, linear);
 

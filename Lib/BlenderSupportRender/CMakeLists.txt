@@ -5,6 +5,7 @@ target_sources(blender-support-render PRIVATE
         Environment/EnvironmentLighting.cpp
         Environment/SkyRenderer.cpp
         GpuModel.cpp
+        MaterialMaps.cpp
         OrbitCamera.cpp
         PbrBinding.cpp
         PoseDeformation.cpp

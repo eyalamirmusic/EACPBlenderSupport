@@ -143,5 +143,32 @@ fetch_sample(SimpleInstancing "© 2023 Public (CC0), by Marco Hutter"
         1c9425627481346a8c226118f7000db7cd7f80198e9f54331f8b664d16726f3f
         bcf3b5efc3cffc3471dc2aafbd6ce3c2d91375976ef8c785d9b36e910615bb02)
 
+# Phase 8 KHR_materials_* test models. The Compare* models are left out: they
+# carry the Khronos logo, which is not CC0 or CC-BY.
+fetch_sample(EmissiveStrengthTest "© 2022 AGI, by Ed Mackey (CC-BY 4.0)"
+        074898ec4c3636230faffe0cacac7403c3f6135db61f943da28ffaa88ca2a39f
+        9c35d0375eb3052e456ecbd63f3725f2cfd194602ba2387e28213e74a83dedf6)
+fetch_sample(UnlitTest "© 2019 Analytical Graphics, Inc., by Ed Mackey (CC-BY 4.0)"
+        e07b68c6fd9fbf73d372c610a681b89d6b013bdd1a506e46a411df82210a2481
+        3093b96a6ac307a5e95d6e4f1097d977d1c514067fcae5b96d1b44c459d7187f)
+fetch_sample(ClearCoatTest "© 2020 Analytical Graphics, Inc., by Ed Mackey (CC-BY 4.0)"
+        c3a1cbe318cd043b937130af4eb83ec2ea0b03613387b1b7d769dfab4ac15948
+        2a21cbc5df494391458b194dee0d2a42009de72c3af135ab17546109727117ff)
+fetch_sample(SpecularTest "© 2021 Analytical Graphics, Inc., by Ed Mackey (CC-BY 4.0)"
+        cf789c68c3ab4b74877da3c5992c612c213f9c901ed4fafbf9be362f434e48d9
+        ba4efcf580044ed611a725df80d19eaf99535157daf430baa34fd1daa947d8a7)
+fetch_sample(TransmissionTest "© 2020 Public (CC0), by Adobe"
+        dd9732dae5517f8605ad4324d78b077b969c3e8357c056280d0a4e4b67797d15
+        d2b3951c4809d7ebc2cdac547379402d5051d41fc7cf3719bdc489a518270975)
+fetch_sample(TransmissionRoughnessTest "© 2021 Analytical Graphics, Inc., by Ed Mackey (CC-BY 4.0)"
+        43ace8f8dfe0b6148dc4668e6a768c8853ba37cf1f0fe7de76eaf0ea8e94bb73
+        c123f42eb1ceabe4e771e0903f9a45287b3b0e0e602d27a5c0c9ebf47eb10e23)
+fetch_sample(AttenuationTest "© 2021 Analytical Graphics, Inc., by Ed Mackey (CC-BY 4.0)"
+        7ca161b7f8a9e4b2ac1f7f75816b5848bb31f3b4c226c4cb731b487c8809b756
+        4eb1a24a04fc9453b4d7d750a919325ed6fe68c704161d58fb75a222912881f6)
+fetch_sample(IORTestGrid "© 2023 Public (CC0), by Eric Chadwick"
+        863cf24d0e48892ec830a7c712e4eb8bf5c0fd6cc2ae2f34d213b216f0bd6c12
+        8ae5db0d4a8b0ad0348bd8e45653246e141c1f6692027beea050d92ad362fe9b)
+
 target_compile_definitions(BlenderSupportTests PRIVATE
         BLENDER_SAMPLE_DIRECTORY="${sample_directory}")

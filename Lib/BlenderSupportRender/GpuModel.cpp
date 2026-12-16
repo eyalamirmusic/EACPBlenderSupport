@@ -229,6 +229,45 @@ GpuTextureSlot convertSlot(const Model& model, const TextureSlot& slot)
     return result;
 }
 
+GpuMaterialExtensions convertExtensions(const Model& model, const Material& material)
+{
+    auto result = GpuMaterialExtensions {};
+    result.ior = material.ior;
+
+    if (const auto& specular = material.specular)
+    {
+        result.specular = true;
+        result.specularFactor = specular->factor;
+        result.specularColourFactor = specular->colourFactor;
+    }
+
+    if (const auto& clearcoat = material.clearcoat)
+    {
+        result.clearcoatFactor = clearcoat->factor;
+        result.clearcoatRoughness = clearcoat->roughnessFactor;
+        result.clearcoatNormalScale = clearcoat->normalScale;
+    }
+
+    if (const auto& transmission = material.transmission)
+        result.transmissionFactor = transmission->factor;
+
+    if (const auto& volume = material.volume;
+        volume && volume->thicknessFactor > 0.f)
+    {
+        result.volume = true;
+        result.thicknessFactor = volume->thicknessFactor;
+        result.attenuationColour = volume->attenuationColour;
+        if (std::isfinite(volume->attenuationDistance))
+            result.attenuationDistance = volume->attenuationDistance;
+    }
+
+    auto slots = materialMapSlots(material);
+    for (int map = 0; map < materialMapCount; ++map)
+        result.maps[map] = convertSlot(model, slots[map]);
+
+    return result;
+}
+
 void convertMaterials(const Model& model, GpuModel& result)
 {
     result.materials.reserve(model.materials.size());
@@ -252,7 +291,46 @@ void convertMaterials(const Model& model, GpuModel& result)
         gpuMat.alphaCutoff = material.alphaCutoff;
         gpuMat.doubleSided = material.doubleSided;
         gpuMat.unlit = material.unlit;
+        gpuMat.extensions = convertExtensions(model, material);
         result.materials.add(gpuMat);
+    }
+}
+
+bool sameLayout(const MaterialMapLayout& a, const MaterialMapLayout& b)
+{
+    return a.textures == b.textures && a.width == b.width && a.height == b.height;
+}
+
+// One array per distinct set of maps, shared by the materials that use it.
+void uploadMaterialMaps(GPU::Device& device, const Model& model, GpuModel& result)
+{
+    result.fallbackMaterialMaps.emplace(makeFallbackMaterialMapArray(device));
+    auto layouts = Vector<MaterialMapLayout> {};
+
+    for (int i = 0; i < result.materials.size(); ++i)
+    {
+        auto layout = materialMapLayout(model, model.materials[i]);
+        if (layout.empty())
+            continue;
+
+        auto& extensions = result.materials[i].extensions;
+        for (int map = 0; map < materialMapCount; ++map)
+            extensions.maps[map].layer = layout.layers[map];
+
+        auto existing = std::find_if(layouts.begin(),
+                                     layouts.end(),
+                                     [&](const MaterialMapLayout& other)
+                                     { return sameLayout(other, layout); });
+
+        if (existing != layouts.end())
+        {
+            extensions.mapArray = static_cast<int>(existing - layouts.begin());
+            continue;
+        }
+
+        extensions.mapArray = layouts.size();
+        result.materialMaps.add(makeMaterialMapArray(device, model, layout));
+        layouts.add(std::move(layout));
     }
 }
 
@@ -570,6 +648,7 @@ GpuModel GpuModel::upload(const Model& model)
     uploadSamplers(device, model, result);
     uploadTextures(device, model, result);
     convertMaterials(model, result);
+    uploadMaterialMaps(device, model, result);
     uploadMeshes(device, model, result);
     collectDrawInstances(device, model, result);
     uploadLights(device, model, result);
@@ -583,6 +662,7 @@ bool GpuModel::isValid() const
 {
     return fallbackWhiteTexture.has_value() && fallbackWhiteTexture->isValid()
            && fallbackWhiteCube.has_value() && fallbackWhiteCube->isValid()
+           && fallbackMaterialMaps.has_value() && fallbackMaterialMaps->isValid()
            && lightBuffer.has_value() && lightBuffer->isValid()
            && fallbackStorageBuffer.has_value() && fallbackStorageBuffer->isValid()
            && identityInstanceBuffer.has_value() && identityInstanceBuffer->isValid()
