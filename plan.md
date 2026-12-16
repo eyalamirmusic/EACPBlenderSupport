@@ -382,6 +382,17 @@ stack) and read assets and goldens from the host's disk.
   CMakeLists with `CPM_eacp_SOURCE` pointing at the sibling), configure **from the
   workspace root only**, commit inside each checkout, and land the eacp PR first.
 - Tests: `ctest` runs `BlenderSupportTests` (NanoTest, grouped by prefix).
+- **Box checkouts (2026-12-16):** studio `~/Code/EACPBlenderSupport` and win
+  `C:\Code\EACPBlenderSupport` were plain non-git copies; both are now git
+  checkouts on `wip` (win's three differing old files backed up to
+  `C:\Jobs\bs-presnapshot-backup\`). On linux `~/Code/EACPBlenderSupport` is a
+  non-git copy left alone; the git checkout is `~/Code/eacpblendersupport`.
+- **Stale CPM caches:** linux's shared cache holds eacp 1ce5e7a (no
+  `Maths::Quat`/`fromTRS`, doesn't publish `EACP_HAS_GPU`), so a plain configure
+  fails or silently drops the render targets; builds there pass
+  `-DCPM_eacp_SOURCE=$HOME/Code/eacp-bs-verify` (a clone of eacp d4bb144).
+  studio's cache holds an old ea_data_structures that breaks eacp d4bb144
+  (`Span.h` not found); configure with `-DCPM_SOURCE_CACHE=OFF` or clear it.
 
 ---
 
@@ -461,12 +472,25 @@ stack) and read assets and goldens from the host's disk.
   (`DataTransfer` events, a stand-in `showPicker`); a real desktop drag and the
   native chooser dialog are untried. Still open: render/golden tests in a page
   (they need the nested pump and assets/goldens served to the page), Firefox/Safari.
+  *Status (2026-12-16):* main's web lane is broken: every headless-Chrome smoke
+  fails since Phase 6. eacp's WebGPU backend (`WebGPUContext-Web.cpp`,
+  `isComparedThrough`/`isSampledThrough`) matches texture/sampler pairs by
+  substring, so `textureSampleCompareLevel(texture12, sampler12` marks `sampler1`
+  as a comparison sampler and every PBR pipeline is refused. The fix, a
+  whole-identifier match, is on eacp branch `webgpu-sampler-prefix` (worktree
+  `~/Code/eacp-webfix`) and needs an eacp PR to develop. The `web-checks` branch
+  (merged into main) adds a Viewer `--shadows` flag and `S`
+  key, embeds `LitRoom.glb` for the web LitScene, and 14 new headless entries
+  (SimpleInstancing, the 8 KHR_materials samples, LitRoom, four with
+  `--shadows`). With the eacp fix the web ctest is 61/61 on studio. Unchecked:
+  visual correctness in the browser against the desktop goldens, Firefox/Safari,
+  a real drag-drop and the native chooser.
 
 ### Phase 6: shadows and the LitScene
 - [x] Directional CSM (depth array + `sampleCompare` PCF + `depthBias`), spot and
   point-light cube shadows
 - [x] LitScene demo with lights, emissive and camera fly-through
-- [ ] Blender-authored LitRoom (procedural for now)
+- [x] Blender-authored LitRoom
 - **Accept:** stable, acne-free shadows on all backends.
   *Status:* `RenderOptions::shadows` (off by default, so every existing golden is
   unchanged) and `PunctualLight::castsShadows` (the default rig's key light casts,
@@ -485,9 +509,20 @@ stack) and read assets and goldens from the host's disk.
   texel snapping, rotation stability, cube faces, spot cone, slot budget),
   render tests that each light type darkens the ground under a cube, no acne on a
   lit plane for sun, spot and point lights, and goldens `ShadowedCube` and
-  `LitRoom` per backend. Still open: `Assets/LitRoom.glb` is procedural
-  (`generate_own_assets.py`), a Blender-authored version is pending; shadows on
-  the web are untried.
+  `LitRoom` per backend.
+  *LitRoom from Blender (2026-12-16, branch `phase6-litroom`, merged into
+  main):* `Tools/blender/make_lit_room.py`
+  → `Assets/src/LitRoom.blend` → `Assets/LitRoom.glb` through `rebuild_assets.py`
+  (Blender 5.3.1 on the MacBook). Deterministic: full rebuilds are
+  byte-identical (the UV sphere is built vertex by vertex because Blender's
+  primitive orders its faces nondeterministically). Same names, lights and
+  camera as before (Sun 4 lux, WarmLamp point 10 cd, TableSpot 25 cd, LampPanel
+  emissive strength 4, FlyThroughCamera 8 s action); two columns replace the box
+  pillar; 37.8 KB. The procedural LitRoom is gone from `generate_own_assets.py`.
+  The `LitRoom` golden was regenerated on all three backends and reviewed;
+  OwnAssets, Shadows, Golden and `LitScene --check` pass on all three. Shadows
+  on the web: see Phase 5's 2026-12-16 status (they render with the eacp
+  WebGPU sampler fix; browser-visual comparison still unchecked).
 
 ### Phase 7: Blender workflow
 - [x] `eacp_live_link` add-on + Viewer hot reload via `FileWatcher`
@@ -585,7 +620,8 @@ stack) and read assets and goldens from the host's disk.
 - [ ] KHR_materials_emissive_strength / clearcoat / transmission / ior / specular / unlit
 - [x] KHR_mesh_quantization, EXT_meshopt_compression. Draco / WebP / KTX2 by demand
 - [x] Instanced draws for repeated meshes (EXT_mesh_gpu_instancing)
-- [ ] Precompiled shader sets
+- [x] Precompiled shader sets (D3D12 override variants still compile at
+  runtime)
 
 *Status:* loader side done. KHR_mesh_quantization: 8/16-bit positions and
 texcoords (normalised or not) and signed normalised normals/tangents, also in
@@ -619,15 +655,22 @@ ef3a06f (no conflicts). The `phase8-instancing` branch passed 36/36 on studio
 before the merge; merged main passed ctest 44/44 (one expected skip,
 `Viewer.liveLinkBlender`, no Blender on the boxes) plus `LitScene --check` and
 `AnimatedCharacter --check` on linux (Vulkan) and win (D3D12 via win-desktop).
-The post-merge macOS/Metal run is still pending: studio was unreachable.
+The post-merge macOS/Metal run is done: see the materials status below
+(merged main 656a1f5 passes on studio too).
 
 *Status (WIP), KHR_materials_*:* the `phase8-materials` branch (WIP commit
 426aca4) is merged into main in 2c8fff2. The only conflicts were the
 `PbrFeatures` flags, `overrides()` and `Tests/CMakeLists.txt`, resolved by
-keeping both sides. The merged main is **untested on every box and has not
-been built against the instancing changes**. Before the merge, done and tested
-on linux/Vulkan only:
-emissive_strength, unlit, ior, specular, clearcoat, transmission and volume.
+keeping both sides. On 2026-12-16 merged main 656a1f5 (instancing plus
+materials) was built and ctest'd on all three boxes against eacp develop
+d4bb144: linux/Vulkan 48/48 (`Viewer.liveLinkBlender` skipped); studio/Metal
+and win-desktop/D3D12 pass everything except `ExtensionGolden`, which only
+lacked goldens. All four apps' `--check` pass on all three. The 7 Metal and 7
+D3D12 `ExtensionGolden` goldens (Attenuation, ClearCoat, EmissiveStrength,
+IORTestGrid, Specular, Transmission, Unlit) were generated and reviewed against
+Vulkan (no visible differences) and are committed in `Tests/Goldens/metal/`
+and `d3d12/`; with them `ExtensionGolden` passes 7/7 on Metal and D3D12.
+Implemented: emissive_strength, unlit, ior, specular, clearcoat, transmission and volume.
 Transmission is an approximation that samples the prefiltered environment cube,
 not a copy of the scene colour, so glass shows the environment but not the
 objects behind it, and lights in front of it transmit nothing (unlike
@@ -637,36 +680,60 @@ maps, 15 one per-material texture array holding every extension map, resampled
 to one size (≤ 2048), always linear/repeat. 8 new CC0/CC-BY Khronos samples
 (the Compare* ones are left out because they carry the Khronos logo); Vulkan
 goldens for ClearCoat, Specular, Transmission, IORTestGrid, Attenuation,
-EmissiveStrength and Unlit. The Metal and D3D12 `ExtensionGolden` goldens are
-missing, so those tests fail on studio and win until they are generated.
-Remaining: build and ctest main on all three boxes, generate and review the
-Metal and D3D12 goldens, maybe frame ClearCoatTest tighter,
-MaterialShowcase additions, README, and the §13 Q6 answer.
+EmissiveStrength and Unlit, now with Metal and D3D12 ones too. Remaining:
+maybe frame ClearCoatTest tighter, MaterialShowcase
+additions, README, and the §13 Q6 answer. FXC warned X3571 ("pow(f, e) will
+not work for negative f") 6 times in `PbrShader` on D3D12, which would fail a
+Windows build with `EACP_SHADER_WARNINGS_AS_ERRORS=1`. Fixed on branch
+`fix-fxc-pow-warnings` (merged into main):
+in `PbrShader.h` the sRGB decode in `srgbChannelToLinear` and a new
+`schlickWeight` helper (used by `fresnelSchlick` and the environment Fresnel)
+take `max(base, 0)`, a mathematical no-op. D3D12 goldens are bit-identical,
+ctest passes 48/48 on all three boxes, and win-desktop with
+`EACP_SHADER_WARNINGS_AS_ERRORS=1` shows no shader warnings.
 
-*Precompiled shader sets:* still open. The `hasInstances` override doubles the
-pipeline variants and the material-extension overrides add more; list them all
-in the `EACP_SHADER_SET` once materials merge.
+*Precompiled shader sets (2026-12-16, branch `phase8-shadersets`, merged into
+main):*
+`Lib/BlenderSupportRender/Shaders/ShaderSet.cpp` lists the 8 shader classes
+(PbrShader, ShadowCasterShader, TonemapShader, SkyShader, EquirectToCubeShader,
+PrefilterShader, BrdfLutShader, OverlayShader) once each in `EACP_SHADER_SET`,
+embedded with `eacp_add_precompiled_shaders(blender-support-render ...)`. One
+blob per class covers every override variant on Metal (function constants) and
+Vulkan (spec constants). On D3D12 the blob covers only the default override
+values; other value sets still compile at runtime on first use. Precompiling
+them needs an eacp change (sets that visit a shader with `OverrideValues`, keyed
+blobs, a variant lookup in `ShaderLibrary-Windows`). The web is not precompiled
+(eacp skips it when cross-compiling). `PrecompiledShaders/*` (3 tests) pass on
+all three boxes; goldens unchanged. Cost: the tool runs in < 2 s; Viewer grows
+562 KB on linux (SPIR-V) and 127 KB on Windows.
 
 ### Housekeeping and loose ends
 - Blender 5.3.1 is on the MacBook only (§13 Q4); the build boxes skip the
   real-Blender tests unless `BLENDER_SUPPORT_BLENDER` points at a copy.
 - The live-link add-on has not been clicked through in Blender's GUI yet.
-- The Blender-authored LitRoom is still open (procedural for now).
-- Shadows and the newer features (instancing, material extensions) are untried
-  in the web build.
+- Merged into main on 2026-12-16: the 14 Metal/D3D12 `ExtensionGolden`
+  goldens and branches `fix-fxc-pow-warnings`, `phase8-shadersets`,
+  `phase6-litroom` and `web-checks`; their worktrees are removed.
+- The web lane is red on main until eacp's WebGPU sampler fix (branch
+  `webgpu-sampler-prefix`, worktree `~/Code/eacp-webfix`) lands in develop.
+  With it, shadows, instancing and the material extensions pass the
+  headless-Chrome smokes; visual checks in a browser, Firefox and Safari are
+  still to do.
+- FXC X3571 `pow` warnings in `PbrShader` on D3D12: fixed and merged.
+- Precompiling D3D12 override variants needs an eacp change (§11 Phase 8).
+- Stale CPM caches on linux (eacp 1ce5e7a) and studio (old
+  ea_data_structures), see §10.
 - The studio leftover `~/Code/eacpblendersupport-materials` is deleted (no
   `materials` tmux session was left).
 
 ### Next steps (in order)
-1. Build and ctest merged main (instancing plus material extensions) on all
-   three boxes: studio (Metal), linux (Vulkan), win (D3D12 via win-desktop),
-   plus the `--check` apps.
-2. Generate and review the Metal and D3D12 `ExtensionGolden` goldens, then the
-   rest of the materials work (ClearCoatTest framing, MaterialShowcase, README,
-   §13 Q6).
-3. Precompiled shader sets.
-4. Blender-authored LitRoom.
-5. Web checks for shadows, instancing and the material extensions.
+1. Land the eacp WebGPU sampler fix (`webgpu-sampler-prefix`) in eacp develop
+   through a workspace; then the web lane goes green.
+2. Refresh the stale CPM caches on linux and studio.
+3. D3D12 override-variant precompilation (eacp change).
+4. Remaining materials work: ClearCoatTest framing, MaterialShowcase
+   additions, README, §13 Q6.
+5. Browser-visual checks against the desktop goldens, Firefox, Safari.
 
 ---
 
