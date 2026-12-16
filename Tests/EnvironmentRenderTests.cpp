@@ -1,0 +1,319 @@
+#include <BlenderSupport/Lighting/Directions.h>
+#include <BlenderSupport/Lighting/SpecularBrdf.h>
+#include <BlenderSupportRender/BlenderSupportRender.h>
+
+#include <NanoTest/NanoTest.h>
+#include <eacp/Core/Maths/Maths.h>
+#include <eacp/GPU/GPU.h>
+#include <eacp/TestSupport/Pixels.h>
+
+#include <cmath>
+#include <cstdint>
+
+using namespace nano;
+using namespace BlenderSupport;
+using namespace BlenderSupport::Render;
+using namespace eacp::GPU;
+using namespace eacp::Graphics;
+using namespace eacp::Testing;
+
+namespace
+{
+EnvironmentSettings smallSettings()
+{
+    auto settings = EnvironmentSettings {};
+    settings.cubeSize = 32;
+    settings.specularSize = 16;
+    settings.specularLevels = 3;
+    settings.specularSampleCount = 64;
+    settings.brdfLutSize = 16;
+    settings.brdfLutSampleCount = 256;
+    return settings;
+}
+
+Vec3 directionColour(const Vec3& direction)
+{
+    return normalize(direction) * 0.5f + Vec3 {0.5f, 0.5f, 0.5f};
+}
+
+HdrImage directionalEquirect()
+{
+    auto image = HdrImage::filled(256, 128, {});
+
+    for (int y = 0; y < image.height; ++y)
+        for (int x = 0; x < image.width; ++x)
+        {
+            auto uv = Vec2 {(x + 0.5f) / image.width, (y + 0.5f) / image.height};
+            image.set(x, y, directionColour(equirectDirection(uv)));
+        }
+
+    return image;
+}
+
+struct SkyCamera
+{
+    Mat4 view;
+    Mat4 projection = Mat4::perspective(1.f, 1.2f, 0.1f, 100.f);
+};
+
+// Bakes on its frame, then draws the sky: the one place a test gets a Frame.
+struct EnvironmentView final : GPUView
+{
+    EnvironmentView(EnvironmentLighting& environmentToUse,
+                    const SkyCamera& cameraToUse)
+        : environment(environmentToUse)
+        , camera(cameraToUse)
+    {
+        setSampleCount(1);
+    }
+
+    void render(Frame& frame) override
+    {
+        environment.bake(frame);
+
+        auto options = SkyOptions {};
+        options.colorFormat = pixelFormatFor(frame.drawableFormat());
+        options.sampleCount = sampleCount();
+        options.depth = false;
+
+        auto pass = frame.beginPass({Color::black()});
+        sky.draw(pass, environment, camera.view, camera.projection, options);
+    }
+
+    EnvironmentLighting& environment;
+    SkyCamera camera;
+    SkyRenderer sky;
+};
+
+Image bakeAndDrawSky(EnvironmentLighting& environment,
+                     const SkyCamera& camera = {},
+                     int size = 64)
+{
+    auto view = EnvironmentView {environment, camera};
+    view.setBounds({0.f, 0.f, static_cast<float>(size), static_cast<float>(size)});
+    return view.renderToImage(1.f);
+}
+
+Vector<float> readHalfLevel(const Texture& texture, int level, int slice)
+{
+    auto width = mipExtent(texture.width(), level);
+    auto height = mipExtent(texture.height(), level);
+    auto channels = formatChannels(texture.format());
+    auto halves = Vector<std::uint16_t> {};
+    halves.resize(width * height * channels);
+    texture.readSubresource(TextureRegion::wholeLevel(level, slice), halves.data());
+
+    auto values = Vector<float> {};
+    values.resize(halves.size());
+    for (int i = 0; i < halves.size(); ++i)
+        values[i] = halfToFloat(halves[i]);
+
+    return values;
+}
+
+Vec3 rgbAt(const Vector<float>& rgba, int width, int x, int y)
+{
+    auto index = (y * width + x) * 4;
+    return {rgba[index], rgba[index + 1], rgba[index + 2]};
+}
+
+bool near(const Vec3& a, const Vec3& b, float tolerance)
+{
+    return std::abs(a.x - b.x) <= tolerance && std::abs(a.y - b.y) <= tolerance
+           && std::abs(a.z - b.z) <= tolerance;
+}
+
+bool hasDevice()
+{
+    return Device::shared().isValid();
+}
+} // namespace
+
+auto tCubeFacesFollowConvention = test("EnvironmentDevice/equirectToCubeFaces") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto environment =
+        EnvironmentLighting::fromHdr(directionalEquirect(), smallSettings());
+    check(environment.isValid());
+    if (!environment.isValid())
+        return;
+
+    check(bakeAndDrawSky(environment).isValid());
+    check(environment.isBaked());
+
+    const auto& cube = environment.environmentCube();
+    auto size = cube.width();
+    check(cube.isCube() && size == 32);
+
+    const int texels[][2] = {{3, 3}, {16, 16}, {28, 7}, {9, 25}};
+
+    for (int face = 0; face < cubeFaceCount; ++face)
+    {
+        auto rgba = readHalfLevel(cube, 0, face);
+
+        for (const auto& texel: texels)
+        {
+            auto uv = Vec2 {(texel[0] + 0.5f) / size, (texel[1] + 0.5f) / size};
+            auto expected = directionColour(cubeFaceDirection(face, uv));
+            auto actual = rgbAt(rgba, size, texel[0], texel[1]);
+            check(near(actual, expected, 0.03f));
+        }
+    }
+};
+
+auto tPrefilterKeepsConstant =
+    test("EnvironmentDevice/prefilterKeepsConstantRadiance") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto value = Vec3 {0.5f, 1.25f, 2.f};
+    auto environment = EnvironmentLighting::fromHdr(HdrImage::filled(64, 32, value),
+                                                    smallSettings());
+    check(environment.isValid());
+    if (!environment.isValid())
+        return;
+
+    check(bakeAndDrawSky(environment).isValid());
+
+    const auto& specular = environment.specularCube();
+    check(specular.mipLevels() == 3);
+    check(environment.specularMaxLevel() == 2.f);
+
+    for (int level = 0; level < specular.mipLevels(); ++level)
+    {
+        auto size = mipExtent(specular.width(), level);
+
+        for (int face = 0; face < cubeFaceCount; ++face)
+        {
+            auto rgba = readHalfLevel(specular, level, face);
+            check(near(rgbAt(rgba, size, 0, 0), value, 0.02f));
+            check(near(rgbAt(rgba, size, size / 2, size / 2), value, 0.02f));
+            check(near(rgbAt(rgba, size, size - 1, size - 1), value, 0.02f));
+        }
+    }
+
+    auto irradiance = environment.irradiance().evaluate({0.3f, -0.8f, 0.5f});
+    check(near(irradiance, value, 0.01f));
+};
+
+auto tPrefilterBlursWithRoughness =
+    test("EnvironmentDevice/prefilterBlursWithRoughness") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto environment =
+        EnvironmentLighting::fromHdr(directionalEquirect(), smallSettings());
+    if (!environment.isValid())
+        return;
+
+    check(bakeAndDrawSky(environment).isValid());
+
+    const auto& specular = environment.specularCube();
+    auto sharp = readHalfLevel(specular, 0, 0);
+    auto rough = readHalfLevel(specular, 2, 0);
+
+    auto sharpCentre = rgbAt(sharp, 16, 8, 8);
+    auto roughCentre = rgbAt(rough, 4, 2, 2);
+
+    // Toward +X the face reads (1, 0.5, 0.5) when sharp; a rough lobe averages
+    // in directions with smaller x, still centred on the same hue.
+    check(near(sharpCentre, {1.f, 0.5f, 0.5f}, 0.05f));
+    check(roughCentre.x < sharpCentre.x - 0.02f);
+    check(roughCentre.x > 0.6f);
+    check(roughCentre.x > roughCentre.y && roughCentre.x > roughCentre.z);
+};
+
+auto tBrdfLutMatchesReference =
+    test("EnvironmentDevice/brdfLutMatchesCpuReference") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto settings = smallSettings();
+    auto environment = EnvironmentLighting::neutral(settings);
+    check(environment.isValid());
+    if (!environment.isValid())
+        return;
+
+    check(bakeAndDrawSky(environment).isValid());
+
+    const auto& lut = environment.brdfLut();
+    check(lut.format() == TextureFormat::RG16Float);
+
+    auto size = lut.width();
+    auto values = readHalfLevel(lut, 0, 0);
+
+    for (int y = 0; y < size; y += 3)
+        for (int x = 0; x < size; x += 3)
+        {
+            auto nDotV = (x + 0.5f) / size;
+            auto roughness = (y + 0.5f) / size;
+            auto expected =
+                integrateSpecularBrdf(nDotV, roughness, settings.brdfLutSampleCount);
+            auto index = (y * size + x) * 2;
+            check(std::abs(values[index] - expected.x) < 0.01f);
+            check(std::abs(values[index + 1] - expected.y) < 0.01f);
+        }
+};
+
+auto tSkyLooksAlongView = test("EnvironmentDevice/skyShowsTheViewDirection") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto environment =
+        EnvironmentLighting::fromHdr(directionalEquirect(), smallSettings());
+    if (!environment.isValid())
+        return;
+
+    const Vec3 targets[] = {{1.f, 0.f, 0.f}, {0.f, 0.f, -1.f}, {-1.f, 0.f, 0.f}};
+
+    for (const auto& target: targets)
+    {
+        auto camera = SkyCamera {};
+        camera.view = Mat4::lookAt({}, target, {0.f, 1.f, 0.f});
+
+        auto image = bakeAndDrawSky(environment, camera);
+        check(image.isValid());
+        if (!image.isValid())
+            continue;
+
+        auto centre = image.at(image.width() / 2, image.height() / 2);
+        auto expected = directionColour(target);
+        check(
+            isNearColor(centre, Color {expected.x, expected.y, expected.z}, 0.04f));
+
+        auto top = image.at(image.width() / 2, 2);
+        auto bottom = image.at(image.width() / 2, image.height() - 3);
+        check(top.g > centre.g + 0.1f);
+        check(bottom.g < centre.g - 0.1f);
+    }
+};
+
+auto tNeutralEnvironment = test("EnvironmentDevice/neutralEnvironmentBakes") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto environment = EnvironmentLighting::neutral();
+    check(environment.isValid());
+    if (!environment.isValid())
+        return;
+
+    check(!environment.isBaked());
+    check(bakeAndDrawSky(environment).isValid());
+    check(environment.isBaked());
+
+    check(environment.specularCube().mipLevels() == 6);
+    check(environment.specularMaxLevel() == 5.f);
+    check(environment.environmentCube().width() == 512);
+    check(environment.brdfLut().width() == 128);
+
+    auto above = environment.irradiance().evaluate({0.f, 1.f, 0.f});
+    auto below = environment.irradiance().evaluate({0.f, -1.f, 0.f});
+    check(above.x > below.x);
+};

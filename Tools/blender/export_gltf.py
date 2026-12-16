@@ -37,6 +37,9 @@ def export_glb(output_path: Path, selected_only: bool) -> None:
         export_draco_mesh_compression_enable=False,
         export_image_format="AUTO",
         export_lights=True,
+        # Standard (physically based) units: lux for sun lamps, candela for
+        # point and spot lamps, which is what the renderer assumes.
+        export_import_convert_lighting_mode="SPEC",
         export_cameras=True,
         export_animations=True,
         export_morph=True,

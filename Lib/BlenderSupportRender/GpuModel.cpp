@@ -1,5 +1,9 @@
 #include "GpuModel.h"
 
+#include "PbrBinding.h"
+
+#include <BlenderSupport/Scene/SceneTraversal.h>
+
 #include <cmath>
 #include <cstdint>
 #include <utility>
@@ -101,6 +105,29 @@ GPU::Texture makeFallbackWhiteTexture(GPU::Device& device)
     return device.makeTexture(desc, pixel.data());
 }
 
+GPU::Texture makeFallbackWhiteCube(GPU::Device& device)
+{
+    auto desc = GPU::TextureDescriptor {};
+    desc.width = 1;
+    desc.height = 1;
+    desc.format = GPU::TextureFormat::RGBA8Unorm;
+    desc.cube = true;
+    auto pixels = Array<std::uint8_t, 24> {};
+    pixels.fill(255);
+    return device.makeTexture(desc, pixels.data());
+}
+
+void uploadLights(GPU::Device& device, const Model& model, GpuModel& result)
+{
+    result.lights = gatherSceneLights(model);
+    result.usesDefaultLightRig = result.lights.empty();
+
+    if (result.usesDefaultLightRig)
+        result.lights = defaultLightRig();
+
+    result.lightBuffer.emplace(makeLightBuffer(device, result.lights));
+}
+
 GPU::Sampler makeDefaultSampler(GPU::Device& device)
 {
     auto desc = GPU::SamplerDescriptor {};
@@ -170,6 +197,21 @@ void uploadTextures(GPU::Device& device, const Model& model, GpuModel& result)
     }
 }
 
+GpuTextureSlot convertSlot(const Model& model, const TextureSlot& slot)
+{
+    auto result = GpuTextureSlot {};
+    result.texCoord = slot.texCoord;
+    result.uvTransform = uvTransformOf(slot.transform);
+
+    if (slot.textureIndex >= 0 && slot.textureIndex < model.textures.size())
+    {
+        result.texture = slot.textureIndex;
+        result.sampler = model.textures[slot.textureIndex].samplerIndex;
+    }
+
+    return result;
+}
+
 void convertMaterials(const Model& model, GpuModel& result)
 {
     result.materials.reserve(model.materials.size());
@@ -178,19 +220,17 @@ void convertMaterials(const Model& model, GpuModel& result)
     {
         auto gpuMat = GpuMaterial {};
         gpuMat.baseColourFactor = material.baseColourFactor;
-        gpuMat.baseColourTexture = material.baseColourTexture.textureIndex;
-        gpuMat.baseColourTexCoord = material.baseColourTexture.texCoord;
-
-        if (gpuMat.baseColourTexture >= 0
-            && gpuMat.baseColourTexture < model.textures.size())
-        {
-            gpuMat.baseColourSampler =
-                model.textures[gpuMat.baseColourTexture].samplerIndex;
-        }
-
+        gpuMat.baseColour = convertSlot(model, material.baseColourTexture);
+        gpuMat.metallicRoughness =
+            convertSlot(model, material.metallicRoughnessTexture);
+        gpuMat.normal = convertSlot(model, material.normalTexture);
+        gpuMat.occlusion = convertSlot(model, material.occlusionTexture);
+        gpuMat.emissive = convertSlot(model, material.emissiveTexture);
         gpuMat.emissiveFactor = material.emissiveFactor * material.emissiveStrength;
         gpuMat.metallicFactor = material.metallicFactor;
         gpuMat.roughnessFactor = material.roughnessFactor;
+        gpuMat.normalScale = material.normalScale;
+        gpuMat.occlusionStrength = material.occlusionStrength;
         gpuMat.alphaMode = material.alphaMode;
         gpuMat.alphaCutoff = material.alphaCutoff;
         gpuMat.doubleSided = material.doubleSided;
@@ -282,70 +322,25 @@ Mat4 safeNormalMatrix(const Mat4& worldMatrix, float det)
 
 void collectDrawInstances(const Model& model, GpuModel& result)
 {
-    struct Visit
+    auto addInstance = [&](int nodeIndex, const Mat4& worldMatrix)
     {
-        int nodeIndex = -1;
-        Mat4 parentWorld;
+        auto meshIndex = model.nodes[nodeIndex].meshIndex;
+
+        if (meshIndex < 0 || meshIndex >= result.meshes.size())
+            return;
+
+        auto det = worldMatrix.linearDeterminant();
+        auto instance = DrawInstance {};
+        instance.meshIndex = meshIndex;
+        instance.worldMatrix = worldMatrix;
+        instance.normalMatrix = safeNormalMatrix(worldMatrix, det);
+        instance.mirrored = det < 0.f;
+        result.instances.add(instance);
+        result.bounds.include(
+            result.meshes[meshIndex].bounds.transformed(worldMatrix));
     };
 
-    auto stack = Vector<Visit> {};
-
-    if (model.defaultScene >= 0 && model.defaultScene < model.scenes.size())
-    {
-        for (auto root: model.scenes[model.defaultScene].roots)
-            stack.add(Visit {root, {}});
-    }
-    else if (!model.scenes.empty())
-    {
-        for (auto root: model.scenes[0].roots)
-            stack.add(Visit {root, {}});
-    }
-    else
-    {
-        for (int i = 0; i < model.nodes.size(); ++i)
-        {
-            if (model.nodes[i].parent == -1)
-                stack.add(Visit {i, {}});
-        }
-    }
-
-    auto visited = Vector<std::uint8_t> {};
-    visited.resize(model.nodes.size(), 0);
-
-    while (!stack.empty())
-    {
-        auto current = stack.back();
-        stack.pop_back();
-
-        if (current.nodeIndex < 0 || current.nodeIndex >= model.nodes.size())
-            continue;
-
-        if (visited[current.nodeIndex] != 0)
-            continue;
-
-        visited[current.nodeIndex] = 1;
-
-        const auto& node = model.nodes[current.nodeIndex];
-        auto localMatrix = Mat4::fromTRS(
-            node.local.translation, node.local.rotation, node.local.scale);
-        auto worldMatrix = current.parentWorld * localMatrix;
-
-        if (node.meshIndex >= 0 && node.meshIndex < result.meshes.size())
-        {
-            auto det = worldMatrix.linearDeterminant();
-            auto instance = DrawInstance {};
-            instance.meshIndex = node.meshIndex;
-            instance.worldMatrix = worldMatrix;
-            instance.normalMatrix = safeNormalMatrix(worldMatrix, det);
-            instance.mirrored = det < 0.f;
-            result.instances.add(instance);
-            result.bounds.include(
-                result.meshes[node.meshIndex].bounds.transformed(worldMatrix));
-        }
-
-        for (auto child: node.children)
-            stack.add(Visit {child, worldMatrix});
-    }
+    visitSceneNodes(model, addInstance);
 
     if (model.nodes.empty() && !result.meshes.empty())
     {
@@ -372,6 +367,7 @@ GpuModel GpuModel::upload(const Model& model)
 
     auto result = GpuModel {};
     result.fallbackWhiteTexture.emplace(makeFallbackWhiteTexture(device));
+    result.fallbackWhiteCube.emplace(makeFallbackWhiteCube(device));
     result.defaultSampler = makeDefaultSampler(device);
 
     uploadSamplers(device, model, result);
@@ -379,6 +375,7 @@ GpuModel GpuModel::upload(const Model& model)
     convertMaterials(model, result);
     uploadMeshes(device, model, result);
     collectDrawInstances(model, result);
+    uploadLights(device, model, result);
 
     return result;
 }
@@ -386,6 +383,8 @@ GpuModel GpuModel::upload(const Model& model)
 bool GpuModel::isValid() const
 {
     return fallbackWhiteTexture.has_value() && fallbackWhiteTexture->isValid()
+           && fallbackWhiteCube.has_value() && fallbackWhiteCube->isValid()
+           && lightBuffer.has_value() && lightBuffer->isValid()
            && defaultSampler.isValid();
 }
 } // namespace BlenderSupport::Render

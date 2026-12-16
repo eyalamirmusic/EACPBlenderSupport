@@ -18,7 +18,13 @@ target_sources(blender-support PRIVATE
         Import/GltfMeshes.cpp
         Import/GltfScene.cpp
         Import/ImageDecode.cpp
-        ModelFormat.cpp)
+        Lighting/Directions.cpp
+        Lighting/HdrImage.cpp
+        Lighting/NeutralEnvironment.cpp
+        Lighting/SpecularBrdf.cpp
+        Lighting/SphericalHarmonics.cpp
+        ModelFormat.cpp
+        Scene/PunctualLights.cpp)
 
 # The include root is Lib/, so code spells its includes
 # <BlenderSupport/BlenderSupport.h>, the same shape as eacp's <eacp/GPU/GPU.h>.

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <BlenderSupport/Maths/UvTransform.h>
 #include <BlenderSupport/Model/Model.h>
+#include <BlenderSupport/Scene/PunctualLights.h>
 #include <eacp/GPU/GPU.h>
 
 #include <optional>
@@ -37,15 +39,27 @@ struct GpuMesh
     Bounds bounds;
 };
 
+struct GpuTextureSlot
+{
+    int texture = -1;
+    int sampler = -1;
+    int texCoord = 0;
+    UvTransform uvTransform;
+};
+
 struct GpuMaterial
 {
     Vec4 baseColourFactor {1.f, 1.f, 1.f, 1.f};
-    int baseColourTexture = -1;
-    int baseColourSampler = -1;
-    int baseColourTexCoord = 0;
+    GpuTextureSlot baseColour;
+    GpuTextureSlot metallicRoughness;
+    GpuTextureSlot normal;
+    GpuTextureSlot occlusion;
+    GpuTextureSlot emissive;
     Vec3 emissiveFactor;
     float metallicFactor = 1.f;
     float roughnessFactor = 1.f;
+    float normalScale = 1.f;
+    float occlusionStrength = 1.f;
     AlphaMode alphaMode = AlphaMode::Opaque;
     float alphaCutoff = 0.5f;
     bool doubleSided = false;
@@ -67,9 +81,13 @@ struct GpuModel
     Vector<GPU::Texture> textures;
     Vector<GPU::Sampler> samplers;
     std::optional<GPU::Texture> fallbackWhiteTexture;
+    std::optional<GPU::Texture> fallbackWhiteCube;
     GPU::Sampler defaultSampler;
     Vector<DrawInstance> instances;
     Bounds bounds;
+    Vector<PunctualLight> lights;
+    std::optional<GPU::Buffer> lightBuffer;
+    bool usesDefaultLightRig = false;
 
     static GpuModel upload(const Model& model);
     bool isValid() const;

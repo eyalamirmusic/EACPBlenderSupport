@@ -1,8 +1,10 @@
 #include "Renderer.h"
 
-#include "Shaders/BasicLitShader.h"
+#include "Shaders/PbrShader.h"
+#include "Shaders/TonemapShader.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace BlenderSupport::Render
@@ -14,72 +16,51 @@ struct DrawItem
     const DrawInstance* instance = nullptr;
     const GpuPrimitive* primitive = nullptr;
     const GpuMaterial* material = nullptr;
-    float viewDepth = 0.f;
+    float viewDistance = 0.f;
 };
 
-Vec3 resolvedLightDirection(const Vec3& direction)
+struct DrawLists
 {
-    auto normalized = normalize(direction);
+    Vector<DrawItem> opaque;
+    Vector<DrawItem> blended;
+};
 
-    if (length(normalized) < 1e-4f)
-        return normalize(Vec3 {0.4f, 0.8f, 0.5f});
-
-    return normalized;
-}
-} // namespace
-
-Renderer::Renderer() = default;
-Renderer::~Renderer() = default;
-Renderer::Renderer(Renderer&&) noexcept = default;
-Renderer& Renderer::operator=(Renderer&&) noexcept = default;
-
-BasicLitShader& Renderer::shaderFor(const PipelineKey& key)
+bool isDrawable(const GpuPrimitive& primitive)
 {
-    for (auto& entry: pipelines)
-    {
-        if (entry.key == key)
-            return *entry.shader;
-    }
-
-    auto shader = makeOwned<BasicLitShader>();
-    auto desc = GPU::RenderPipelineDescriptor {};
-    desc.colorFormat = key.colorFormat;
-    desc.sampleCount = key.sampleCount;
-    desc.topology = key.topology;
-    desc.cullMode = key.cullMode;
-    desc.frontFace = key.frontFace;
-    desc.blendMode = key.blendMode;
-    desc.depth = true;
-    desc.depthCompare = GPU::DepthCompare::LessEqual;
-    desc.depthWrite = key.depthWrite;
-    shader->prepare(desc);
-
-    auto* pointer = shader.get();
-    pipelines.add(PipelineEntry {key, std::move(shader)});
-    return *pointer;
+    return primitive.vertexBuffer.has_value() && primitive.vertexBuffer->isValid()
+           && primitive.vertexCount > 0;
 }
 
-void Renderer::draw(GPU::RenderPass& pass,
-                    const GpuModel& model,
-                    const OrbitCamera& camera,
-                    GPU::PixelFormat colorFormat,
-                    int sampleCount,
-                    const RenderOptions& options)
+const GpuMaterial& materialFor(const GpuModel& model,
+                               const GpuPrimitive& primitive,
+                               const GpuMaterial& fallback)
 {
-    if (!model.isValid() || model.instances.empty())
-        return;
+    if (primitive.materialIndex >= 0
+        && primitive.materialIndex < model.materials.size())
+        return model.materials[primitive.materialIndex];
 
-    auto aspect = pass.targetHeight() > 0
-                      ? static_cast<float>(pass.targetWidth())
-                            / static_cast<float>(pass.targetHeight())
-                      : 1.f;
-    auto viewMatrix = camera.viewMatrix();
-    auto viewProjection = camera.projectionMatrix(aspect) * viewMatrix;
-    auto lightDir = resolvedLightDirection(options.lightDirection);
+    return fallback;
+}
 
-    const auto defaultMaterial = GpuMaterial {};
-    auto opaqueDraws = Vector<DrawItem> {};
-    auto blendDraws = Vector<DrawItem> {};
+float viewDistanceOf(const DrawInstance& instance,
+                     const GpuMesh& mesh,
+                     const GpuPrimitive& primitive,
+                     const Mat4& viewMatrix)
+{
+    auto localCentre =
+        primitive.bounds.empty() ? mesh.bounds.centre() : primitive.bounds.centre();
+    auto worldCentre = transformPoint(instance.worldMatrix, localCentre);
+    return -transformPoint(viewMatrix, worldCentre).z;
+}
+
+DrawLists collectDrawLists(const GpuModel& model,
+                           const Mat4& viewMatrix,
+                           const GpuMaterial& fallbackMaterial)
+{
+    auto lists = DrawLists {};
+
+    if (!model.isValid())
+        return lists;
 
     for (const auto& instance: model.instances)
     {
@@ -90,41 +71,251 @@ void Renderer::draw(GPU::RenderPass& pass,
 
         for (const auto& primitive: mesh.primitives)
         {
-            if (!primitive.vertexBuffer.has_value()
-                || !primitive.vertexBuffer->isValid() || primitive.vertexCount <= 0)
-            {
+            if (!isDrawable(primitive))
                 continue;
-            }
 
-            const auto* material =
-                (primitive.materialIndex >= 0
-                 && primitive.materialIndex < model.materials.size())
-                    ? &model.materials[primitive.materialIndex]
-                    : &defaultMaterial;
+            const auto& material = materialFor(model, primitive, fallbackMaterial);
+            auto distance = viewDistanceOf(instance, mesh, primitive, viewMatrix);
+            auto item = DrawItem {&instance, &primitive, &material, distance};
 
-            auto item = DrawItem {&instance, &primitive, material, 0.f};
-
-            if (material->alphaMode == AlphaMode::Blend)
-            {
-                auto localCentre = primitive.bounds.empty()
-                                       ? mesh.bounds.centre()
-                                       : primitive.bounds.centre();
-                auto worldCentre = transformPoint(instance.worldMatrix, localCentre);
-                auto viewPos = transformPoint(viewMatrix, worldCentre);
-                item.viewDepth = viewPos.z;
-                blendDraws.add(item);
-            }
+            if (material.alphaMode == AlphaMode::Blend)
+                lists.blended.add(item);
             else
-            {
-                opaqueDraws.add(item);
-            }
+                lists.opaque.add(item);
         }
     }
 
-    std::sort(blendDraws.begin(),
-              blendDraws.end(),
-              [](const DrawItem& a, const DrawItem& b)
-              { return a.viewDepth < b.viewDepth; });
+    std::stable_sort(lists.opaque.begin(),
+                     lists.opaque.end(),
+                     [](const DrawItem& a, const DrawItem& b)
+                     { return a.viewDistance < b.viewDistance; });
+
+    std::stable_sort(lists.blended.begin(),
+                     lists.blended.end(),
+                     [](const DrawItem& a, const DrawItem& b)
+                     { return a.viewDistance > b.viewDistance; });
+
+    return lists;
+}
+
+int pixelExtent(float size)
+{
+    return std::max(0, static_cast<int>(std::lround(size)));
+}
+
+int supportedSampleCount(int requested)
+{
+    if (requested <= 1)
+        return 1;
+
+    if (GPU::Device::shared().supportsSampleCount(requested))
+        return requested;
+
+    return 1;
+}
+
+GPU::Texture
+    makeHdrTarget(int width, int height, int sampleCount, const Vec4& clearColor)
+{
+    auto desc = GPU::TextureDescriptor {};
+    desc.width = width;
+    desc.height = height;
+    desc.format = Renderer::hdrFormat;
+    desc.renderTarget = true;
+    desc.depth = true;
+    desc.sampleCount = sampleCount;
+    desc.clearColor = {clearColor.x, clearColor.y, clearColor.z, clearColor.w};
+    return GPU::Device::shared().makeTexture(desc, nullptr);
+}
+} // namespace
+
+Graphics::Color displayedBackground(const RenderOptions& options)
+{
+    return toDisplay(options.clearColor, options.exposure, options.tonemapper);
+}
+
+Renderer::Renderer() = default;
+Renderer::~Renderer() = default;
+Renderer::Renderer(Renderer&&) noexcept = default;
+Renderer& Renderer::operator=(Renderer&&) noexcept = default;
+
+void Renderer::setEnvironment(EnvironmentLighting environmentToUse)
+{
+    environmentLighting.emplace(std::move(environmentToUse));
+}
+
+EnvironmentLighting& Renderer::environment()
+{
+    if (!environmentLighting.has_value())
+        environmentLighting.emplace(EnvironmentLighting::neutral());
+
+    return *environmentLighting;
+}
+
+bool Renderer::hasEnvironment() const
+{
+    return environmentLighting.has_value();
+}
+
+const GPU::Texture* Renderer::hdrTarget() const
+{
+    return hdrTexture.has_value() ? &*hdrTexture : nullptr;
+}
+
+int Renderer::hdrSampleCount() const
+{
+    return hdrTexture.has_value() ? hdrTexture->sampleCount() : 0;
+}
+
+PbrShader& Renderer::shaderFor(const PipelineKey& key)
+{
+    for (auto& entry: pipelines)
+    {
+        if (entry.key == key)
+            return *entry.shader;
+    }
+
+    auto shader = makeOwned<PbrShader>();
+    auto desc = GPU::RenderPipelineDescriptor {};
+    desc.colorFormat = key.colorFormat;
+    desc.sampleCount = key.sampleCount;
+    desc.topology = key.topology;
+    desc.cullMode = key.cullMode;
+    desc.frontFace = key.frontFace;
+    desc.blendMode = key.blendMode;
+    desc.depth = true;
+    desc.depthCompare = GPU::DepthCompare::LessEqual;
+    desc.depthWrite = key.depthWrite;
+    shader->prepare(desc, key.features.overrides());
+
+    auto* pointer = shader.get();
+    pipelines.add(PipelineEntry {key, std::move(shader)});
+    return *pointer;
+}
+
+TonemapShader& Renderer::tonemapShaderFor(const TonemapKey& key)
+{
+    if (tonemapShader && tonemapKey == key)
+        return *tonemapShader;
+
+    tonemapShader = makeOwned<TonemapShader>();
+    tonemapKey = key;
+
+    auto desc = GPU::RenderPipelineDescriptor {};
+    desc.colorFormat = key.colorFormat;
+    desc.sampleCount = 1;
+    desc.depth = false;
+    tonemapShader->prepare(desc);
+
+    return *tonemapShader;
+}
+
+const GPU::Texture& Renderer::hdrTargetFor(const HdrTargetKey& key)
+{
+    if (hdrTexture.has_value() && hdrKey == key)
+        return *hdrTexture;
+
+    hdrKey = key;
+    hdrTexture =
+        makeHdrTarget(key.width, key.height, key.sampleCount, key.clearColor);
+
+    if (!hdrTexture->isValid() && key.sampleCount > 1)
+        hdrTexture = makeHdrTarget(key.width, key.height, 1, key.clearColor);
+
+    return *hdrTexture;
+}
+
+PbrEnvironment Renderer::pbrEnvironment(const RenderOptions& options) const
+{
+    auto result = environmentLighting.has_value()
+                      ? PbrEnvironment::from(*environmentLighting)
+                      : PbrEnvironment::neutral();
+    result.intensity = options.environmentIntensity;
+    return result;
+}
+
+void Renderer::render(GPU::Frame& frame,
+                      const GpuModel& model,
+                      const OrbitCamera& camera,
+                      const RenderOptions& options)
+{
+    auto size = frame.pixelSize();
+    auto width = pixelExtent(size.x);
+    auto height = pixelExtent(size.y);
+
+    if (width <= 0 || height <= 0)
+        return;
+
+    environment().bake(frame);
+
+    const auto& clear = options.clearColor;
+    const auto& target = hdrTargetFor({width,
+                                       height,
+                                       supportedSampleCount(options.sampleCount),
+                                       Vec4 {clear.r, clear.g, clear.b, clear.a}});
+
+    if (!target.isValid())
+        return;
+
+    {
+        auto scenePass = GPU::RenderPassDescriptor {};
+        scenePass.clearColor = options.clearColor;
+        auto pass = frame.beginPass(target, scenePass);
+        drawScene(pass,
+                  model,
+                  camera,
+                  GPU::pixelFormatFor(hdrFormat),
+                  target.sampleCount(),
+                  options);
+    }
+
+    auto& tonemap = tonemapShaderFor({GPU::pixelFormatFor(frame.drawableFormat())});
+    tonemap.hdrImage = target;
+    tonemap.exposure = options.exposure;
+    tonemap.operatorIndex = static_cast<float>(options.tonemapper);
+
+    auto pass = frame.beginPass();
+    pass.draw(tonemap);
+}
+
+void Renderer::drawSky(GPU::RenderPass& pass,
+                       const Mat4& view,
+                       const Mat4& projection,
+                       GPU::PixelFormat colorFormat,
+                       int sampleCount,
+                       const RenderOptions& options)
+{
+    if (!options.showSky || !environmentLighting.has_value())
+        return;
+
+    auto skyOptions = SkyOptions {};
+    skyOptions.colorFormat = colorFormat;
+    skyOptions.sampleCount = sampleCount;
+    skyOptions.depth = true;
+    skyOptions.intensity = options.environmentIntensity;
+    skyOptions.blur = options.skyBlur;
+    sky.draw(pass, *environmentLighting, view, projection, skyOptions);
+}
+
+void Renderer::drawScene(GPU::RenderPass& pass,
+                         const GpuModel& model,
+                         const OrbitCamera& camera,
+                         GPU::PixelFormat colorFormat,
+                         int sampleCount,
+                         const RenderOptions& options)
+{
+    auto aspect = pass.targetHeight() > 0
+                      ? static_cast<float>(pass.targetWidth())
+                            / static_cast<float>(pass.targetHeight())
+                      : 1.f;
+    auto viewMatrix = camera.viewMatrix();
+    auto projection = camera.projectionMatrix(aspect);
+    auto viewProjection = projection * viewMatrix;
+    auto cameraPosition = camera.eyePosition();
+    auto environmentForDraws = pbrEnvironment(options);
+
+    const auto fallbackMaterial = GpuMaterial {};
+    auto lists = collectDrawLists(model, viewMatrix, fallbackMaterial);
 
     auto drawList = [&](const Vector<DrawItem>& items)
     {
@@ -135,7 +326,6 @@ void Renderer::draw(GPU::RenderPass& pass,
             const auto& material = *item.material;
 
             auto isBlend = material.alphaMode == AlphaMode::Blend;
-            auto isMask = material.alphaMode == AlphaMode::Mask;
 
             auto key = PipelineKey {};
             key.colorFormat = colorFormat;
@@ -148,43 +338,17 @@ void Renderer::draw(GPU::RenderPass& pass,
             key.blendMode =
                 isBlend ? GPU::BlendMode::AlphaBlend : GPU::BlendMode::None;
             key.depthWrite = !isBlend;
+            key.features = pbrFeaturesFor(
+                model, material, environmentForDraws, colorFormat, options.unlit);
 
             auto& shader = shaderFor(key);
             shader.modelMatrix = instance.worldMatrix;
             shader.normalMatrix = instance.normalMatrix;
             shader.viewProjection = viewProjection;
-            shader.baseColourFactor = material.baseColourFactor;
-            shader.emissiveFactor = material.emissiveFactor;
-            shader.lightDirection = lightDir;
-            shader.alphaCutoff = isMask ? material.alphaCutoff : 0.f;
-            shader.useUv1 = material.baseColourTexCoord == 1 ? 1.f : 0.f;
-            shader.isUnlit = (options.unlit || material.unlit) ? 1.f : 0.f;
-
-            auto hasValidTexture =
-                material.baseColourTexture >= 0
-                && material.baseColourTexture < model.textures.size()
-                && model.textures[material.baseColourTexture].isValid();
-
-            if (hasValidTexture)
-            {
-                shader.baseColourTexture =
-                    model.textures[material.baseColourTexture];
-                shader.useBaseColourTexture = 1.f;
-            }
-            else
-            {
-                shader.baseColourTexture = *model.fallbackWhiteTexture;
-                shader.useBaseColourTexture = 0.f;
-            }
-
-            auto hasValidSampler =
-                material.baseColourSampler >= 0
-                && material.baseColourSampler < model.samplers.size()
-                && model.samplers[material.baseColourSampler].isValid();
-
-            shader.baseColourSampler =
-                hasValidSampler ? model.samplers[material.baseColourSampler]
-                                : model.defaultSampler;
+            shader.cameraPosition = cameraPosition;
+            bindMaterial(shader, model, material);
+            bindLights(shader, model);
+            bindEnvironment(shader, model, environmentForDraws);
 
             pass.bind(shader, *primitive.vertexBuffer);
 
@@ -202,7 +366,8 @@ void Renderer::draw(GPU::RenderPass& pass,
         }
     };
 
-    drawList(opaqueDraws);
-    drawList(blendDraws);
+    drawList(lists.opaque);
+    drawSky(pass, viewMatrix, projection, colorFormat, sampleCount, options);
+    drawList(lists.blended);
 }
 } // namespace BlenderSupport::Render

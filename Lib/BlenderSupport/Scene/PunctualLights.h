@@ -1,0 +1,47 @@
+#pragma once
+
+#include "../Model/Model.h"
+
+#include <numbers>
+
+namespace BlenderSupport
+{
+// A KHR_lights_punctual light placed in the world. Intensities keep glTF's
+// units: lux (lm/m^2) for directional lights, candela (lm/sr) for point and
+// spot lights, used as-is the way the Khronos glTF-Sample-Renderer does, so a
+// file exported from Blender with the "Standard" lighting mode renders at its
+// physical scale and exposure brings it into range.
+struct PunctualLight
+{
+    LightType type = LightType::Directional;
+    Vec3 position;
+    // The direction the light travels: the node's local -Z in world space.
+    Vec3 direction {0, 0, -1};
+    Vec3 colour {1, 1, 1};
+    float intensity = 1;
+    // 0 means unlimited: inverse-square falloff only.
+    float range = 0;
+    float innerConeAngle = 0;
+    float outerConeAngle = std::numbers::pi_v<float> / 4;
+};
+
+// Spot cone attenuation as saturate(cos(angle) * scale + offset)^2, the form
+// glTF-Sample-Renderer uses. Directional and point lights get scale 0 and
+// offset 1, which leaves them unattenuated.
+struct SpotConeFactors
+{
+    float scale = 0;
+    float offset = 1;
+};
+
+SpotConeFactors spotConeFactors(const PunctualLight& light);
+
+// Every light node reachable from the scene, with its world transform applied.
+Vector<PunctualLight> gatherSceneLights(const Model& model);
+
+// A key, fill and rim set of directional lights (lux), fixed in world space
+// with Y up, for files that carry no lights of their own.
+Vector<PunctualLight> defaultLightRig();
+
+Vector<PunctualLight> sceneLightsOrDefaultRig(const Model& model);
+} // namespace BlenderSupport

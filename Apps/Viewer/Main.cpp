@@ -126,17 +126,47 @@ Model makeFallbackCube()
     return model;
 }
 
-std::optional<FilePath> firstSupportedModel(const Vector<std::string>& files)
+bool isEnvironmentFile(const FilePath& path)
 {
-    for (const auto& entry: files)
-    {
-        auto path = FilePath {entry};
+    return path.hasExtension("hdr");
+}
 
-        if (formatFromPath(path) != ModelFormat::Unknown)
-            return path;
+bool isModelFile(const FilePath& path)
+{
+    return formatFromPath(path) != ModelFormat::Unknown;
+}
+
+struct ViewerFiles
+{
+    std::optional<FilePath> model;
+    std::optional<FilePath> environment;
+
+    bool empty() const { return !model && !environment; }
+};
+
+ViewerFiles sortFiles(const Vector<FilePath>& files)
+{
+    auto sorted = ViewerFiles {};
+
+    for (const auto& path: files)
+    {
+        if (!sorted.model && isModelFile(path))
+            sorted.model = path;
+        else if (!sorted.environment && isEnvironmentFile(path))
+            sorted.environment = path;
     }
 
-    return std::nullopt;
+    return sorted;
+}
+
+ViewerFiles sortFiles(const Vector<std::string>& files)
+{
+    auto paths = Vector<FilePath> {};
+
+    for (const auto& entry: files)
+        paths.add(FilePath {entry});
+
+    return sortFiles(paths);
 }
 
 bool isNearColor(const Graphics::Color& actual,
@@ -151,17 +181,18 @@ bool isNearColor(const Graphics::Color& actual,
 
 struct ViewerView final : GPU::GPUView
 {
-    explicit ViewerView(std::optional<FilePath> initialFile = std::nullopt,
-                        int samples = 4)
+    explicit ViewerView(const ViewerFiles& initialFiles = {}, int samples = 4)
     {
-        setDepth(true);
-        setSampleCount(samples);
+        options.sampleCount = samples;
         setHandlesMouseEvents(true);
         setGrabsFocusOnMouseDown(true);
         setAcceptsFileDrops(true);
 
-        if (!initialFile || !loadFile(*initialFile))
+        if (!initialFiles.model || !loadModelFile(*initialFiles.model))
             loadModel(makeFallbackCube());
+
+        if (initialFiles.environment)
+            loadEnvironmentFile(*initialFiles.environment);
     }
 
     void loadModel(const Model& model)
@@ -171,7 +202,42 @@ struct ViewerView final : GPU::GPUView
         repaint();
     }
 
+    void loadFiles(const ViewerFiles& files)
+    {
+        if (files.model)
+            loadModelFile(*files.model);
+
+        if (files.environment)
+            loadEnvironmentFile(*files.environment);
+    }
+
     bool loadFile(const FilePath& path)
+    {
+        if (isEnvironmentFile(path))
+            return loadEnvironmentFile(path);
+
+        return loadModelFile(path);
+    }
+
+    bool loadEnvironmentFile(const FilePath& path)
+    {
+        auto image = loadHdr(path);
+
+        if (!image)
+        {
+            Console::print(Strings::format("Viewer: failed to load environment {}",
+                                           path.str()));
+            return false;
+        }
+
+        renderer.setEnvironment(EnvironmentLighting::fromHdr(*image));
+        options.showSky = true;
+        Console::print(Strings::format("Viewer: environment {}", path.fileName()));
+        repaint();
+        return true;
+    }
+
+    bool loadModelFile(const FilePath& path)
     {
         auto result = importGltf(path);
 
@@ -194,8 +260,8 @@ struct ViewerView final : GPU::GPUView
     void openFilePicker()
     {
         auto pickerOptions = Apps::FilePickerOptions {};
-        pickerOptions.allowedExtensions = {"glb", "gltf"};
-        pickerOptions.title = "Open glTF Model";
+        pickerOptions.allowedExtensions = {"glb", "gltf", "hdr"};
+        pickerOptions.title = "Open glTF Model or HDR Environment";
 
         Apps::chooseFileAsync(pickerOptions,
                               [this](const std::optional<std::string>& chosen)
@@ -269,6 +335,28 @@ struct ViewerView final : GPU::GPUView
         {
             openFilePicker();
         }
+        else if (event.keyCode == Graphics::KeyCode::B)
+        {
+            options.showSky = !options.showSky;
+            Console::print(Strings::format(
+                "Viewer: background {}", options.showSky ? "sky" : "clear colour"));
+            repaint();
+        }
+        else if (event.keyCode == Graphics::KeyCode::Equals)
+        {
+            changeExposure(0.5f);
+        }
+        else if (event.keyCode == Graphics::KeyCode::Minus)
+        {
+            changeExposure(-0.5f);
+        }
+        else if (event.keyCode == Graphics::KeyCode::T)
+        {
+            options.tonemapper = nextTonemapper(options.tonemapper);
+            Console::print(Strings::format("Viewer: tonemapper {}",
+                                           tonemapperName(options.tonemapper)));
+            repaint();
+        }
         else
         {
             passKeyOn();
@@ -277,29 +365,30 @@ struct ViewerView final : GPU::GPUView
 
     bool fileDragEnter(const Vector<std::string>& files, Graphics::Point) override
     {
-        return firstSupportedModel(files).has_value();
+        return !sortFiles(files).empty();
     }
 
     bool fileDragMove(const Vector<std::string>& files, Graphics::Point) override
     {
-        return firstSupportedModel(files).has_value();
+        return !sortFiles(files).empty();
     }
 
     void filesDropped(const Vector<std::string>& files, Graphics::Point) override
     {
-        if (auto path = firstSupportedModel(files))
-            loadFile(*path);
+        loadFiles(sortFiles(files));
+    }
+
+    void changeExposure(float stops)
+    {
+        options.exposure =
+            std::clamp(options.exposure * std::exp2(stops), 1.f / 256.f, 256.f);
+        Console::print(Strings::format("Viewer: exposure {:.3f}", options.exposure));
+        repaint();
     }
 
     void render(GPU::Frame& frame) override
     {
-        auto pass = frame.beginPass({options.clearColor});
-        renderer.draw(pass,
-                      gpuModel,
-                      camera,
-                      GPU::pixelFormatFor(frame.drawableFormat()),
-                      sampleCount(),
-                      options);
+        renderer.render(frame, gpuModel, camera, options);
     }
 
     GpuModel gpuModel;
@@ -308,15 +397,35 @@ struct ViewerView final : GPU::GPUView
     Renderer renderer;
 };
 
-int runCheck(const std::optional<FilePath>& initialFile)
+// The share of the image that is not the background: the model's coverage.
+float litFraction(const Graphics::Image& image, const Graphics::Color& background)
 {
+    auto lit = 0;
+
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            if (!isNearColor(image.at(x, y), background, 0.03f))
+                ++lit;
+
+    auto total = std::max(image.width() * image.height(), 1);
+    return static_cast<float>(lit) / static_cast<float>(total);
+}
+
+// Passes when the corner shows the background and the model covers a visible
+// part of the frame. The centre alone is not required to be lit: a model
+// with a hole there (AlphaMaskAndBlend's mask cut-out) shows the background.
+int runCheck(const ViewerFiles& files)
+{
+    constexpr auto minimumLitFraction = 0.02f;
+
     if (!GPU::Device::shared().isValid())
     {
         Console::print("Viewer --check: no GPU device");
         return 1;
     }
 
-    auto view = ViewerView {initialFile, 1};
+    auto view = ViewerView {files, 4};
+    view.options.showSky = false;
     view.setBounds({0.f, 0.f, 256.f, 256.f});
 
     auto image = view.renderToImage(1.f);
@@ -327,42 +436,50 @@ int runCheck(const std::optional<FilePath>& initialFile)
         return 1;
     }
 
+    auto background = displayedBackground(view.options);
     auto center = image.at(image.width() / 2, image.height() / 2);
     auto corner = image.at(2, 2);
-    auto centerLit = !isNearColor(center, view.options.clearColor, 0.03f);
-    auto cornerClear = isNearColor(corner, view.options.clearColor, 0.03f);
+    auto centerLit = !isNearColor(center, background, 0.03f);
+    auto cornerClear = isNearColor(corner, background, 0.03f);
+    auto coverage = litFraction(image, background);
+    auto passed = cornerClear && coverage >= minimumLitFraction;
 
     Console::print(
-        Strings::format("Viewer --check: {}x{} center=({:.2f},{:.2f},{:.2f}) "
-                        "corner=({:.2f},{:.2f},{:.2f}) [{}]",
+        Strings::format("Viewer --check: {}x{} center=({:.2f},{:.2f},{:.2f}){} "
+                        "corner=({:.2f},{:.2f},{:.2f}) lit={:.1f}% [{}]",
                         image.width(),
                         image.height(),
                         center.r,
                         center.g,
                         center.b,
+                        centerLit ? "" : " (background: a hole in the model)",
                         corner.r,
                         corner.g,
                         corner.b,
-                        (centerLit && cornerClear) ? "PASS" : "FAIL"));
+                        coverage * 100.f,
+                        passed ? "PASS" : "FAIL"));
 
-    return (centerLit && cornerClear) ? 0 : 1;
+    return passed ? 0 : 1;
 }
 } // namespace ViewerDemo
 
 int main(int argc, char** argv)
 {
     auto checkOnly = false;
-    auto modelPath = std::optional<eacp::FilePath> {};
+    auto paths = eacp::Vector<eacp::FilePath> {};
 
     auto cli = eacp::Args::Parser {"Viewer", "Interactive glTF 2.0 model viewer."};
     cli.flag("--check", checkOnly, "render headlessly and verify output, no window");
-    cli.positional(modelPath, "model", "optional .glb or .gltf file to open");
+    cli.positional(
+        paths, "files", "optional .glb or .gltf model and .hdr environment to open");
 
     if (auto code = cli.exitCodeFor(cli.parse(argc, argv)))
         return *code;
 
+    auto files = ViewerDemo::sortFiles(paths);
+
     if (checkOnly)
-        return ViewerDemo::runCheck(modelPath);
+        return ViewerDemo::runCheck(files);
 
     auto options = eacp::Graphics::WindowOptions {.title = "Blender Model Viewer",
                                                   .width = 1024,
@@ -370,6 +487,5 @@ int main(int argc, char** argv)
                                                   .minWidth = 480,
                                                   .minHeight = 320};
 
-    return eacp::Graphics::runWindowedApp<ViewerDemo::ViewerView>(options,
-                                                                  modelPath);
+    return eacp::Graphics::runWindowedApp<ViewerDemo::ViewerView>(options, files);
 }

@@ -1,9 +1,13 @@
 add_library(blender-support-render STATIC)
 
 target_sources(blender-support-render PRIVATE
+        Environment/EnvironmentLighting.cpp
+        Environment/SkyRenderer.cpp
         GpuModel.cpp
         OrbitCamera.cpp
-        Renderer.cpp)
+        PbrBinding.cpp
+        Renderer.cpp
+        Tonemap.cpp)
 
 target_include_directories(blender-support-render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 

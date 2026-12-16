@@ -388,11 +388,11 @@ Never build or test on this MacBook. Remote machines, per the global instruction
   on Metal, D3D12 (win-desktop), Vulkan. Render tests pass.
 
 ### Phase 3: PBR + IBL + tonemapping
-- [ ] HDR target + tonemap/sRGB pass, exposure
-- [ ] Metallic-roughness BRDF, normal/occlusion/emissive maps, texture transform, uv1
-- [ ] Alpha mask/blend with sorting
-- [ ] Environment: `.hdr` → cube, SH irradiance, prefiltered specular, BRDF LUT, sky
-- [ ] Punctual lights from file + default rig
+- [x] HDR target + tonemap/sRGB pass, exposure
+- [x] Metallic-roughness BRDF, normal/occlusion/emissive maps, texture transform, uv1
+- [x] Alpha mask/blend with sorting
+- [x] Environment: `.hdr` → cube, SH irradiance, prefiltered specular, BRDF LUT, sky
+- [x] Punctual lights from file + default rig
 - [ ] MaterialShowcase demo, first golden images
 - **Accept:** MetalRoughSpheres, NormalTangentMirrorTest, AlphaBlendModeTest,
   TextureTransformTest match glTF-Sample-Viewer visually.
@@ -452,6 +452,10 @@ Never build or test on this MacBook. Remote machines, per the global instruction
    both; adds touch camera controls and a test lane)?
 3. **Blender light units:** which exporter "Lighting Mode" (Standard/physical, Unitless,
    Raw) should the pipeline assume? This decides the intensity conversion.
+   *Decided (Phase 3):* `Tools/blender/export_gltf.py` pins the exporter to Standard
+   (`export_import_convert_lighting_mode="SPEC"`), and the renderer uses the glTF
+   units as-is (lux for directional, candela for point and spot), as
+   glTF-Sample-Viewer does; exposure brings scenes into range.
 4. **Blender availability:** which boxes have Blender (version)? Needed for
    `rebuild_assets.py`, `.blend` opening and the live-link tests.
 5. **Render goldens:** per-backend goldens committed to the repo, or tolerance-only

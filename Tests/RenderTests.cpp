@@ -28,19 +28,17 @@ struct ModelRenderView final : GPUView
         , camera(cameraToUse)
         , options(optionsToUse)
     {
-        setDepth(true);
-        setSampleCount(1);
     }
 
     void render(Frame& frame) override
     {
-        auto pass = frame.beginPass({options.clearColor});
-        renderer.draw(pass,
-                      gpuModel,
-                      camera,
-                      pixelFormatFor(frame.drawableFormat()),
-                      sampleCount(),
-                      options);
+        renderer.render(frame, gpuModel, camera, options);
+    }
+
+    Image renderAt(int size)
+    {
+        setBounds({0.f, 0.f, static_cast<float>(size), static_cast<float>(size)});
+        return renderToImage(1.f);
     }
 
     GpuModel gpuModel;
@@ -49,14 +47,194 @@ struct ModelRenderView final : GPUView
     Renderer renderer;
 };
 
+RenderOptions singleSampleOptions()
+{
+    auto options = RenderOptions {};
+    options.sampleCount = 1;
+    return options;
+}
+
 Image renderModel(const Model& model,
                   const OrbitCamera& camera,
-                  const RenderOptions& options = {},
+                  const RenderOptions& options = singleSampleOptions(),
                   int size = 128)
 {
     auto view = ModelRenderView {model, camera, options};
-    view.setBounds({0.f, 0.f, static_cast<float>(size), static_cast<float>(size)});
-    return view.renderToImage(1.f);
+    return view.renderAt(size);
+}
+
+bool isBackground(const eacp::Graphics::Color& pixel, const RenderOptions& options)
+{
+    return isNearColor(pixel, displayedBackground(options), 0.03f);
+}
+
+struct QuadSpec
+{
+    float z = 0.f;
+    Vec4 colour {1.f, 1.f, 1.f, 1.f};
+    AlphaMode alphaMode = AlphaMode::Opaque;
+};
+
+BlenderSupport::Primitive makeQuad(float z, int materialIndex)
+{
+    constexpr auto half = 0.5f;
+    auto primitive = BlenderSupport::Primitive {};
+    primitive.materialIndex = materialIndex;
+
+    const auto corners = BlenderSupport::Array<Vec3, 4> {
+        {{-half, -half, z}, {half, -half, z}, {half, half, z}, {-half, half, z}}};
+
+    for (const auto& corner: corners)
+    {
+        auto vertex = BlenderSupport::Vertex {};
+        vertex.position = corner;
+        vertex.normal = {0.f, 0.f, 1.f};
+        primitive.vertices.add(vertex);
+        primitive.bounds.include(corner);
+    }
+
+    primitive.indices.add({0u, 1u, 2u, 0u, 2u, 3u});
+    return primitive;
+}
+
+Model makeQuadsModel(const Vector<QuadSpec>& quads)
+{
+    auto model = Model {};
+    auto mesh = BlenderSupport::Mesh {};
+
+    for (const auto& quad: quads)
+    {
+        auto material = BlenderSupport::Material {};
+        material.baseColourFactor = quad.colour;
+        material.alphaMode = quad.alphaMode;
+        material.metallicFactor = 0.f;
+
+        auto primitive = makeQuad(quad.z, static_cast<int>(model.materials.size()));
+        mesh.bounds.include(primitive.bounds);
+        mesh.primitives.add(std::move(primitive));
+        model.materials.add(material);
+    }
+
+    model.bounds = mesh.bounds;
+    model.meshes.add(std::move(mesh));
+
+    auto node = BlenderSupport::Node {};
+    node.meshIndex = 0;
+    model.nodes.add(std::move(node));
+
+    auto scene = BlenderSupport::Scene {};
+    scene.roots.add(0);
+    model.scenes.add(std::move(scene));
+    model.defaultScene = 0;
+
+    return model;
+}
+
+// A light of zero intensity, so the model has a light of its own and gets no
+// default rig: only the environment lights it.
+void addDarkLight(Model& model)
+{
+    auto light = BlenderSupport::Light {};
+    light.type = LightType::Directional;
+    light.intensity = 0.f;
+    model.lights.add(light);
+
+    auto node = BlenderSupport::Node {};
+    node.lightIndex = model.lights.size() - 1;
+    model.nodes.add(std::move(node));
+    model.scenes[0].roots.add(model.nodes.size() - 1);
+}
+
+OrbitCamera frontCamera()
+{
+    auto camera = OrbitCamera {};
+    camera.yaw = 0.f;
+    camera.pitch = 0.f;
+    camera.distance = 3.f;
+    return camera;
+}
+
+RenderOptions flatUnlitOptions()
+{
+    auto options = singleSampleOptions();
+    options.unlit = true;
+    options.tonemapper = Tonemapper::Clamp;
+    options.clearColor = {0.f, 0.f, 0.f, 1.f};
+    return options;
+}
+
+RenderOptions linearReadbackOptions()
+{
+    auto options = singleSampleOptions();
+    options.tonemapper = Tonemapper::Clamp;
+    options.clearColor = {0.f, 0.f, 0.f, 1.f};
+    return options;
+}
+
+eacp::Graphics::Color centrePixel(const Image& image)
+{
+    return image.at(image.width() / 2, image.height() / 2);
+}
+
+Vec3 linearOf(const eacp::Graphics::Color& pixel)
+{
+    return {srgbToLinear(pixel.r), srgbToLinear(pixel.g), srgbToLinear(pixel.b)};
+}
+
+bool nearLinear(const Vec3& actual, const Vec3& expected, float tolerance)
+{
+    return std::abs(actual.x - expected.x) <= tolerance
+           && std::abs(actual.y - expected.y) <= tolerance
+           && std::abs(actual.z - expected.z) <= tolerance;
+}
+
+EnvironmentSettings smallEnvironment()
+{
+    auto settings = EnvironmentSettings {};
+    settings.cubeSize = 32;
+    settings.specularSize = 16;
+    settings.specularLevels = 4;
+    settings.specularSampleCount = 64;
+    settings.brdfLutSize = 32;
+    settings.brdfLutSampleCount = 256;
+    return settings;
+}
+
+HdrImage equirectOf(Vec3 (*radiance)(const Vec3&))
+{
+    auto image = HdrImage::filled(128, 64, {});
+
+    for (int y = 0; y < image.height; ++y)
+        for (int x = 0; x < image.width; ++x)
+        {
+            auto uv = Vec2 {(x + 0.5f) / image.width, (y + 0.5f) / image.height};
+            image.set(x, y, radiance(equirectDirection(uv)));
+        }
+
+    return image;
+}
+
+// The centre of a quad facing the camera, lit only by the given environment,
+// read back as linear radiance.
+Vec3 environmentLitCentre(const HdrImage& environment,
+                          float metallic,
+                          float roughness)
+{
+    auto model = makeQuadsModel({{0.f, {1.f, 1.f, 1.f, 1.f}, AlphaMode::Opaque}});
+    model.materials[0].metallicFactor = metallic;
+    model.materials[0].roughnessFactor = roughness;
+    addDarkLight(model);
+
+    auto view = ModelRenderView {model, frontCamera(), linearReadbackOptions()};
+    view.renderer.setEnvironment(
+        EnvironmentLighting::fromHdr(environment, smallEnvironment()));
+
+    auto image = view.renderAt(64);
+    check(image.isValid());
+    if (!image.isValid())
+        return {-1.f, -1.f, -1.f};
+
+    return linearOf(centrePixel(image));
 }
 
 #ifdef BLENDER_OWN_ASSET_DIRECTORY
@@ -132,8 +310,8 @@ auto tCheckerCubeLitAndBackground = test("Render/CheckerCubeLitAndBackground") =
     auto center = image.at(image.width() / 2, image.height() / 2);
     auto corner = image.at(2, 2);
 
-    check(!isNearColor(center, options.clearColor, 0.03f));
-    check(isNearColor(corner, options.clearColor, 0.03f));
+    check(!isBackground(center, options));
+    check(isBackground(corner, options));
 };
 
 auto tMirroredNodeNotCulled = test("Render/MirroredNodeNotCulled") = []
@@ -157,7 +335,7 @@ auto tMirroredNodeNotCulled = test("Render/MirroredNodeNotCulled") = []
         return;
 
     auto center = image.at(image.width() / 2, image.height() / 2);
-    check(!isNearColor(center, options.clearColor, 0.03f));
+    check(!isBackground(center, options));
     check(center.g > center.r + 0.15f && center.g > center.b + 0.15f);
 };
 
@@ -209,7 +387,7 @@ auto tAlphaMaskCutout = test("Render/AlphaMaskCutout") = []
         return;
 
     auto center = image.at(image.width() / 2, image.height() / 2);
-    check(isNearColor(center, options.clearColor, 0.03f));
+    check(isBackground(center, options));
 
     auto foundYellowBorder = false;
     auto y = image.height() / 2;
@@ -250,7 +428,301 @@ auto tDoubleSidedBackfaceVisible = test("Render/DoubleSidedBackfaceVisible") = [
         return;
 
     auto center = image.at(image.width() / 2, image.height() / 2);
-    check(!isNearColor(center, options.clearColor, 0.03f));
+    check(!isBackground(center, options));
     check(center.g > center.r + 0.15f && center.b > center.r + 0.15f);
 };
+
+auto tBackgroundMatchesCpuTonemap = test("Render/BackgroundMatchesCpuTonemap") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto model = loadOwnAsset("CheckerCube.glb");
+    if (!model)
+        return;
+
+    auto camera = OrbitCamera {};
+    camera.frame(model->bounds);
+
+    for (auto tonemapper:
+         {Tonemapper::KhronosPbrNeutral, Tonemapper::AcesHill, Tonemapper::Clamp})
+    {
+        auto options = singleSampleOptions();
+        options.clearColor = {0.35f, 0.12f, 0.04f, 1.f};
+        options.exposure = 2.f;
+        options.tonemapper = tonemapper;
+
+        auto image = renderModel(*model, camera, options);
+        check(image.isValid());
+        if (!image.isValid())
+            return;
+
+        auto corner = image.at(2, 2);
+        auto expected = displayedBackground(options);
+        check(isNearColor(corner, expected, 0.02f), tonemapperName(tonemapper));
+    }
+};
+
+auto tHighExposureSaturates = test("Render/HighExposureSaturatesInRange") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto model = loadOwnAsset("CheckerCube.glb");
+    if (!model)
+        return;
+
+    auto camera = OrbitCamera {};
+    camera.frame(model->bounds);
+
+    for (auto tonemapper:
+         {Tonemapper::KhronosPbrNeutral, Tonemapper::AcesHill, Tonemapper::Clamp})
+    {
+        auto options = singleSampleOptions();
+        options.exposure = 1000.f;
+        options.tonemapper = tonemapper;
+
+        auto image = renderModel(*model, camera, options);
+        check(image.isValid());
+        if (!image.isValid())
+            return;
+
+        auto center = centrePixel(image);
+        check(center.r > 0.9f && center.g > 0.9f && center.b > 0.9f,
+              tonemapperName(tonemapper));
+    }
+};
+
+auto tMultisampledHdrTarget = test("Render/MultisampledHdrTargetResolves") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto model = loadOwnAsset("CheckerCube.glb");
+    if (!model)
+        return;
+
+    auto camera = OrbitCamera {};
+    camera.frame(model->bounds);
+
+    auto options = RenderOptions {};
+    options.sampleCount = 4;
+
+    auto view = ModelRenderView {*model, camera, options};
+    auto image = view.renderAt(96);
+    check(image.isValid());
+    if (!image.isValid())
+        return;
+
+    if (Device::shared().supportsSampleCount(4))
+        check(view.renderer.hdrSampleCount() == 4);
+
+    check(!isBackground(centrePixel(image), options));
+    check(isBackground(image.at(2, 2), options));
+};
+
+auto tHdrTargetFollowsResize = test("Render/HdrTargetFollowsResize") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto model = loadOwnAsset("CheckerCube.glb");
+    if (!model)
+        return;
+
+    auto camera = OrbitCamera {};
+    camera.frame(model->bounds);
+
+    auto view = ModelRenderView {*model, camera, singleSampleOptions()};
+
+    auto small = view.renderAt(64);
+    check(small.isValid());
+    check(view.renderer.hdrTarget() != nullptr);
+    if (view.renderer.hdrTarget() != nullptr)
+        check(view.renderer.hdrTarget()->width() == 64);
+
+    auto large = view.renderAt(160);
+    check(large.isValid());
+    if (!large.isValid())
+        return;
+
+    if (view.renderer.hdrTarget() != nullptr)
+    {
+        check(view.renderer.hdrTarget()->width() == 160);
+        check(view.renderer.hdrTarget()->height() == 160);
+    }
+
+    check(!isBackground(centrePixel(large), view.options));
+    check(isBackground(large.at(157, 157), view.options));
+};
+
+auto tSkyReplacesClearColour = test("Render/SkyReplacesClearColour") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto model = loadOwnAsset("CheckerCube.glb");
+    if (!model)
+        return;
+
+    auto camera = OrbitCamera {};
+    camera.frame(model->bounds);
+
+    auto skyColour = Vec3 {0.1f, 0.3f, 0.6f};
+    auto options = linearReadbackOptions();
+    options.showSky = true;
+
+    auto view = ModelRenderView {*model, camera, options};
+    view.renderer.setEnvironment(EnvironmentLighting::fromHdr(
+        HdrImage::filled(64, 32, skyColour), smallEnvironment()));
+
+    auto image = view.renderAt(96);
+    check(image.isValid());
+    if (!image.isValid())
+        return;
+
+    check(nearLinear(linearOf(image.at(2, 2)), skyColour, 0.03f));
+    check(!nearLinear(linearOf(centrePixel(image)), skyColour, 0.03f));
+};
 #endif
+
+auto tTonemapCurvesInRange = test("Render/TonemapCurvesInRange") = []
+{
+    for (auto tonemapper:
+         {Tonemapper::KhronosPbrNeutral, Tonemapper::AcesHill, Tonemapper::Clamp})
+    {
+        auto previous = -1.f;
+
+        for (auto value = 0.f; value < 20000.f; value = value * 1.5f + 0.001f)
+        {
+            auto mapped = tonemap({value, value, value}, tonemapper);
+            check(mapped.x >= 0.f && mapped.x <= 1.f, tonemapperName(tonemapper));
+            check(mapped.x >= previous - 1e-5f, tonemapperName(tonemapper));
+            previous = mapped.x;
+        }
+
+        check(previous > 0.97f, tonemapperName(tonemapper));
+        check(tonemap({}, tonemapper).x < 1e-3f, tonemapperName(tonemapper));
+    }
+
+    check(std::abs(khronosPbrNeutral({0.5f, 0.5f, 0.5f}).x - 0.5f) < 0.05f);
+    check(std::abs(linearToSrgb(0.5f) - 0.7354f) < 1e-3f);
+    check(std::abs(srgbToLinear(linearToSrgb(0.2f)) - 0.2f) < 1e-4f);
+    check(linearToSrgb(-1.f) == 0.f);
+    check(std::abs(linearToSrgb(4.f) - 1.f) < 1e-5f);
+};
+
+auto tBlendedQuadBlendsOverOpaque = test("Render/BlendedQuadBlendsOverOpaque") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto model = makeQuadsModel({
+        {0.25f, {0.f, 0.f, 1.f, 0.5f}, AlphaMode::Blend},
+        {-0.25f, {1.f, 0.f, 0.f, 1.f}, AlphaMode::Opaque},
+    });
+
+    auto image = renderModel(model, frontCamera(), flatUnlitOptions());
+    check(image.isValid());
+    if (!image.isValid())
+        return;
+
+    auto center = centrePixel(image);
+    check(std::abs(center.r - linearToSrgb(0.5f)) < 0.05f);
+    check(std::abs(center.b - linearToSrgb(0.5f)) < 0.05f);
+    check(center.g < 0.05f);
+};
+
+auto tBlendedSortedBackToFront = test("Render/BlendedSortedBackToFront") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto model = makeQuadsModel({
+        {0.25f, {0.f, 0.f, 1.f, 0.5f}, AlphaMode::Blend},
+        {-0.25f, {1.f, 0.f, 0.f, 0.5f}, AlphaMode::Blend},
+    });
+
+    auto image = renderModel(model, frontCamera(), flatUnlitOptions());
+    check(image.isValid());
+    if (!image.isValid())
+        return;
+
+    auto center = centrePixel(image);
+    check(std::abs(center.b - linearToSrgb(0.5f)) < 0.05f);
+    check(std::abs(center.r - linearToSrgb(0.25f)) < 0.05f);
+};
+
+auto tOpaqueDepthWinsOverDrawOrder = test("Render/OpaqueNearestWins") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto model = makeQuadsModel({
+        {-0.25f, {1.f, 0.f, 0.f, 1.f}, AlphaMode::Opaque},
+        {0.25f, {0.f, 1.f, 0.f, 1.f}, AlphaMode::Opaque},
+    });
+
+    auto image = renderModel(model, frontCamera(), flatUnlitOptions());
+    check(image.isValid());
+    if (!image.isValid())
+        return;
+
+    auto center = centrePixel(image);
+    check(center.g > 0.9f && center.r < 0.05f);
+};
+
+auto tConstantEnvironmentLambertian =
+    test("Render/ConstantEnvironmentLightsLambertianToItsRadiance") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    // A white dielectric adds a few percent of Fresnel-weighted specular on
+    // top of the diffuse L; a constant environment never needs more.
+    auto radiance = Vec3 {0.2f, 0.4f, 0.6f};
+    auto centre = environmentLitCentre(HdrImage::filled(64, 32, radiance), 0.f, 1.f);
+    check(nearLinear(centre, radiance, 0.04f));
+    check(centre.x <= radiance.x * 1.08f + 0.01f);
+};
+
+auto tLinearEnvironmentIrradiance =
+    test("Render/LinearEnvironmentIsCosineConvolvedOnTheGpu") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    // Radiance 0.3 (1 + d.z): irradiance / pi at the camera-facing normal +Z
+    // is 0.3 (1 + 2/3) = 0.5, and 0.3 (1 - 2/3) = 0.1 if the z band flipped.
+    auto environment = equirectOf(
+        [](const Vec3& direction)
+        {
+            auto value = 0.3f * (1.f + direction.z);
+            return Vec3 {value, value, value};
+        });
+
+    auto centre = environmentLitCentre(environment, 0.f, 1.f);
+    check(nearLinear(centre, {0.5f, 0.5f, 0.5f}, 0.05f));
+};
+
+auto tBrdfLutOrientation = test("Render/BrdfLutReadsRoughnessTopDown") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    // A white metal facing the camera under a constant L reflects
+    // L * (scale + bias) from the table: about L when smooth, much less when
+    // rough. A table read upside down would swap the two.
+    auto radiance = Vec3 {0.5f, 0.5f, 0.5f};
+    auto environment = HdrImage::filled(64, 32, radiance);
+
+    auto smooth = environmentLitCentre(environment, 1.f, 0.f);
+    auto rough = environmentLitCentre(environment, 1.f, 1.f);
+
+    check(nearLinear(smooth, radiance, 0.04f));
+    check(smooth.x > rough.x + 0.1f);
+
+    auto expectedRough = integrateSpecularBrdf(1.f, 1.f, 1024);
+    auto roughTotal = (expectedRough.x + expectedRough.y) * radiance.x;
+    check(std::abs(rough.x - roughTotal) < 0.06f);
+};

@@ -7,8 +7,10 @@ set(NANO_TEST_GROUP_BY PREFIX)
 nano_add_executable(BlenderSupportTests
         SOURCES
             Bounds.cpp
+            EnvironmentTests.cpp
             GltfImporter.cpp
             ImageDecode.cpp
+            LightsAndUvTransform.cpp
             ModelFormatTests.cpp
             OwnAssets.cpp
         TARGETS blender-support)
@@ -24,6 +26,8 @@ endif ()
 if (EACP_HAS_GPU)
     nano_add_executable(BlenderSupportRenderTests
             SOURCES
+                EnvironmentRenderTests.cpp
+                PbrRenderTests.cpp
                 RenderTests.cpp
             TARGETS blender-support-render eacp-test-support)
 

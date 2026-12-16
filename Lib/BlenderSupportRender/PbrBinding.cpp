@@ -1,0 +1,242 @@
+#include "PbrBinding.h"
+
+#include "Shaders/PbrShader.h"
+
+#include <algorithm>
+#include <cstdint>
+
+namespace BlenderSupport::Render
+{
+namespace
+{
+using HostVec3 = GPU::StructHostValue<GPU::Float3>;
+
+HostVec3 hostVec3(const Vec3& value)
+{
+    return HostVec3 {value.x, value.y, value.z};
+}
+
+bool hasTexture(const GpuModel& model, const GpuTextureSlot& slot)
+{
+    return slot.texture >= 0 && slot.texture < model.textures.size()
+           && model.textures[slot.texture].isValid();
+}
+
+const GPU::Sampler& samplerFor(const GpuModel& model, const GpuTextureSlot& slot)
+{
+    auto valid = slot.sampler >= 0 && slot.sampler < model.samplers.size()
+                 && model.samplers[slot.sampler].isValid();
+    return valid ? model.samplers[slot.sampler] : model.defaultSampler;
+}
+
+const GPU::Texture& textureFor(const GpuModel& model, const GpuTextureSlot& slot)
+{
+    return hasTexture(model, slot) ? model.textures[slot.texture]
+                                   : *model.fallbackWhiteTexture;
+}
+
+void bindSlot(GPU::Uniform<GPU::SamplerBinding>& sampler,
+              GPU::Uniform<GPU::Texture2D>& texture,
+              const GpuModel& model,
+              const GpuTextureSlot& slot)
+{
+    sampler = samplerFor(model, slot);
+    texture = textureFor(model, slot);
+}
+
+void setColumn(float* columns, int column, const Vec3& xyz, float w)
+{
+    auto* at = columns + column * 4;
+    at[0] = xyz.x;
+    at[1] = xyz.y;
+    at[2] = xyz.z;
+    at[3] = w;
+}
+
+void setColumn(float* columns, int column, const Vec4& value)
+{
+    setColumn(columns, column, {value.x, value.y, value.z}, value.w);
+}
+
+float texCoordSet(const GpuTextureSlot& slot)
+{
+    return slot.texCoord == 1 ? 1.f : 0.f;
+}
+
+void setUvRows(Array<float, 16>& rows0,
+               Array<float, 16>& rows1,
+               int column,
+               const GpuTextureSlot& slot)
+{
+    setColumn(rows0.data(), column, slot.uvTransform.row0, texCoordSet(slot));
+    setColumn(rows1.data(), column, slot.uvTransform.row1, 0.f);
+}
+
+float lightRecordType(LightType type)
+{
+    switch (type)
+    {
+        case LightType::Directional:
+            return 0.f;
+        case LightType::Point:
+            return 1.f;
+        case LightType::Spot:
+            return 2.f;
+    }
+
+    return 1.f;
+}
+
+Vec3 scaledCoefficient(const IrradianceSH& sh, int index, float intensity)
+{
+    const auto& coefficient = sh.coefficients[index];
+    return Vec3 {coefficient.x, coefficient.y, coefficient.z} * intensity;
+}
+} // namespace
+
+GPU::OverrideValues PbrFeatures::overrides() const
+{
+    auto values = GPU::OverrideValues {};
+    values.set("hasBaseColourTexture", baseColourTexture);
+    values.set("hasMetallicRoughnessTexture", metallicRoughnessTexture);
+    values.set("hasNormalTexture", normalTexture);
+    values.set("hasOcclusionTexture", occlusionTexture);
+    values.set("hasEmissiveTexture", emissiveTexture);
+    values.set("unlit", unlit);
+    values.set("hasSpecularEnvironment", specularEnvironment);
+    values.set("encodeForDisplay", encodeForDisplay);
+    return values;
+}
+
+bool needsDisplayEncode(GPU::PixelFormat colorFormat)
+{
+    return colorFormat == GPU::PixelFormat::BGRA8Unorm
+           || colorFormat == GPU::PixelFormat::RGBA8Unorm;
+}
+
+PbrFeatures pbrFeaturesFor(const GpuModel& model,
+                           const GpuMaterial& material,
+                           const PbrEnvironment& environment,
+                           GPU::PixelFormat colorFormat,
+                           bool forceUnlit)
+{
+    auto features = PbrFeatures {};
+    features.baseColourTexture = hasTexture(model, material.baseColour);
+    features.metallicRoughnessTexture =
+        hasTexture(model, material.metallicRoughness);
+    features.normalTexture = hasTexture(model, material.normal);
+    features.occlusionTexture = hasTexture(model, material.occlusion);
+    features.emissiveTexture = hasTexture(model, material.emissive);
+    features.unlit = forceUnlit || material.unlit;
+    features.specularEnvironment = environment.hasSpecular();
+    features.encodeForDisplay = needsDisplayEncode(colorFormat);
+    return features;
+}
+
+void bindMaterial(PbrShader& shader,
+                  const GpuModel& model,
+                  const GpuMaterial& material)
+{
+    auto parameters = Array<float, 16> {};
+    setColumn(parameters.data(), 0, material.baseColourFactor);
+    setColumn(
+        parameters.data(),
+        1,
+        {material.metallicFactor, material.roughnessFactor, material.normalScale},
+        material.occlusionStrength);
+    setColumn(parameters.data(), 2, material.emissiveFactor, 0.f);
+    shader.materialParameters = parameters;
+    shader.alphaCutoff =
+        material.alphaMode == AlphaMode::Mask ? material.alphaCutoff : 0.f;
+
+    auto rows0 = Array<float, 16> {};
+    auto rows1 = Array<float, 16> {};
+    setUvRows(rows0, rows1, 0, material.baseColour);
+    setUvRows(rows0, rows1, 1, material.metallicRoughness);
+    setUvRows(rows0, rows1, 2, material.normal);
+    setUvRows(rows0, rows1, 3, material.occlusion);
+    shader.uvRow0s = rows0;
+    shader.uvRow1s = rows1;
+
+    auto emissiveRows = Array<float, 8> {};
+    const auto& emissive = material.emissive;
+    setColumn(
+        emissiveRows.data(), 0, emissive.uvTransform.row0, texCoordSet(emissive));
+    setColumn(emissiveRows.data(), 1, emissive.uvTransform.row1, 0.f);
+    shader.emissiveUv = emissiveRows;
+
+    bindSlot(shader.baseColourSampler,
+             shader.baseColourTexture,
+             model,
+             material.baseColour);
+    bindSlot(shader.metallicRoughnessSampler,
+             shader.metallicRoughnessTexture,
+             model,
+             material.metallicRoughness);
+    bindSlot(shader.normalSampler, shader.normalTexture, model, material.normal);
+    bindSlot(
+        shader.occlusionSampler, shader.occlusionTexture, model, material.occlusion);
+    bindSlot(
+        shader.emissiveSampler, shader.emissiveTexture, model, material.emissive);
+}
+
+void bindLights(PbrShader& shader, const GpuModel& model)
+{
+    shader.lights = *model.lightBuffer;
+    shader.lightCount = static_cast<std::uint32_t>(model.lights.size());
+}
+
+void bindEnvironment(PbrShader& shader,
+                     const GpuModel& model,
+                     const PbrEnvironment& environment)
+{
+    const auto& sh = environment.irradiance;
+    auto intensity = environment.intensity;
+    auto hasSpecular = environment.hasSpecular();
+    auto maxLevel = hasSpecular ? environment.specularMaxLevel : 0.f;
+    auto last = scaledCoefficient(sh, 8, intensity);
+
+    auto low = Array<float, 16> {};
+    setColumn(low.data(), 0, scaledCoefficient(sh, 0, intensity), last.x);
+    setColumn(low.data(), 1, scaledCoefficient(sh, 1, intensity), last.y);
+    setColumn(low.data(), 2, scaledCoefficient(sh, 2, intensity), last.z);
+    setColumn(low.data(), 3, scaledCoefficient(sh, 3, intensity), maxLevel);
+    shader.irradianceShA = low;
+
+    auto high = Array<float, 16> {};
+    for (int i = 0; i < 4; ++i)
+        setColumn(high.data(), i, scaledCoefficient(sh, 4 + i, intensity), 0.f);
+    high[3] = intensity;
+    shader.irradianceShB = high;
+
+    shader.specularEnvironment =
+        hasSpecular ? *environment.specularCube : *model.fallbackWhiteCube;
+    shader.brdfLut =
+        hasSpecular ? *environment.brdfLut : *model.fallbackWhiteTexture;
+}
+
+GPU::Buffer makeLightBuffer(GPU::Device& device, const Vector<PunctualLight>& lights)
+{
+    auto recordCount = std::max(static_cast<int>(lights.size()), 1);
+    auto records = GPU::StructBufferData<LightRecord> {recordCount};
+
+    for (int i = 0; i < lights.size(); ++i)
+    {
+        const auto& light = lights[i];
+        auto cone = spotConeFactors(light);
+        records.set<&LightRecord::position>(i, hostVec3(light.position));
+        records.set<&LightRecord::range>(i, light.range);
+        records.set<&LightRecord::direction>(i, hostVec3(light.direction));
+        records.set<&LightRecord::type>(i, lightRecordType(light.type));
+        records.set<&LightRecord::colour>(i, hostVec3(light.colour));
+        records.set<&LightRecord::intensity>(i, light.intensity);
+        records.set<&LightRecord::spotScale>(i, cone.scale);
+        records.set<&LightRecord::spotOffset>(i, cone.offset);
+    }
+
+    auto bytes = records.bytes();
+    return device.makeBuffer(bytes.data(),
+                             static_cast<std::int64_t>(bytes.size()),
+                             GPU::BufferUsage::Storage);
+}
+} // namespace BlenderSupport::Render

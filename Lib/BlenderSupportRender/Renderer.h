@@ -1,48 +1,97 @@
 #pragma once
 
+#include "Environment/EnvironmentLighting.h"
+#include "Environment/SkyRenderer.h"
 #include "GpuModel.h"
 #include "OrbitCamera.h"
+#include "PbrBinding.h"
+#include "PbrEnvironment.h"
+#include "Tonemap.h"
 
 #include <eacp/GPU/GPU.h>
 #include <eacp/Graphics/Graphics.h>
+
+#include <optional>
 
 namespace BlenderSupport::Render
 {
 namespace Graphics = eacp::Graphics;
 
-struct BasicLitShader;
+struct TonemapShader;
 
 struct RenderOptions
 {
     bool unlit = false;
-    Vec3 lightDirection {0.4f, 0.8f, 0.5f};
-    Graphics::Color clearColor {0.10f, 0.11f, 0.13f, 1.0f};
+
+    // Linear HDR radiance behind the model when the sky is hidden.
+    Graphics::Color clearColor {0.040f, 0.042f, 0.046f, 1.0f};
+
+    float exposure = 1.f;
+    Tonemapper tonemapper = Tonemapper::KhronosPbrNeutral;
+    int sampleCount = 4;
+
+    // The environment as the background (true) or the clear colour (false).
+    bool showSky = false;
+
+    // Scales the environment's diffuse, specular and sky light; 0 turns the
+    // image-based lighting off and leaves the punctual lights alone.
+    float environmentIntensity = 1.f;
+
+    // 0 shows the sky sharp; up to 1 blurs it through the prefiltered levels.
+    float skyBlur = 0.f;
 };
 
+// The display colour the clear colour ends up as after exposure, the
+// tonemapper and the sRGB encode.
+Graphics::Color displayedBackground(const RenderOptions& options);
+
+// Forward PBR into an RGBA16Float target (MSAA when asked for and supported),
+// then a tonemap pass into the drawable:
+// opaque + masked front to back, the sky, blended back to front.
 struct Renderer
 {
+    static constexpr auto hdrFormat = GPU::TextureFormat::RGBA16Float;
+
     Renderer();
     ~Renderer();
     Renderer(Renderer&&) noexcept;
     Renderer& operator=(Renderer&&) noexcept;
 
-    void draw(GPU::RenderPass& pass,
-              const GpuModel& model,
-              const OrbitCamera& camera,
-              GPU::PixelFormat colorFormat,
-              int sampleCount,
-              const RenderOptions& options = {});
+    // The image-based lighting and sky. Until one is set, the renderer makes
+    // EnvironmentLighting::neutral() on first use. render() bakes it.
+    void setEnvironment(EnvironmentLighting environmentToUse);
+    EnvironmentLighting& environment();
+    bool hasEnvironment() const;
+
+    void render(GPU::Frame& frame,
+                const GpuModel& model,
+                const OrbitCamera& camera,
+                const RenderOptions& options = {});
+
+    // Draws into a pass already open on a target with depth: the HDR target
+    // render() makes, or a caller's own. Uses the environment only once it is
+    // baked (render() bakes it), else a grey SH-only ambient.
+    void drawScene(GPU::RenderPass& pass,
+                   const GpuModel& model,
+                   const OrbitCamera& camera,
+                   GPU::PixelFormat colorFormat,
+                   int sampleCount,
+                   const RenderOptions& options = {});
+
+    const GPU::Texture* hdrTarget() const;
+    int hdrSampleCount() const;
 
 private:
     struct PipelineKey
     {
-        GPU::PixelFormat colorFormat = GPU::PixelFormat::BGRA8Unorm;
+        GPU::PixelFormat colorFormat = GPU::PixelFormat::RGBA16Float;
         int sampleCount = 1;
         GPU::PrimitiveTopology topology = GPU::PrimitiveTopology::Triangles;
         GPU::CullMode cullMode = GPU::CullMode::Back;
         GPU::Winding frontFace = GPU::Winding::CounterClockwise;
         GPU::BlendMode blendMode = GPU::BlendMode::None;
         bool depthWrite = true;
+        PbrFeatures features;
 
         bool operator==(const PipelineKey&) const = default;
     };
@@ -50,11 +99,44 @@ private:
     struct PipelineEntry
     {
         PipelineKey key;
-        OwningPointer<BasicLitShader> shader;
+        OwningPointer<PbrShader> shader;
     };
 
-    BasicLitShader& shaderFor(const PipelineKey& key);
+    struct HdrTargetKey
+    {
+        int width = 0;
+        int height = 0;
+        int sampleCount = 1;
+        Vec4 clearColor;
+
+        bool operator==(const HdrTargetKey&) const = default;
+    };
+
+    struct TonemapKey
+    {
+        GPU::PixelFormat colorFormat = GPU::PixelFormat::BGRA8Unorm;
+
+        bool operator==(const TonemapKey&) const = default;
+    };
+
+    PbrShader& shaderFor(const PipelineKey& key);
+    TonemapShader& tonemapShaderFor(const TonemapKey& key);
+    const GPU::Texture& hdrTargetFor(const HdrTargetKey& key);
+    PbrEnvironment pbrEnvironment(const RenderOptions& options) const;
+
+    void drawSky(GPU::RenderPass& pass,
+                 const Mat4& view,
+                 const Mat4& projection,
+                 GPU::PixelFormat colorFormat,
+                 int sampleCount,
+                 const RenderOptions& options);
 
     Vector<PipelineEntry> pipelines;
+    std::optional<GPU::Texture> hdrTexture;
+    HdrTargetKey hdrKey;
+    OwningPointer<TonemapShader> tonemapShader;
+    TonemapKey tonemapKey;
+    std::optional<EnvironmentLighting> environmentLighting;
+    SkyRenderer sky;
 };
 } // namespace BlenderSupport::Render
