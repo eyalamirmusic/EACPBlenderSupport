@@ -618,7 +618,8 @@ stack) and read assets and goldens from the host's disk.
     Install from Disk).
 
 ### Phase 8: extensions and polish (pick by need)
-- [ ] KHR_materials_emissive_strength / clearcoat / transmission / ior / specular / unlit
+- [x] KHR_materials_emissive_strength / clearcoat / transmission / ior / specular / unlit
+  (real scene-colour transmission is a follow-up, §13 Q6)
 - [x] KHR_mesh_quantization, EXT_meshopt_compression. Draco / WebP / KTX2 by demand
 - [x] Instanced draws for repeated meshes (EXT_mesh_gpu_instancing)
 - [x] Precompiled shader sets (D3D12 override variants still compile at
@@ -730,8 +731,13 @@ all three boxes; goldens unchanged. Cost: the tool runs in < 2 s; Viewer grows
 ### Next steps (in order)
 1. D3D12 override-variant precompilation (eacp change).
 2. Remaining materials work: ClearCoatTest framing, MaterialShowcase
-   additions, README, §13 Q6.
-3. Browser-visual checks against the desktop goldens, Firefox, Safari.
+   additions, README.
+3. Real transmission: render the opaque scene into a copy first so glass shows
+   the objects behind it, as glTF-Sample-Viewer does, replacing the
+   environment-only approximation (§13 Q6).
+4. Browser-visual checks against the desktop goldens, Firefox, Safari.
+5. Mobile support, iOS and Android (§13 Q2), once the machines for it are
+   provided.
 
 ---
 
@@ -754,8 +760,18 @@ all three boxes; goldens unchanged. Cost: the tool runs in < 2 s; Viewer grows
 
 1. **Loader:** OK with cgltf as a CPM-fetched C dependency (an exception to "JSON via Miro"),
    or do you prefer fastgltf, or a Miro-based own parser?
+   *Decided (2026-12-16):* keep cgltf. It is already the loader, CPM-fetched in
+   `CMake/ImportDependencies.cmake`.
 2. **Platforms:** desktop three + web in scope? iOS/Android viewer wanted (eacp supports
    both; adds touch camera controls and a test lane)?
+   *Decided (2026-12-16):* mobile is in scope, iOS and Android, alongside desktop and
+   web. The machines (devices and hosts for running and testing) will be provided when
+   that work starts. It needs touch camera controls (orbit, pinch zoom, two-finger
+   pan), file opening through the platform picker or bundled samples, and a test lane
+   per platform. Android: NDK/SDK on a build box, and runs on a real device over adb;
+   the emulator translates Vulkan onto the host GPU, fine for smoke checks but not
+   for goldens. iOS: Xcode on studio, with the Simulator for smoke checks.
+   Per-device goldens are likely needed.
 3. **Blender light units:** which exporter "Lighting Mode" (Standard/physical, Unitless,
    Raw) should the pipeline assume? This decides the intensity conversion.
    *Decided (Phase 3):* `Tools/blender/export_gltf.py` pins the exporter to Standard
@@ -788,7 +804,18 @@ all three boxes; goldens unchanged. Cost: the tool runs in < 2 s; Viewer grows
    and review the PNGs whenever the shading changes on purpose.
 6. **Scope of PBR extensions:** which KHR_materials_* matter for your Blender content
    (transmission/glass, clearcoat, emissive strength)?
+   *Decided (2026-12-16):* the implemented set (emissive_strength, unlit, ior,
+   specular, clearcoat, transmission, volume) stays. Next is real transmission: render
+   the opaque scene into a copy first so glass shows the objects behind it, as
+   glTF-Sample-Viewer does, replacing the environment-only approximation. Other
+   extensions (sheen, iridescence, anisotropy, dispersion) only on demand.
 7. **Library shape:** should the renderer be reusable by other eacp apps (PhysicsGame,
    LSEngine), i.e. a stable public API and maybe its own repo later, or is it demo-grade
    for now?
+   *Decided (2026-12-16):* reusable by other eacp apps, kept in this repo. The public
+   headers of `blender-support` and `blender-support-render` are an API that other
+   eacp projects fetch through CPM. Split into its own repo only if that becomes
+   painful.
 8. **CI:** GitHub Actions from the start, or remote boxes only until Phase 3?
+   *Decided (2026-12-16):* remote build boxes only (studio, linux, win/win-desktop),
+   no GitHub Actions. GPU and golden tests need real GPUs.
