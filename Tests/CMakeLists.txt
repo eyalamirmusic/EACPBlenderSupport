@@ -68,6 +68,11 @@ if (EACP_HAS_GPU)
             BLENDER_OWN_ASSET_DIRECTORY="${CMAKE_SOURCE_DIR}/Assets"
             BLENDER_GOLDEN_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/Goldens"
             BLENDER_GOLDEN_OUTPUT_DIRECTORY="${CMAKE_CURRENT_BINARY_DIR}/GoldenOutput")
+
+    # Only where the build compiles the renderer's shaders ahead of time.
+    if (TARGET blender-support-render-shaders)
+        target_sources(BlenderSupportRenderTests PRIVATE PrecompiledShaderTests.cpp)
+    endif ()
 endif ()
 
 # The Viewer's hot reload, headless: a half-written model is ignored, the

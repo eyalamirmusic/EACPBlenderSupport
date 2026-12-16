@@ -20,3 +20,14 @@ target_link_libraries(blender-support-render PUBLIC blender-support eacp-gpu)
 
 set_default_target_setting(blender-support-render)
 add_ide_sources(blender-support-render)
+
+# The shader tool reads the headers but cannot link this library, whose
+# embedded blobs are the tool's output.
+eacp_add_precompiled_shaders(blender-support-render
+        SOURCES Shaders/ShaderSet.cpp
+        LINK blender-support)
+
+if (TARGET blender-support-render-shaders)
+    target_include_directories(blender-support-render-shaders PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/..")
+endif ()
