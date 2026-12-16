@@ -9,9 +9,18 @@ eacp_add_app(LitScene
 target_link_libraries(LitScene PRIVATE blender-support-render)
 set_target_properties(LitScene PROPERTIES MACOSX_BUNDLE TRUE)
 
-# The room comes from the repository's own assets (Assets/LitRoom.glb).
-target_compile_definitions(LitScene PRIVATE
-        BLENDER_OWN_ASSET_DIRECTORY="${PROJECT_SOURCE_DIR}/Assets")
+# The room comes from the repository's own assets (Assets/LitRoom.glb), which
+# the web build embeds in the page's file system.
+if (EMSCRIPTEN)
+    target_link_options(LitScene PRIVATE
+            "--embed-file=${PROJECT_SOURCE_DIR}/Assets/LitRoom.glb@/Assets/LitRoom.glb")
+    set_property(TARGET LitScene APPEND PROPERTY
+            LINK_DEPENDS "${PROJECT_SOURCE_DIR}/Assets/LitRoom.glb")
+    target_compile_definitions(LitScene PRIVATE BLENDER_OWN_ASSET_DIRECTORY="/Assets")
+else ()
+    target_compile_definitions(LitScene PRIVATE
+            BLENDER_OWN_ASSET_DIRECTORY="${PROJECT_SOURCE_DIR}/Assets")
+endif ()
 
 eacp_set_gui_subsystem(LitScene)
 set_default_target_setting(LitScene)

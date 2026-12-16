@@ -132,4 +132,57 @@ if (EMSCRIPTEN)
             eacp_web_add_app_tests(${app} RUN_FOR 3)
         endif ()
     endforeach ()
+
+    # LitScene's web build embeds the room, so its smoke run draws its sun,
+    # spot and point light shadows rather than the stand-in grid.
+    if (TEST LitSceneHeadless)
+        get_test_property(LitSceneHeadless FAIL_REGULAR_EXPRESSION failures)
+        set_tests_properties(LitSceneHeadless PROPERTIES
+                FAIL_REGULAR_EXPRESSION "${failures};no LitRoom.glb found")
+    endif ()
+
+    # The Viewer again, as a test harness with the instancing and
+    # KHR_materials_* samples and the lit room embedded in its page's file
+    # system, so headless Chrome draws each one, and some with shadows on.
+    if (TARGET Viewer AND BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS)
+        add_executable(ViewerSamples "${CMAKE_SOURCE_DIR}/Apps/Viewer/Main.cpp")
+        target_link_libraries(ViewerSamples PRIVATE blender-support-render)
+        set_default_target_setting(ViewerSamples)
+        eacp_web_executable(ViewerSamples NO_GALLERY)
+
+        set(web_sample_files "")
+
+        foreach (sample SimpleInstancing EmissiveStrengthTest UnlitTest
+                ClearCoatTest SpecularTest TransmissionTest
+                TransmissionRoughnessTest AttenuationTest IORTestGrid)
+            list(APPEND web_sample_files "${sample_directory}/${sample}.glb")
+        endforeach ()
+
+        list(APPEND web_sample_files "${CMAKE_SOURCE_DIR}/Assets/LitRoom.glb")
+        set(web_sample_tests "")
+
+        foreach (file ${web_sample_files})
+            get_filename_component(sample "${file}" NAME_WE)
+            target_link_options(ViewerSamples PRIVATE
+                    "--embed-file=${file}@/samples/${sample}.glb")
+            set_property(TARGET ViewerSamples APPEND PROPERTY LINK_DEPENDS "${file}")
+            eacp_web_add_app_tests(ViewerSamples NAME Viewer${sample}
+                    RUN_FOR 3 ARGUMENTS /samples/${sample}.glb)
+            list(APPEND web_sample_tests Viewer${sample}Headless)
+        endforeach ()
+
+        foreach (sample SimpleInstancing LitRoom TransmissionTest ClearCoatTest)
+            eacp_web_add_app_tests(ViewerSamples NAME ViewerShadowed${sample}
+                    RUN_FOR 3 ARGUMENTS --shadows /samples/${sample}.glb)
+            list(APPEND web_sample_tests ViewerShadowed${sample}Headless)
+        endforeach ()
+
+        foreach (name ${web_sample_tests})
+            if (TEST ${name})
+                get_test_property(${name} FAIL_REGULAR_EXPRESSION failures)
+                set_tests_properties(${name} PROPERTIES
+                        FAIL_REGULAR_EXPRESSION "${failures};Viewer: failed to load")
+            endif ()
+        endforeach ()
+    endif ()
 endif ()
