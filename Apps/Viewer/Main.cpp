@@ -157,6 +157,7 @@ struct ViewerFiles
     // A folder (or file) to watch in place of `model`: the live-link folder.
     std::optional<FilePath> watch;
     FilePath blender;
+    bool shadows = false;
 
     bool empty() const { return !model && !environment; }
 };
@@ -210,6 +211,7 @@ struct ViewerView final : GPU::GPUView
     {
         setSampleCount(1);
         options.sampleCount = samples;
+        options.shadows.enabled = initialFiles.shadows;
         setHandlesMouseEvents(true);
         setGrabsFocusOnMouseDown(true);
         setAcceptsFileDrops(true);
@@ -437,6 +439,13 @@ struct ViewerView final : GPU::GPUView
             options.showSky = !options.showSky;
             Console::print(Strings::format(
                 "Viewer: background {}", options.showSky ? "sky" : "clear colour"));
+            repaint();
+        }
+        else if (event.keyCode == Graphics::KeyCode::S)
+        {
+            options.shadows.enabled = !options.shadows.enabled;
+            Console::print(Strings::format("Viewer: shadows {}",
+                                           options.shadows.enabled ? "on" : "off"));
             repaint();
         }
         else if (event.keyCode == Graphics::KeyCode::Equals)
@@ -770,6 +779,7 @@ int main(int argc, char** argv)
     auto checkReload = false;
     auto liveLink = false;
     auto checkLiveLinkReloads = 0;
+    auto shadows = false;
     auto watch = eacp::FilePath {};
     auto blender = eacp::FilePath {};
     auto paths = eacp::Vector<eacp::FilePath> {};
@@ -788,6 +798,7 @@ int main(int argc, char** argv)
                "headless live-link check: watch the live-link (or --watch) "
                "folder until this many exports have reloaded in place");
     cli.option("--watch", watch, "a folder (or model file) to watch and reload");
+    cli.flag("--shadows", shadows, "start with shadows on (S toggles them)");
     cli.option("--blender",
                blender,
                "the Blender executable for opening .blend files "
@@ -813,6 +824,7 @@ int main(int argc, char** argv)
 
     auto files = ViewerDemo::sortFiles(paths);
     files.blender = blender;
+    files.shadows = shadows;
 
     if (liveLink)
         files.watch = BlenderSupport::defaultLiveLinkFolder();
