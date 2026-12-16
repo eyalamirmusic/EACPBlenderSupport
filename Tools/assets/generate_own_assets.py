@@ -2,7 +2,6 @@
 """Deterministically generate EACPBlenderSupport's own glTF 2.0 (.glb) test assets."""
 
 import json
-import math
 import struct
 import zlib
 from pathlib import Path
@@ -158,101 +157,6 @@ def make_quad(
     return positions, normals, uvs, indices
 
 
-def make_box(
-    center: tuple[float, float, float],
-    size: tuple[float, float, float],
-) -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float]], list[tuple[float, float]], list[int]]:
-    positions, normals, uvs, indices = make_cube()
-    cx, cy, cz = center
-    sx, sy, sz = size
-    placed = [(cx + x * sx, cy + y * sy, cz + z * sz) for x, y, z in positions]
-    return placed, normals, uvs, indices
-
-
-def make_uv_sphere(
-    center: tuple[float, float, float],
-    radius: float,
-    segments: int = 32,
-    rings: int = 16,
-) -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float]], list[tuple[float, float]], list[int]]:
-    cx, cy, cz = center
-    positions: list[tuple[float, float, float]] = []
-    normals: list[tuple[float, float, float]] = []
-    uvs: list[tuple[float, float]] = []
-    indices: list[int] = []
-
-    for ring in range(rings + 1):
-        v = ring / rings
-        polar = math.pi * v
-        for segment in range(segments + 1):
-            u = segment / segments
-            azimuth = 2.0 * math.pi * u
-            nx = math.sin(polar) * math.cos(azimuth)
-            ny = math.cos(polar)
-            nz = -math.sin(polar) * math.sin(azimuth)
-            positions.append((cx + nx * radius, cy + ny * radius, cz + nz * radius))
-            normals.append((nx, ny, nz))
-            uvs.append((u, v))
-
-    stride = segments + 1
-    for ring in range(rings):
-        for segment in range(segments):
-            a = ring * stride + segment
-            b = a + stride
-            indices.extend([a, b, a + 1, a + 1, b, b + 1])
-
-    return positions, normals, uvs, indices
-
-
-def normalized(v: tuple[float, float, float]) -> tuple[float, float, float]:
-    length = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
-    return (v[0] / length, v[1] / length, v[2] / length)
-
-
-def cross(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
-    return (
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    )
-
-
-def look_rotation(direction: tuple[float, float, float]) -> list[float]:
-    """The unit quaternion (x, y, z, w) turning a node's -Z onto direction,
-    keeping its +Y as close to world up as it can: how glTF orients cameras,
-    spot lights and directional lights."""
-    forward = normalized(direction)
-    back = (-forward[0], -forward[1], -forward[2])
-    up_hint = (0.0, 0.0, 1.0) if abs(forward[1]) > 0.99 else (0.0, 1.0, 0.0)
-    right = normalized(cross(up_hint, back))
-    up = cross(back, right)
-
-    m00, m10, m20 = right
-    m01, m11, m21 = up
-    m02, m12, m22 = back
-    trace = m00 + m11 + m22
-    if trace > 0.0:
-        s = math.sqrt(trace + 1.0) * 2.0
-        q = ((m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25 * s)
-    elif m00 > m11 and m00 > m22:
-        s = math.sqrt(1.0 + m00 - m11 - m22) * 2.0
-        q = (0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s)
-    elif m11 > m22:
-        s = math.sqrt(1.0 + m11 - m00 - m22) * 2.0
-        q = ((m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s)
-    else:
-        s = math.sqrt(1.0 + m22 - m00 - m11) * 2.0
-        q = ((m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s)
-
-    return [round(c, 6) for c in q]
-
-
-def towards(
-    origin: tuple[float, float, float], target: tuple[float, float, float]
-) -> tuple[float, float, float]:
-    return (target[0] - origin[0], target[1] - origin[1], target[2] - origin[2])
-
-
 class GlbBuilder:
     def __init__(self) -> None:
         self.bin_data = bytearray()
@@ -264,10 +168,6 @@ class GlbBuilder:
         self.materials: list[dict] = []
         self.meshes: list[dict] = []
         self.nodes: list[dict] = []
-        self.cameras: list[dict] = []
-        self.lights: list[dict] = []
-        self.animations: list[dict] = []
-        self.extensions_used: list[str] = []
 
     def _align4(self) -> None:
         rem = len(self.bin_data) % 4
@@ -347,59 +247,6 @@ class GlbBuilder:
         )
         return index
 
-    def add_float_accessor(self, values: list[float], type_name: str, width: int) -> int:
-        """Animation data: a bufferView with no target, SCALAR inputs with
-        the min and max glTF asks of a sampler's input."""
-        raw = struct.pack(f"<{len(values)}f", *values)
-        bv = self.add_buffer_view(raw)
-        acc: dict = {
-            "bufferView": bv,
-            "componentType": FLOAT,
-            "count": len(values) // width,
-            "type": type_name,
-        }
-        if type_name == "SCALAR":
-            acc["min"] = [min(values)]
-            acc["max"] = [max(values)]
-        index = len(self.accessors)
-        self.accessors.append(acc)
-        return index
-
-    def add_mesh_node(
-        self,
-        name: str,
-        geometry: tuple,
-        material_index: int,
-        rotation: list[float] | None = None,
-    ) -> int:
-        prim = self.add_primitive(*geometry, material_index=material_index)
-        mesh_index = len(self.meshes)
-        self.meshes.append({"name": name + "Mesh", "primitives": [prim]})
-        node: dict = {"name": name, "mesh": mesh_index}
-        if rotation is not None:
-            node["rotation"] = rotation
-        self.nodes.append(node)
-        return len(self.nodes) - 1
-
-    def add_light_node(
-        self,
-        name: str,
-        light: dict,
-        translation: tuple[float, float, float] | None = None,
-        direction: tuple[float, float, float] | None = None,
-    ) -> int:
-        if "KHR_lights_punctual" not in self.extensions_used:
-            self.extensions_used.append("KHR_lights_punctual")
-        light_index = len(self.lights)
-        self.lights.append(dict(light, name=name))
-        node: dict = {"name": name, "extensions": {"KHR_lights_punctual": {"light": light_index}}}
-        if translation is not None:
-            node["translation"] = list(translation)
-        if direction is not None:
-            node["rotation"] = look_rotation(direction)
-        self.nodes.append(node)
-        return len(self.nodes) - 1
-
     def add_png_texture(
         self,
         name: str,
@@ -468,14 +315,6 @@ class GlbBuilder:
             doc["images"] = self.images
         if self.samplers:
             doc["samplers"] = self.samplers
-        if self.cameras:
-            doc["cameras"] = self.cameras
-        if self.animations:
-            doc["animations"] = self.animations
-        if self.lights:
-            doc["extensions"] = {"KHR_lights_punctual": {"lights": self.lights}}
-        if self.extensions_used:
-            doc["extensionsUsed"] = self.extensions_used
         doc["accessors"] = self.accessors
         doc["bufferViews"] = self.buffer_views
         doc["buffers"] = [{"byteLength": len(bin_bytes)}]
@@ -621,165 +460,6 @@ def build_double_sided() -> bytes:
     return builder.build_glb()
 
 
-def lit_room_material(
-    builder: GlbBuilder,
-    name: str,
-    colour: tuple[float, float, float],
-    roughness: float,
-    metallic: float = 0.0,
-    emissive: tuple[float, float, float] | None = None,
-    emissive_strength: float | None = None,
-) -> int:
-    material: dict = {
-        "name": name,
-        "pbrMetallicRoughness": {
-            "baseColorFactor": [colour[0], colour[1], colour[2], 1.0],
-            "metallicFactor": metallic,
-            "roughnessFactor": roughness,
-        },
-    }
-    if emissive is not None:
-        material["emissiveFactor"] = list(emissive)
-    if emissive_strength is not None:
-        material["extensions"] = {
-            "KHR_materials_emissive_strength": {"emissiveStrength": emissive_strength}
-        }
-        if "KHR_materials_emissive_strength" not in builder.extensions_used:
-            builder.extensions_used.append("KHR_materials_emissive_strength")
-    builder.materials.append(material)
-    return len(builder.materials) - 1
-
-
-# The LitScene room: an 8 m square floor with a back and a left wall, a table
-# with a brass ball and a red block on it, a pillar, a crate and an emissive
-# panel on the back wall. The right and front sides are open, so the sun comes
-# in low across the room. A warm point lamp hangs by the left wall, a cool spot
-# light aims at the table, and the camera flies around the room in 8 s.
-LIT_ROOM_TABLE = (0.4, 0.79, -1.0)
-LIT_ROOM_CAMERA_KEYS = [
-    (0.0, (3.2, 1.8, 4.2), (0.0, 0.9, -1.5)),
-    (2.0, (0.0, 1.5, 3.6), (0.0, 0.9, -2.0)),
-    (4.0, (-2.6, 1.7, 2.6), (0.5, 0.8, -1.5)),
-    (6.0, (1.0, 2.6, 2.4), (0.0, 0.5, -1.5)),
-    (8.0, (3.2, 1.8, 4.2), (0.0, 0.9, -1.5)),
-]
-
-
-def build_lit_room() -> bytes:
-    builder = GlbBuilder()
-    floor = lit_room_material(builder, "Floor", (0.62, 0.56, 0.5), 0.85)
-    back_wall = lit_room_material(builder, "BackWall", (0.78, 0.78, 0.82), 0.9)
-    left_wall = lit_room_material(builder, "LeftWall", (0.78, 0.52, 0.42), 0.9)
-    wood = lit_room_material(builder, "Wood", (0.45, 0.28, 0.16), 0.6)
-    brass = lit_room_material(builder, "Brass", (0.95, 0.8, 0.55), 0.3, metallic=1.0)
-    red = lit_room_material(builder, "Red", (0.8, 0.12, 0.1), 0.5)
-    plaster = lit_room_material(builder, "Plaster", (0.85, 0.85, 0.82), 0.8)
-    green = lit_room_material(builder, "Crate", (0.3, 0.55, 0.35), 0.7)
-    lamp = lit_room_material(
-        builder,
-        "LampPanel",
-        (0.05, 0.05, 0.05),
-        0.5,
-        emissive=(1.0, 0.85, 0.6),
-        emissive_strength=4.0,
-    )
-
-    tx, ty, tz = LIT_ROOM_TABLE
-    builder.add_mesh_node("Floor", make_box((0.0, -0.05, 0.0), (8.0, 0.1, 8.0)), floor)
-    builder.add_mesh_node("BackWall", make_box((0.0, 1.5, -4.05), (8.0, 3.0, 0.1)), back_wall)
-    builder.add_mesh_node("LeftWall", make_box((-4.05, 1.5, 0.0), (0.1, 3.0, 8.2)), left_wall)
-    builder.add_mesh_node("TableTop", make_box((tx, ty - 0.03, tz), (1.6, 0.06, 0.9)), wood)
-    for index, (dx, dz) in enumerate([(-0.72, -0.38), (0.72, -0.38), (-0.72, 0.38), (0.72, 0.38)]):
-        builder.add_mesh_node(
-            f"TableLeg{index + 1}",
-            make_box((tx + dx, 0.365, tz + dz), (0.07, 0.73, 0.07)),
-            wood,
-        )
-    builder.add_mesh_node("BrassBall", make_uv_sphere((tx - 0.25, ty + 0.3, tz), 0.3), brass)
-    builder.add_mesh_node("RedBlock", make_box((tx + 0.45, ty + 0.15, tz + 0.15), (0.3, 0.3, 0.3)), red)
-    builder.add_mesh_node("Pillar", make_box((-2.4, 1.1, -2.6), (0.45, 2.2, 0.45)), plaster)
-    crate_turn = math.radians(30.0) * 0.5
-    builder.add_mesh_node(
-        "Crate",
-        make_box((0.0, 0.35, 0.0), (0.7, 0.7, 0.7)),
-        green,
-        rotation=[0.0, round(math.sin(crate_turn), 6), 0.0, round(math.cos(crate_turn), 6)],
-    )
-    builder.nodes[-1]["translation"] = [2.0, 0.0, 1.0]
-    builder.add_mesh_node("LampPanel", make_box((1.6, 2.2, -3.98), (1.2, 0.35, 0.04)), lamp)
-
-    builder.add_light_node(
-        "Sun",
-        {"type": "directional", "color": [1.0, 0.93, 0.82], "intensity": 4.0},
-        direction=(-0.45, -0.75, -0.5),
-    )
-    builder.add_light_node(
-        "WarmLamp",
-        {"type": "point", "color": [1.0, 0.7, 0.4], "intensity": 10.0},
-        translation=(-2.3, 2.3, 0.6),
-    )
-    spot_position = (2.2, 2.9, 0.2)
-    builder.add_light_node(
-        "TableSpot",
-        {
-            "type": "spot",
-            "color": [0.65, 0.8, 1.0],
-            "intensity": 25.0,
-            "spot": {"innerConeAngle": 0.3, "outerConeAngle": 0.45},
-        },
-        translation=spot_position,
-        direction=towards(spot_position, (tx, ty, tz)),
-    )
-
-    builder.cameras.append(
-        {
-            "name": "FlyThrough",
-            "type": "perspective",
-            "perspective": {"yfov": 0.9, "znear": 0.05, "zfar": 50.0},
-        }
-    )
-    first_time, first_eye, first_target = LIT_ROOM_CAMERA_KEYS[0]
-    camera_node = len(builder.nodes)
-    builder.nodes.append(
-        {
-            "name": "FlyThroughCamera",
-            "camera": 0,
-            "translation": list(first_eye),
-            "rotation": look_rotation(towards(first_eye, first_target)),
-        }
-    )
-
-    times = [key[0] for key in LIT_ROOM_CAMERA_KEYS]
-    translations: list[float] = []
-    rotations: list[float] = []
-    previous: list[float] | None = None
-    for _, eye, target in LIT_ROOM_CAMERA_KEYS:
-        translations.extend(eye)
-        rotation = look_rotation(towards(eye, target))
-        if previous is not None and sum(a * b for a, b in zip(previous, rotation)) < 0.0:
-            rotation = [-c for c in rotation]
-        rotations.extend(rotation)
-        previous = rotation
-
-    time_accessor = builder.add_float_accessor(times, "SCALAR", 1)
-    translation_accessor = builder.add_float_accessor(translations, "VEC3", 3)
-    rotation_accessor = builder.add_float_accessor(rotations, "VEC4", 4)
-    builder.animations.append(
-        {
-            "name": "FlyThrough",
-            "samplers": [
-                {"input": time_accessor, "output": translation_accessor, "interpolation": "LINEAR"},
-                {"input": time_accessor, "output": rotation_accessor, "interpolation": "LINEAR"},
-            ],
-            "channels": [
-                {"sampler": 0, "target": {"node": camera_node, "path": "translation"}},
-                {"sampler": 1, "target": {"node": camera_node, "path": "rotation"}},
-            ],
-        }
-    )
-    return builder.build_glb()
-
-
 def main() -> None:
     repo_root = Path(__file__).resolve().parents[2]
     assets_dir = repo_root / "Assets"
@@ -791,7 +471,6 @@ def main() -> None:
         "MultiMaterial.glb": build_multi_material,
         "AlphaMaskAndBlend.glb": build_alpha_mask_and_blend,
         "DoubleSided.glb": build_double_sided,
-        "LitRoom.glb": build_lit_room,
     }
 
     for filename, build_fn in generators.items():

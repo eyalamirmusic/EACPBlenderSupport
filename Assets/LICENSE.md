@@ -11,6 +11,10 @@ Made in Blender for this repository:
   with one action, "Bend". `Tools/blender/make_two_bone_rig.py` builds the
   `.blend` and `Tools/blender/rebuild_assets.py` exports the `.glb` (Blender
   5.3.1, recorded in the file's `asset.extras.blenderVersion`).
+- `src/LitRoom.blend` and `LitRoom.glb`: the LitScene room, with a sun, a
+  point and a spot light, an emissive panel and a camera fly-through,
+  "FlyThrough". `Tools/blender/make_lit_room.py` builds the `.blend` and
+  `Tools/blender/rebuild_assets.py` exports the `.glb` (Blender 5.3.1).
 
 ## CC0 1.0 Universal Summary
 
