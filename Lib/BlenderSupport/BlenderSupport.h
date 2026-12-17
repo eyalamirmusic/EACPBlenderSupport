@@ -10,6 +10,8 @@
 #include "Animation/SkinPalette.h"
 #include "Blender/BlendImport.h"
 #include "Blender/BlenderLocator.h"
+#include "Extraction/MaterialColours.h"
+#include "Extraction/MeshExtraction.h"
 #include "Files/AssetFiles.h"
 #include "Files/BundledAssets.h"
 #include "Import/GltfImporter.h"

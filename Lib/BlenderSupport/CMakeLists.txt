@@ -27,6 +27,8 @@ target_sources(blender-support PRIVATE
         Animation/SkinPalette.cpp
         Blender/BlendImport.cpp
         Blender/BlenderLocator.cpp
+        Extraction/MaterialColours.cpp
+        Extraction/MeshExtraction.cpp
         Files/AssetFiles.cpp
         Files/BundledAssets.cpp
         Import/GltfAnimations.cpp
