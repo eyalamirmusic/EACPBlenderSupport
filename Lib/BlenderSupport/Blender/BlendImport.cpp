@@ -49,8 +49,13 @@ struct BlendExportJob
         , blend(blendToExport)
         , script(folder.path() / "export_gltf.py")
         , output(folder.path() / (blend.stem() + ".glb"))
-        , command(blendExportCommand(
-              blender, blend, script, output, options.selectedOnly))
+        , command(blendExportCommand(blender,
+                                     blend,
+                                     script,
+                                     output,
+                                     options.selectedOnly,
+                                     options.exportSettings))
+        , meshes(options.meshes)
     {
     }
 
@@ -81,7 +86,7 @@ struct BlendExportJob
                                                 blend.fileName(),
                                                 outputTail(run.output)));
 
-        auto imported = importGltf(output);
+        auto imported = importGltf(output, meshes);
 
         if (!imported.model)
             imported.error = Strings::format(
@@ -96,6 +101,7 @@ struct BlendExportJob
     FilePath script;
     FilePath output;
     Processes::ProcessOptions command;
+    MeshProcessing meshes;
 };
 
 using JobOrError = std::variant<std::shared_ptr<BlendExportJob>, std::string>;
@@ -125,11 +131,35 @@ std::string_view exportScriptSource()
     return Generated::exportScript;
 }
 
+Vector<std::string> exportScriptArguments(const BlendExportSettings& settings)
+{
+    auto defaults = BlendExportSettings {};
+    auto arguments = Vector<std::string> {};
+
+    if (!settings.tangents)
+        arguments.add("--no-tangents");
+    if (!settings.textureCoordinates)
+        arguments.add("--no-uvs");
+    if (!settings.vertexColours)
+        arguments.add("--no-vertex-colours");
+    if (settings.quantize)
+        arguments.add("--quantize");
+    if (settings.quantize && settings.positionBits != defaults.positionBits)
+        arguments.add({"--position-bits", std::to_string(settings.positionBits)});
+    if (settings.quantize && settings.normalBits != defaults.normalBits)
+        arguments.add({"--normal-bits", std::to_string(settings.normalBits)});
+    if (settings.meshopt)
+        arguments.add("--meshopt");
+
+    return arguments;
+}
+
 Processes::ProcessOptions blendExportCommand(const FilePath& blender,
                                              const FilePath& blend,
                                              const FilePath& script,
                                              const FilePath& output,
-                                             bool selectedOnly)
+                                             bool selectedOnly,
+                                             const BlendExportSettings& settings)
 {
     auto command = Processes::ProcessOptions {};
     command.executable = blender.str();
@@ -145,6 +175,9 @@ Processes::ProcessOptions blendExportCommand(const FilePath& blender,
 
     if (selectedOnly)
         command.arguments.add("--selected-only");
+
+    for (auto& argument: exportScriptArguments(settings))
+        command.arguments.add(argument);
 
     command.mergeErrorOutput = true;
     command.noWindow = true;

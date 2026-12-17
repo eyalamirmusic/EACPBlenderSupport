@@ -24,7 +24,7 @@ from pathlib import Path
 
 import bpy
 from bpy.app.handlers import persistent
-from bpy.props import BoolProperty, PointerProperty, StringProperty
+from bpy.props import BoolProperty, IntProperty, PointerProperty, StringProperty
 
 bl_info = {
     "name": "eacp Live Link",
@@ -111,9 +111,23 @@ def live_export(scene) -> Path:
     partial = staging / name
     target = folder / name
 
-    export_module().export_glb(partial, settings.selected_only)
+    module = export_module()
+    module.export_glb(
+        partial, settings.selected_only, compact=compact_export(module, settings)
+    )
     os.replace(partial, target)
     return target
+
+
+def compact_export(module, settings):
+    return module.CompactExport(
+        tangents=settings.tangents,
+        texture_coordinates=settings.texture_coordinates,
+        vertex_colours=settings.vertex_colours,
+        quantize=settings.quantize,
+        position_bits=settings.position_bits,
+        meshopt=settings.meshopt,
+    )
 
 
 class EACP_LiveLinkSettings(bpy.types.PropertyGroup):
@@ -131,6 +145,34 @@ class EACP_LiveLinkSettings(bpy.types.PropertyGroup):
     selected_only: BoolProperty(
         name="Selected Only",
         description="Export only the selected objects",
+        default=False,
+    )
+    tangents: BoolProperty(
+        name="Tangents",
+        description="Export tangents (the Viewer generates them for normal maps if not)",
+        default=True,
+    )
+    texture_coordinates: BoolProperty(
+        name="UVs", description="Export texture coordinates", default=True
+    )
+    vertex_colours: BoolProperty(
+        name="Vertex Colours", description="Export vertex colours", default=True
+    )
+    quantize: BoolProperty(
+        name="Quantize",
+        description="Store vertex attributes as integers (KHR_mesh_quantization)",
+        default=False,
+    )
+    position_bits: IntProperty(
+        name="Position Bits",
+        description="Bits per quantised position component",
+        default=16,
+        min=8,
+        max=16,
+    )
+    meshopt: BoolProperty(
+        name="Meshopt",
+        description="Compress mesh data (EXT_meshopt_compression, Blender 5)",
         default=False,
     )
     status: StringProperty(name="Status", default="")
@@ -195,6 +237,17 @@ class EACP_PT_LiveLink(bpy.types.Panel):
 
         layout.prop(settings, "export_on_save")
         layout.prop(settings, "selected_only")
+
+        attributes = layout.column(heading="Export")
+        attributes.prop(settings, "tangents")
+        attributes.prop(settings, "texture_coordinates")
+        attributes.prop(settings, "vertex_colours")
+        attributes.prop(settings, "quantize")
+        bits = attributes.row()
+        bits.active = settings.quantize
+        bits.prop(settings, "position_bits")
+        attributes.prop(settings, "meshopt")
+
         layout.operator(EACP_OT_LiveLinkExport.bl_idname, icon="EXPORT")
 
         if settings.status:

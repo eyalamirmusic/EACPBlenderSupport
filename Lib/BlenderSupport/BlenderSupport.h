@@ -16,6 +16,7 @@
 #include "Files/AssetFiles.h"
 #include "Files/AssetProvenance.h"
 #include "Files/BundledAssets.h"
+#include "Geometry/MeshProcessing.h"
 #include "Import/GltfImporter.h"
 #include "Import/ModelImporter.h"
 #include "Import/ObjImporter.h"

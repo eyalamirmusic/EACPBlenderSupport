@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Geometry/MeshProcessing.h"
 #include "../Model/Model.h"
 
 #include <optional>
@@ -12,7 +13,8 @@ struct ImportResult
     std::string error;
 };
 
-ImportResult importGltf(const FilePath& file);
+ImportResult importGltf(const FilePath& file, const MeshProcessing& processing = {});
 ImportResult importGltf(Span<const std::uint8_t> bytes,
-                        const FilePath& directory = {});
+                        const FilePath& directory = {},
+                        const MeshProcessing& processing = {});
 } // namespace BlenderSupport

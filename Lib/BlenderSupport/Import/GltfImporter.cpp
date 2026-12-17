@@ -121,15 +121,17 @@ ImportResult failure(std::string error)
 }
 } // namespace
 
-ImportResult importGltf(const FilePath& file)
+ImportResult importGltf(const FilePath& file, const MeshProcessing& processing)
 {
     auto input = MemoryMappedFile(file);
     if (!input.isValid())
         return failure("Cannot open glTF file");
-    return importGltf(input.bytes(), file.parentDirectory());
+    return importGltf(input.bytes(), file.parentDirectory(), processing);
 }
 
-ImportResult importGltf(Span<const std::uint8_t> bytes, const FilePath& directory)
+ImportResult importGltf(Span<const std::uint8_t> bytes,
+                        const FilePath& directory,
+                        const MeshProcessing& processing)
 {
     auto options = cgltf_options {};
     auto owner = makeOwned<Detail::OwnedResource<cgltf_data, cgltf_free>>();
@@ -187,10 +189,12 @@ ImportResult importGltf(Span<const std::uint8_t> bytes, const FilePath& director
         return failure(error);
     if (auto error = Detail::importAnimations(data, model); !error.empty())
         return failure(error);
+    Detail::foldDequantizingNodes(model);
     if (auto error = Detail::importLevelsOfDetail(data, model); !error.empty())
         return failure(error);
     separateCollisionVolumes(model);
     model.bounds = sceneBounds(model);
+    processMeshes(model, processing);
     return {std::move(model), {}};
 }
 } // namespace BlenderSupport

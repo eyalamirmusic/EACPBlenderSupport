@@ -24,6 +24,14 @@ Made in Blender for this repository:
   marker empties and a `Collision` collection of collision-only objects.
   `Tools/blender/make_game_markers.py` builds the `.blend` and
   `Tools/blender/rebuild_assets.py` exports the `.glb` (Blender 5.3.1).
+- `src/ShadingSampler.blend` and `ShadingSampler.glb`: a flat-shaded cube, a
+  smooth sphere, a cylinder smoothed by angle and a torus with a ring of
+  sharp edges. `Tools/blender/make_shading_sampler.py` builds the `.blend`.
+- `ShadingSampler-Quantized.glb`, `-Compact.glb`, `-Bare.glb`,
+  `-Meshopt.glb`, `TwoBoneRig-Compact.glb` and `LitRoom-Compact.glb`: the
+  same scenes exported with `export_gltf.py`'s compact options
+  (`COMPACT_VARIANTS` in `Tools/blender/rebuild_assets.py`), for the
+  importer's round-trip tests (Blender 5.3.1).
 
 ## CC0 1.0 Universal Summary
 

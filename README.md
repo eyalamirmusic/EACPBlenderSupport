@@ -91,6 +91,88 @@ as the hierarchy is composed, parents first, so its children follow it. The
 renderer's `PoseDeformation` and `AnimatedModel` are built on the same
 `EvaluatedPose`, and `AnimatedModel::showPose` draws one.
 
+## Compact exports
+
+`Tools/blender/export_gltf.py` writes the full float32 export by default:
+positions, normals, tangents, every UV set and vertex colour. Its options
+make the `.glb` smaller for the web and phones:
+
+| Option | What it does |
+| --- | --- |
+| `--no-tangents`, `--no-uvs`, `--no-vertex-colours` | Leave the attribute out (the importer still generates tangents for a normal-mapped material) |
+| `--quantize` | `KHR_mesh_quantization`: integer positions on a grid per mesh (`--position-bits`, 8 to 16, default 16), 8-bit normals and tangents (`--normal-bits 16` for more), 16-bit UVs and colours that lie within 0 to 1 |
+| `--meshopt` | `EXT_meshopt_compression`, through the meshoptimizer Blender 5 ships. With `--quantize`, the script packs the quantised data itself (octahedral filter for normals and tangents); alone, Blender's exporter packs the floats (exponential filter, 12 bits of mantissa) |
+
+Quantised positions need a dequantising transform, so the node showing a
+quantised mesh gets a child node, named `<parent>.quantized`, that holds the
+mesh with that translation and uniform scale; the parent keeps its name,
+extras and animation. A mesh that is skinned, has morph targets, is a
+collision object, is in an `MSFT_lod` chain, or is shown by an
+`EXT_mesh_gpu_instancing` node keeps float
+positions (its normals, UVs and so on are still quantised), since its node's
+transform cannot carry the scale. Everything else (materials, images,
+animation, extras) is copied unchanged.
+
+From C++, `BlendImportOptions::exportSettings` (`BlendExportSettings`) passes
+the same options to the export `importBlend` runs, and the
+`eacp_live_link` add-on has them in its panel.
+
+Sizes for the "Cows In Love" barn (13,766 triangles, 28,830 vertices, in
+seven materials, flat shaded, no UVs):
+
+| Export | Bytes | gzip -9 |
+| --- | ---: | ---: |
+| The game's own blob (int16 positions, int8 face normals, u16 indices) | 338,338 | 153,369 |
+| Full float32 | 780,484 | 143,321 |
+| `--meshopt` | 273,860 | 53,524 |
+| `--quantize` | 435,744 | 111,313 |
+| `--quantize --meshopt` | 186,568 | 35,477 |
+| `--quantize --position-bits 14 --meshopt` | 180,568 | 32,601 |
+| gltfpack `-c`, for reference | 155,540 | 42,671 |
+
+At the default 16 bits a position lands within half a step of 1/32767 of
+the mesh's largest extent: about a third of a millimetre on the 22 m barn,
+as fine as the game's own blob.
+
+eacp's importer folds the dequantising child back into its parent
+(`eacpDequantizesParentMesh` in the child's extras), baking the scale into
+the decoded float positions, so the loaded model has the same nodes as the
+float export: names, extras, markers and `findMarker` see the parent with
+its mesh. The meshes of collision objects (a `collision` property, or the
+`Collision` collection) go through untouched, neither quantised nor
+compressed, so their volumes are bit for bit those of the float export.
+
+## Normals
+
+Blender's glTF exporter writes the corner normals Blender shades with, so a
+flat-shaded face, a sharp edge, custom normals and the Smooth by Angle
+modifier (applied with the other modifiers) come out as they look in
+Blender: smooth where the artist smoothed, split where not.
+`Assets/ShadingSampler.glb` (`Tools/blender/make_shading_sampler.py`) checks
+each.
+
+To change them at import, pass a `MeshProcessing` to `importGltf` (or set
+`BlendImportOptions::meshes`):
+
+```cpp
+auto processing = BlenderSupport::MeshProcessing {};
+processing.normals = BlenderSupport::NormalShading::SmoothByAngle; // or Flat
+processing.smoothingAngleDegrees = 30.f;
+processing.weldVertices = true;
+
+auto result = BlenderSupport::importGltf("Prop.glb", processing);
+```
+
+`Flat` gives each triangle its face normal; `SmoothByAngle` averages, at each
+corner, the faces meeting at its position whose normals are within the angle
+of its own face's. Tangents a primitive had are generated again for the new
+normals. `weldVertices` then merges vertices whose position, normal, tangent,
+UVs, colour, skin and morph deltas all match within `weldTolerances`. The
+same steps are free functions for a single `Primitive`
+(`weldMatchingVertices`, `replaceNormalsWithFaceNormals`,
+`replaceNormalsWithSmoothNormalsByAngle`), and `processMeshes` runs them over a
+`Model`.
+
 ## glTF extensions
 
 | Extension | Support |

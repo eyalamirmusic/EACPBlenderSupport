@@ -3,7 +3,9 @@
 
 First runs each source builder (a script that makes Assets/src/<Name>.blend)
 whose .blend is missing, or all of them with --regenerate, then exports every
-Assets/src/*.blend to Assets/<Name>.glb through export_gltf.py.
+Assets/src/*.blend to Assets/<Name>.glb through export_gltf.py, and the
+COMPACT_VARIANTS (quantised, meshopt compressed, attributes left out) beside
+them.
 """
 
 import argparse
@@ -22,6 +24,24 @@ SOURCE_BUILDERS = {
     "LitRoom": "make_lit_room.py",
     "LevelsOfDetail": "make_levels_of_detail.py",
     "GameMarkers": "make_game_markers.py",
+    "ShadingSampler": "make_shading_sampler.py",
+}
+
+# Assets/<variant>.glb: Assets/src/<source>.blend exported with these
+# export_gltf.py options, for the loader's round-trip tests against the full
+# export.
+COMPACT_VARIANTS = {
+    "ShadingSampler-Quantized": ("ShadingSampler", ["--quantize"]),
+    "ShadingSampler-Compact": ("ShadingSampler", ["--quantize", "--meshopt"]),
+    "ShadingSampler-Bare": (
+        "ShadingSampler",
+        ["--no-tangents", "--no-uvs", "--no-vertex-colours", "--quantize", "--meshopt"],
+    ),
+    "ShadingSampler-Meshopt": ("ShadingSampler", ["--meshopt"]),
+    "TwoBoneRig-Compact": ("TwoBoneRig", ["--quantize", "--meshopt"]),
+    "LitRoom-Compact": ("LitRoom", ["--quantize", "--meshopt"]),
+    "LevelsOfDetail-Compact": ("LevelsOfDetail", ["--quantize", "--meshopt"]),
+    "GameMarkers-Compact": ("GameMarkers", ["--quantize", "--meshopt"]),
 }
 
 
@@ -110,7 +130,9 @@ def build_sources(blender_bin: Path, src_dir: Path, regenerate: bool) -> None:
         )
 
 
-def export_blend(blender_bin: Path, blend_path: Path, out_path: Path) -> None:
+def export_blend(
+    blender_bin: Path, blend_path: Path, out_path: Path, options: list[str] = ()
+) -> None:
     export_script = Path(__file__).resolve().with_name("export_gltf.py")
     print(f"Exporting {blend_path.name} -> {out_path}")
     subprocess.run(
@@ -125,9 +147,18 @@ def export_blend(blender_bin: Path, blend_path: Path, out_path: Path) -> None:
             str(export_script),
             "--",
             str(out_path),
+            *options,
         ],
         check=True,
     )
+
+
+def export_compact_variants(blender_bin: Path, src_dir: Path, out_dir: Path) -> None:
+    for variant, (source, options) in COMPACT_VARIANTS.items():
+        blend_path = src_dir / f"{source}.blend"
+
+        if blend_path.is_file():
+            export_blend(blender_bin, blend_path, out_dir / f"{variant}.glb", options)
 
 
 def main(argv: list[str]) -> int:
@@ -153,6 +184,7 @@ def main(argv: list[str]) -> int:
     for blend_path in blend_files:
         export_blend(blender_bin, blend_path, args.out_dir / f"{blend_path.stem}.glb")
 
+    export_compact_variants(blender_bin, args.src_dir, args.out_dir)
     return 0
 
 
