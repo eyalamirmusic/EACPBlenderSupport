@@ -220,7 +220,8 @@ or Khronos PBR Neutral, plus exposure).
   packed in when the file shares an ORM texture), normal, emissive, occlusion = up to 5.
   IBL: irradiance as 9 SH coefficients in uniforms, prefiltered specular cube, BRDF
   LUT = 2. The rest go to shadow maps (cascades as one `Texture2DArray` depth, point
-  lights as cubes).
+  lights as cubes). All 16 are used (§11 Phase 8), so the scene copy transmission
+  reads is a storage buffer, not a texture.
 - **IBL:** load `.hdr` equirect → `RGBA16Float` cube via a render-to-cube-face pass or
   compute (`setOutputTextureAsArray`), prefilter specular per mip level by GGX importance
   sampling (`ColorTarget::level`), project SH on CPU from a small cube readback or
@@ -619,7 +620,7 @@ stack) and read assets and goldens from the host's disk.
 
 ### Phase 8: extensions and polish (pick by need)
 - [x] KHR_materials_emissive_strength / clearcoat / transmission / ior / specular / unlit
-  (real scene-colour transmission is a follow-up, §13 Q6)
+  (real scene-colour transmission done on branch `phase8-transmission`, §13 Q6)
 - [x] KHR_mesh_quantization, EXT_meshopt_compression. Draco / WebP / KTX2 by demand
 - [x] Instanced draws for repeated meshes (EXT_mesh_gpu_instancing)
 - [x] Precompiled shader sets (D3D12 override variants still compile at
@@ -673,10 +674,9 @@ IORTestGrid, Specular, Transmission, Unlit) were generated and reviewed against
 Vulkan (no visible differences) and are committed in `Tests/Goldens/metal/`
 and `d3d12/`; with them `ExtensionGolden` passes 7/7 on Metal and D3D12.
 Implemented: emissive_strength, unlit, ior, specular, clearcoat, transmission and volume.
-Transmission is an approximation that samples the prefiltered environment cube,
-not a copy of the scene colour, so glass shows the environment but not the
-objects behind it, and lights in front of it transmit nothing (unlike
-glTF-Sample-Viewer). Volume thickness ignores the model's scale. Texture slots:
+Transmission samples a copy of the opaque scene (see *Real transmission*
+below); lights in front of glass still transmit nothing (unlike
+glTF-Sample-Viewer). Texture slots:
 0–4 samplers, 5–9 material maps, 10 specular cube, 11 BRDF LUT, 12–14 shadow
 maps, 15 one per-material texture array holding every extension map, resampled
 to one size (≤ 2048), always linear/repeat. 8 new CC0/CC-BY Khronos samples
@@ -684,7 +684,7 @@ to one size (≤ 2048), always linear/repeat. 8 new CC0/CC-BY Khronos samples
 goldens for ClearCoat, Specular, Transmission, IORTestGrid, Attenuation,
 EmissiveStrength and Unlit, now with Metal and D3D12 ones too. Remaining:
 maybe frame ClearCoatTest tighter, MaterialShowcase
-additions and README; real transmission follows (§13 Q6). FXC warned X3571 ("pow(f, e) will
+additions and README. FXC warned X3571 ("pow(f, e) will
 not work for negative f") 6 times in `PbrShader` on D3D12, which would fail a
 Windows build with `EACP_SHADER_WARNINGS_AS_ERRORS=1`. Fixed on branch
 `fix-fxc-pow-warnings` (merged into main):
@@ -709,6 +709,45 @@ blobs, a variant lookup in `ShaderLibrary-Windows`). The web is not precompiled
 all three boxes; goldens unchanged. Cost: the tool runs in < 2 s; Viewer grows
 562 KB on linux (SPIR-V) and 127 KB on Windows.
 
+*Real transmission (2026-12-16, branch `phase8-transmission`, uncommitted):*
+as glTF-Sample-Viewer does, `Renderer::render` splits the scene pass when any
+drawn material is transmissive (and not unlit): pass 1 draws the opaque and
+masked draws without transmission plus the sky (`DepthAction::Keep`), a
+compute pass copies the resolved HDR target into a `SceneColourPyramid`
+(`Transmission/SceneColour.*`), and pass 2 (`clear = false`,
+`DepthAction::Resume`) draws the transmissive draws, then the blended ones,
+which sample it. Models without transmission keep the single pass, unchanged.
+PbrShader has no texture slot left (0–15 all used), so the pyramid is a
+storage buffer (`sceneColour`, an `InputBuffer`) the shader filters itself
+(`SceneColourSampling.h`, 8 `readHalf4`s for a trilinear tap): a level table
+(first record, width, height per level, as floats) then every level as RGBA16F
+halves, level 0 the target scaled down by 1, 2 or 4 to at most 1024 a side, each
+next level a 2×2 mean, down to 1×1. Two kernels build it
+(`SceneColourBaseKernel`, `SceneColourReduceKernel`, one dispatch per level,
+in the shader set). The fragment projects the point where the view ray leaves
+the volume (`refract` × thickness × node scale; zero when thin-walled) through
+`viewProjection` and reads level `log2(level-0 width) + 10 (r − 1)`, r the
+ior-adjusted roughness, which matches Sample-Viewer's lod `10 r` in its
+1024-texel framebuffer. Without a copy (the public `drawScene` into a caller's
+pass, or the copy failing) `sceneColourInfo.x` is 0 and the old environment
+sample stays as the fallback. Volume thickness and attenuation path now
+include the node's scale (`length` of the model matrix columns), as
+Sample-Viewer does (the AttenuationTest "Node Scale" row now matches its
+column). `SceneDraws` reports `transmissiveDraws` and `sceneColourCopied`.
+Cost, only for models with transmission: one more render pass (depth stored
+and reloaded) and one compute pass of about 10 small dispatches; memory
+~0.8 MB at 320×240, ~5.5 MB at 1080p (960×540 base) and the same at 4K.
+Tests: `SceneColourLayout/*` (3, no device), `Transmission/*` (4: a red sphere
+behind glass shows through, the copy is made only for transmissive draws, rough
+glass blurs it, thickness follows node scale), and
+`PrecompiledShaders/sceneColourKernelsArePrecompiled`. Goldens changed on
+purpose on all three backends: TransmissionTest, IORTestGrid (spheres now show
+the refracted checkerboard) and AttenuationTest; the other 10 per backend are
+unchanged. Render suite 107/107 on studio, linux and win-desktop; ctest 51/51
+on each (`Viewer.liveLinkBlender` skipped); web ctest 63/63 on studio; all
+apps' `--check` pass on all three (win with `EACP_SHADER_WARNINGS_AS_ERRORS=1`,
+no shader warnings).
+
 ### Housekeeping and loose ends
 - Blender 5.3.1 is on the MacBook only (§13 Q4); the build boxes skip the
   real-Blender tests unless `BLENDER_SUPPORT_BLENDER` points at a copy.
@@ -732,9 +771,9 @@ all three boxes; goldens unchanged. Cost: the tool runs in < 2 s; Viewer grows
 1. D3D12 override-variant precompilation (eacp change).
 2. Remaining materials work: ClearCoatTest framing, MaterialShowcase
    additions, README.
-3. Real transmission: render the opaque scene into a copy first so glass shows
-   the objects behind it, as glTF-Sample-Viewer does, replacing the
-   environment-only approximation (§13 Q6).
+3. Real transmission: done on `phase8-transmission` (above); review and merge.
+   Left: lights in front of glass transmitting (Sample-Viewer's mirrored
+   punctual term), instance scale in the volume thickness.
 4. Browser-visual checks against the desktop goldens, Firefox, Safari.
 5. Mobile support, iOS and Android (§13 Q2), once the machines for it are
    provided.
@@ -805,9 +844,9 @@ all three boxes; goldens unchanged. Cost: the tool runs in < 2 s; Viewer grows
 6. **Scope of PBR extensions:** which KHR_materials_* matter for your Blender content
    (transmission/glass, clearcoat, emissive strength)?
    *Decided (2026-12-16):* the implemented set (emissive_strength, unlit, ior,
-   specular, clearcoat, transmission, volume) stays. Next is real transmission: render
-   the opaque scene into a copy first so glass shows the objects behind it, as
-   glTF-Sample-Viewer does, replacing the environment-only approximation. Other
+   specular, clearcoat, transmission, volume) stays. Real transmission (glass
+   shows the opaque scene behind it through a mip-filtered copy, as
+   glTF-Sample-Viewer does) is done on `phase8-transmission` (§11 Phase 8). Other
    extensions (sheen, iridescence, anisotropy, dispersion) only on demand.
 7. **Library shape:** should the renderer be reusable by other eacp apps (PhysicsGame,
    LSEngine), i.e. a stable public API and maybe its own repo later, or is it demo-grade
