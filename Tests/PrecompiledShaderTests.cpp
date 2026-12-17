@@ -18,6 +18,11 @@ using namespace eacp::GPU;
 
 namespace
 {
+bool hasDevice()
+{
+    return Device::shared().isValid();
+}
+
 struct PreparedShader
 {
     bool precompiled = false;
@@ -97,6 +102,9 @@ OverrideValues everyCasterFeature()
 
 auto tEveryShader = test("PrecompiledShaders/everyRendererShaderIsPrecompiled") = []
 {
+    if (!hasDevice())
+        return;
+
     check(isPreparedPrecompiled<PbrShader>());
     check(isPreparedPrecompiled<ShadowCasterShader>());
     check(isPreparedPrecompiled<TonemapShader>());
@@ -118,12 +126,18 @@ bool isKernelPrecompiled()
 
 auto tKernels = test("PrecompiledShaders/sceneColourKernelsArePrecompiled") = []
 {
+    if (!hasDevice())
+        return;
+
     check(isKernelPrecompiled<SceneColourBaseKernel>());
     check(isKernelPrecompiled<SceneColourReduceKernel>());
 };
 
 auto tPbrVariants = test("PrecompiledShaders/pbrVariantsSpecialiseOneBlob") = []
 {
+    if (!hasDevice())
+        return;
+
     for (const auto& features: {texturedLitFeatures(),
                                 animatedInstancedFeatures(),
                                 materialExtensionFeatures(),
@@ -138,6 +152,9 @@ auto tPbrVariants = test("PrecompiledShaders/pbrVariantsSpecialiseOneBlob") = []
 auto tCasterVariants =
     test("PrecompiledShaders/shadowCasterVariantsSpecialiseOneBlob") = []
 {
+    if (!hasDevice())
+        return;
+
     auto prepared = prepareShader<ShadowCasterShader>(everyCasterFeature());
     check(prepared.precompiled);
     check(prepared.valid);
@@ -167,6 +184,9 @@ int countPrecompiledVariants(const eacp::Vector<Features>& variants)
 auto tListedVariants =
     test("PrecompiledShaders/everyListedVariantLoadsWithoutCompiling") = []
 {
+    if (!hasDevice())
+        return;
+
     const auto pbr = precompiledPbrVariants();
     const auto casters = precompiledShadowCasterVariants();
 

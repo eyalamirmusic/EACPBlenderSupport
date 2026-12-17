@@ -14,6 +14,9 @@ using Comparison = BlenderSupport::Render::ImageComparison;
 using BlenderSupport::Render::backendFamily;
 using BlenderSupport::Render::compareImages;
 using BlenderSupport::Render::differenceImage;
+using BlenderSupport::Render::drawsOnSoftwareRasteriser;
+using BlenderSupport::Render::isSoftwareRasteriser;
+using BlenderSupport::Render::toleranceOnThisDevice;
 using BlenderSupport::Render::updatingGoldens;
 
 const BlenderSupport::Render::GoldenStore& goldenStore();

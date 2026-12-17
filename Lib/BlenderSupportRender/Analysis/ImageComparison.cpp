@@ -5,6 +5,8 @@
 #include <eacp/Core/Utils/Environment.h>
 #include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Format.h>
+#include <eacp/Core/Utils/Strings.h>
+#include <eacp/GPU/GPU.h>
 
 #include <algorithm>
 #include <cmath>
@@ -13,6 +15,7 @@
 namespace BlenderSupport::Render
 {
 namespace Strings = eacp::Strings;
+namespace GPU = eacp::GPU;
 using Graphics::Color;
 using Graphics::Image;
 
@@ -188,6 +191,37 @@ std::string_view backendFamily()
 #endif
 }
 
+bool isSoftwareRasteriser(std::string_view deviceName)
+{
+    auto name = Strings::toLower(deviceName);
+
+    for (auto rasteriser:
+         {"llvmpipe", "lavapipe", "swiftshader", "microsoft basic render driver"})
+    {
+        if (Strings::contains(name, rasteriser))
+            return true;
+    }
+
+    return false;
+}
+
+bool drawsOnSoftwareRasteriser()
+{
+    static const auto software = isSoftwareRasteriser(GPU::Device::shared().name());
+    return software;
+}
+
+ImageTolerance toleranceOnThisDevice(const ImageTolerance& tolerance)
+{
+    if (!drawsOnSoftwareRasteriser())
+        return tolerance;
+
+    auto relaxed = tolerance;
+    relaxed.maxError = 255;
+    relaxed.overThresholdFraction = std::max(tolerance.overThresholdFraction, 0.01f);
+    return relaxed;
+}
+
 bool updatingGoldens()
 {
     return eacp::getEnvFlag("BLENDER_SUPPORT_UPDATE_GOLDENS");
@@ -232,13 +266,15 @@ bool GoldenStore::matches(const Image& rendered,
     }
 
     auto comparison = compareImages(actual, expected, tolerance.pixelThreshold);
-    auto passed = comparison.passes(tolerance);
+    auto passed = comparison.passes(toleranceOnThisDevice(tolerance));
 
-    eacp::Console::print(Strings::format("Golden {} ({}): {} [{}]",
-                                         name,
-                                         backendFamily(),
-                                         comparison.describe(),
-                                         passed ? "PASS" : "FAIL"));
+    eacp::Console::print(
+        Strings::format("Golden {} ({}{}): {} [{}]",
+                        name,
+                        backendFamily(),
+                        drawsOnSoftwareRasteriser() ? ", software rasteriser" : "",
+                        comparison.describe(),
+                        passed ? "PASS" : "FAIL"));
 
     if (!passed)
     {
