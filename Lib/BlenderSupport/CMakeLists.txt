@@ -33,6 +33,7 @@ target_sources(blender-support PRIVATE
         Extraction/MaterialColours.cpp
         Extraction/MeshExtraction.cpp
         Files/AssetFiles.cpp
+        Files/AssetProvenance.cpp
         Files/BundledAssets.cpp
         Import/GltfAnimations.cpp
         Import/GltfImporter.cpp
@@ -105,5 +106,7 @@ eacp_enable_unity_build(blender-support)
 set_source_files_properties(Import/ImageDecode.cpp Lighting/HdrImage.cpp
         PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 
-# blender_bundle_assets, for this project's apps and any that add the library.
+# blender_bundle_assets and blender_export_assets, for this project's apps and
+# any that add the library.
 include("${PROJECT_SOURCE_DIR}/CMake/BundleAssets.cmake")
+include("${PROJECT_SOURCE_DIR}/CMake/BlenderExport.cmake")

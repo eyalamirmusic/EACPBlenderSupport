@@ -14,6 +14,7 @@
 #include "Extraction/MaterialColours.h"
 #include "Extraction/MeshExtraction.h"
 #include "Files/AssetFiles.h"
+#include "Files/AssetProvenance.h"
 #include "Files/BundledAssets.h"
 #include "Import/GltfImporter.h"
 #include "Import/ModelImporter.h"

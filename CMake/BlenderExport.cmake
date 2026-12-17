@@ -1,0 +1,327 @@
+# blender_export_assets(<target>
+#         SOURCES <file>...
+#         [DIRECTORY <dir>]
+#         [OUTPUT_DIR <dir>]
+#         [DEPENDS <file>...]
+#         [OPTIONS <argument>...]
+#         [EMBED]
+#         [FRESHNESS_TEST]
+#         [OUTPUT_VARIABLE <var>])
+#
+# Exports each source to <name>.glb at build time through a headless Blender
+# and Tools/blender/export_gltf.py, where Blender is found, and otherwise uses
+# the committed <name>.glb in OUTPUT_DIR, so a build never needs Blender. A
+# source is a .blend, or a .py generator script that builds its scene with
+# bpy in Blender's empty scene (any arguments after `--` are the exporter's).
+#
+# Relative SOURCES and DEPENDS are found in DIRECTORY, else the calling
+# directory. DEPENDS are other files an export reads (modules a generator
+# imports, textures a .blend links); OPTIONS go to export_gltf.py
+# (--selected-only). The export runs again only when a source, a dependency,
+# the export script or the options change, and Blender runs only when neither
+# the build tree's .glb nor the committed one records what an export would
+# record now (asset.extras.eacpProvenance); the build tree's copy is then
+# written back over the committed one, ready to commit.
+#
+# EMBED embeds the .glb files in <target> on every platform, read back with
+# BlenderSupport::bundledAssetFile(<name>.glb). FRESHNESS_TEST registers
+# blender_add_asset_freshness_test for each committed .glb. OUTPUT_VARIABLE
+# receives the paths of the .glb files the build uses.
+#
+# Blender is BLENDER_EXECUTABLE (a cache variable, else the environment
+# variable of that name or BLENDER_SUPPORT_BLENDER), else `blender` on PATH,
+# else the installers' locations. -DBLENDER_SUPPORT_EXPORT_ASSETS=OFF uses the
+# committed files even where Blender is found.
+#
+# blender_add_asset_freshness_test(NAME <test> ASSET <glb> SOURCE <file>
+#         [DEPENDS <file>...] [OPTIONS <argument>...]
+#         [CHECK_EXPORTER] [EXPORT_SCRIPT <file>])
+#
+# A test, needing no Blender, that fails when the committed ASSET does not
+# record SOURCE's hash, DEPENDS' hashes and OPTIONS. CHECK_EXPORTER also fails
+# it when the export script (EXPORT_SCRIPT, else this library's) has changed
+# since; it is off by default so that updating this library does not fail a
+# project's tests before its assets are exported again.
+
+option(BLENDER_SUPPORT_EXPORT_ASSETS
+        "Export Blender sources at build time where Blender is found" ON)
+
+function(_blender_executable_inside out_var path)
+    if (path MATCHES "\\.app/?$" AND IS_DIRECTORY "${path}")
+        set(path "${path}/Contents/MacOS/Blender")
+    endif ()
+
+    set(${out_var} "${path}" PARENT_SCOPE)
+endfunction()
+
+function(_blender_standard_locations out_var)
+    set(locations "")
+
+    if (CMAKE_HOST_APPLE)
+        foreach (applications "/Applications" "$ENV{HOME}/Applications")
+            list(APPEND locations "${applications}/Blender.app/Contents/MacOS")
+            file(GLOB versioned LIST_DIRECTORIES true "${applications}/Blender*.app")
+            list(SORT versioned COMPARE NATURAL ORDER DESCENDING)
+
+            foreach (install IN LISTS versioned)
+                list(APPEND locations "${install}/Contents/MacOS")
+            endforeach ()
+        endforeach ()
+    elseif (CMAKE_HOST_WIN32)
+        set(program_files "$ENV{ProgramFiles}")
+
+        if (program_files STREQUAL "")
+            set(program_files "C:/Program Files")
+        endif ()
+
+        file(TO_CMAKE_PATH "${program_files}" program_files)
+        file(GLOB versioned LIST_DIRECTORIES true
+                "${program_files}/Blender Foundation/Blender*")
+        list(SORT versioned COMPARE NATURAL ORDER DESCENDING)
+        list(APPEND locations ${versioned}
+                "C:/Program Files (x86)/Steam/steamapps/common/Blender")
+    else ()
+        file(GLOB versioned LIST_DIRECTORIES true "/opt/blender*")
+        list(SORT versioned COMPARE NATURAL ORDER DESCENDING)
+        list(APPEND locations /usr/bin /usr/local/bin /snap/bin
+                "$ENV{HOME}/.local/share/flatpak/exports/bin"
+                /var/lib/flatpak/exports/bin ${versioned})
+    endif ()
+
+    set(${out_var} "${locations}" PARENT_SCOPE)
+endfunction()
+
+# The Blender to export with, or empty when there is none or exporting is off.
+function(blender_find_executable out_var)
+    set(${out_var} "" PARENT_SCOPE)
+
+    if (NOT BLENDER_SUPPORT_EXPORT_ASSETS)
+        return()
+    endif ()
+
+    if (NOT BLENDER_EXECUTABLE)
+        foreach (variable BLENDER_EXECUTABLE BLENDER_SUPPORT_BLENDER)
+            if (NOT "$ENV{${variable}}" STREQUAL "")
+                _blender_executable_inside(named "$ENV{${variable}}")
+                set(BLENDER_EXECUTABLE "${named}" CACHE FILEPATH
+                        "Blender, for exporting assets at build time" FORCE)
+                break()
+            endif ()
+        endforeach ()
+    endif ()
+
+    if (NOT BLENDER_EXECUTABLE)
+        _blender_standard_locations(locations)
+        find_program(BLENDER_EXECUTABLE
+                NAMES blender Blender org.blender.Blender
+                PATHS ${locations}
+                NO_CMAKE_FIND_ROOT_PATH
+                DOC "Blender, for exporting assets at build time")
+    endif ()
+
+    _blender_executable_inside(blender "${BLENDER_EXECUTABLE}")
+
+    get_property(reported GLOBAL PROPERTY _BLENDER_EXPORT_REPORTED)
+
+    if (blender AND EXISTS "${blender}" AND NOT IS_DIRECTORY "${blender}")
+        if (NOT reported)
+            message(STATUS "Exporting Blender assets with ${blender}")
+        endif ()
+
+        set(${out_var} "${blender}" PARENT_SCOPE)
+    elseif (NOT reported)
+        message(STATUS "Blender not found: using the committed Blender exports")
+    endif ()
+
+    set_property(GLOBAL PROPERTY _BLENDER_EXPORT_REPORTED TRUE)
+endfunction()
+
+function(_blender_write_recipe file)
+    set(content "")
+
+    foreach (variable IN LISTS ARGN)
+        string(APPEND content "set(${variable} [==[${${variable}}]==])\n")
+    endforeach ()
+
+    file(CONFIGURE OUTPUT "${file}" CONTENT "${content}" @ONLY)
+endfunction()
+
+function(blender_add_asset_freshness_test)
+    cmake_parse_arguments(PARSE_ARGV 0 ARG "CHECK_EXPORTER"
+            "NAME;ASSET;SOURCE;EXPORT_SCRIPT" "DEPENDS;OPTIONS")
+
+    if (NOT ARG_NAME OR NOT ARG_ASSET OR NOT ARG_SOURCE)
+        message(FATAL_ERROR
+                "blender_add_asset_freshness_test needs NAME, ASSET and SOURCE")
+    endif ()
+
+    set(tools "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/BlenderExport")
+    set(ASSET "${ARG_ASSET}")
+    set(ASSET_SOURCE "${ARG_SOURCE}")
+    set(ASSET_DEPENDS "")
+    set(ASSET_OPTIONS "${ARG_OPTIONS}")
+    set(EXPORT_SCRIPT "")
+
+    cmake_path(ABSOLUTE_PATH ASSET NORMALIZE)
+    cmake_path(ABSOLUTE_PATH ASSET_SOURCE NORMALIZE)
+
+    foreach (dependency IN LISTS ARG_DEPENDS)
+        cmake_path(ABSOLUTE_PATH dependency NORMALIZE)
+        list(APPEND ASSET_DEPENDS "${dependency}")
+    endforeach ()
+
+    if (ARG_CHECK_EXPORTER)
+        set(EXPORT_SCRIPT "${ARG_EXPORT_SCRIPT}")
+
+        if (NOT EXPORT_SCRIPT)
+            set(EXPORT_SCRIPT
+                    "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../Tools/blender/export_gltf.py")
+        endif ()
+
+        cmake_path(ABSOLUTE_PATH EXPORT_SCRIPT NORMALIZE)
+    endif ()
+
+    string(MAKE_C_IDENTIFIER "${ARG_NAME}" recipe_name)
+    set(recipe "${CMAKE_CURRENT_BINARY_DIR}/BlenderFreshness/${recipe_name}.cmake")
+    _blender_write_recipe("${recipe}"
+            ASSET ASSET_SOURCE ASSET_DEPENDS ASSET_OPTIONS EXPORT_SCRIPT)
+
+    add_test(NAME ${ARG_NAME}
+            COMMAND "${CMAKE_COMMAND}" "-DRECIPE=${recipe}"
+                -P "${tools}/CheckAssetFreshness.cmake")
+endfunction()
+
+function(blender_export_assets target)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "EMBED;FRESHNESS_TEST"
+            "DIRECTORY;OUTPUT_DIR;OUTPUT_VARIABLE" "SOURCES;DEPENDS;OPTIONS")
+
+    if (ARG_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "blender_export_assets(${target}): unknown arguments "
+                "${ARG_UNPARSED_ARGUMENTS}")
+    endif ()
+
+    if (NOT ARG_SOURCES)
+        message(FATAL_ERROR "blender_export_assets(${target}) needs SOURCES")
+    endif ()
+
+    if (NOT ARG_DIRECTORY)
+        set(ARG_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif ()
+
+    cmake_path(ABSOLUTE_PATH ARG_DIRECTORY NORMALIZE)
+
+    if (ARG_OUTPUT_DIR)
+        cmake_path(ABSOLUTE_PATH ARG_OUTPUT_DIR NORMALIZE)
+    elseif (ARG_FRESHNESS_TEST)
+        message(FATAL_ERROR
+                "blender_export_assets(${target}): FRESHNESS_TEST needs OUTPUT_DIR")
+    endif ()
+
+    set(tools "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/BlenderExport")
+    set(EXPORT_SCRIPT "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../Tools/blender/export_gltf.py")
+    cmake_path(NORMAL_PATH EXPORT_SCRIPT)
+
+    get_property(call TARGET ${target} PROPERTY _BLENDER_EXPORT_CALLS)
+
+    if (NOT call)
+        set(call 0)
+    endif ()
+
+    math(EXPR next_call "${call} + 1")
+    set_property(TARGET ${target} PROPERTY _BLENDER_EXPORT_CALLS ${next_call})
+    set(build_directory "${CMAKE_CURRENT_BINARY_DIR}/BlenderExports/${target}")
+
+    set(ASSET_DEPENDS "")
+
+    foreach (dependency IN LISTS ARG_DEPENDS)
+        cmake_path(ABSOLUTE_PATH dependency BASE_DIRECTORY "${ARG_DIRECTORY}"
+                NORMALIZE)
+        list(APPEND ASSET_DEPENDS "${dependency}")
+    endforeach ()
+
+    set(ASSET_OPTIONS "${ARG_OPTIONS}")
+    blender_find_executable(blender)
+    set(BLENDER_EXECUTABLE "${blender}")
+
+    set(glb_files "")
+    set(exported_files "")
+    set(names "")
+
+    foreach (ASSET_SOURCE IN LISTS ARG_SOURCES)
+        cmake_path(ABSOLUTE_PATH ASSET_SOURCE BASE_DIRECTORY "${ARG_DIRECTORY}"
+                NORMALIZE)
+        cmake_path(GET ASSET_SOURCE STEM LAST_ONLY stem)
+        cmake_path(GET ASSET_SOURCE EXTENSION LAST_ONLY extension)
+        string(TOLOWER "${extension}" extension)
+
+        if (NOT extension STREQUAL ".blend" AND NOT extension STREQUAL ".py")
+            message(FATAL_ERROR "blender_export_assets(${target}): ${ASSET_SOURCE} "
+                    "is neither a .blend nor a .py generator script")
+        endif ()
+
+        if (stem IN_LIST names)
+            message(FATAL_ERROR "blender_export_assets(${target}): two sources "
+                    "export to ${stem}.glb")
+        endif ()
+
+        list(APPEND names "${stem}")
+        set(ASSET_COMMITTED "")
+
+        if (ARG_OUTPUT_DIR)
+            set(ASSET_COMMITTED "${ARG_OUTPUT_DIR}/${stem}.glb")
+        endif ()
+
+        if (BLENDER_EXECUTABLE)
+            set(ASSET_OUTPUT "${build_directory}/${stem}.glb")
+            set(recipe "${build_directory}/${stem}.recipe.cmake")
+            _blender_write_recipe("${recipe}"
+                    BLENDER_EXECUTABLE ASSET_SOURCE ASSET_DEPENDS ASSET_OPTIONS
+                    EXPORT_SCRIPT ASSET_OUTPUT ASSET_COMMITTED)
+
+            add_custom_command(OUTPUT "${ASSET_OUTPUT}"
+                    COMMAND "${CMAKE_COMMAND}" "-DRECIPE=${recipe}"
+                        -P "${tools}/ExportAsset.cmake"
+                    DEPENDS "${ASSET_SOURCE}" ${ASSET_DEPENDS} "${EXPORT_SCRIPT}"
+                        "${recipe}" "${tools}/ExportAsset.cmake"
+                        "${tools}/AssetProvenance.cmake"
+                    COMMENT "Exporting ${stem}.glb with Blender"
+                    VERBATIM)
+
+            list(APPEND glb_files "${ASSET_OUTPUT}")
+            list(APPEND exported_files "${ASSET_OUTPUT}")
+        elseif (ASSET_COMMITTED AND EXISTS "${ASSET_COMMITTED}")
+            list(APPEND glb_files "${ASSET_COMMITTED}")
+        else ()
+            message(FATAL_ERROR "blender_export_assets(${target}): no Blender to "
+                    "export ${ASSET_SOURCE}, and no committed ${stem}.glb in "
+                    "OUTPUT_DIR (${ARG_OUTPUT_DIR}). Install Blender or set "
+                    "BLENDER_EXECUTABLE.")
+        endif ()
+
+        if (ARG_FRESHNESS_TEST)
+            blender_add_asset_freshness_test(
+                    NAME BlenderAssetFreshness.${target}.${stem}
+                    ASSET "${ASSET_COMMITTED}"
+                    SOURCE "${ASSET_SOURCE}"
+                    DEPENDS ${ASSET_DEPENDS}
+                    OPTIONS ${ASSET_OPTIONS})
+        endif ()
+    endforeach ()
+
+    if (exported_files)
+        set(export_target ${target}_BlenderExports${call})
+        add_custom_target(${export_target} DEPENDS ${exported_files})
+        add_dependencies(${target} ${export_target})
+    endif ()
+
+    if (ARG_EMBED)
+        res_embed_add(${target}
+                FILES ${glb_files}
+                NAMESPACE BlenderExportedAssets${call}
+                CATEGORY BlenderBundledAssets)
+    endif ()
+
+    if (ARG_OUTPUT_VARIABLE)
+        set(${ARG_OUTPUT_VARIABLE} "${glb_files}" PARENT_SCOPE)
+    endif ()
+endfunction()

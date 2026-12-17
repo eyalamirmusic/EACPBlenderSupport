@@ -60,6 +60,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Generate a Decimate level of detail per ratio, such as 0.5,0.25, "
         "for every mesh object without levels of its own.",
     )
+    parser.add_argument(
+        "--provenance-file",
+        type=Path,
+        default=None,
+        help="JSON object to record as asset.extras.eacpProvenance.",
+    )
     return parser.parse_args(script_args)
 
 
@@ -144,28 +150,23 @@ def export_scene(resolved: Path, selected_only: bool) -> None:
 def record_blender_version(glb_path: Path) -> None:
     # The exporter's defaults drift between Blender versions, so every .glb
     # says which Blender wrote it: asset.extras.blenderVersion.
-    data = glb_path.read_bytes()
-    magic, version, _ = struct.unpack_from("<4sII", data, 0)
-    json_length, json_type = struct.unpack_from("<I4s", data, 12)
-
-    if magic != b"glTF" or json_type != b"JSON":
-        raise RuntimeError(f"{glb_path} is not a binary glTF file")
-
-    document = json.loads(data[20 : 20 + json_length])
+    document, rest = read_glb_document(glb_path)
     extras = document["asset"].setdefault("extras", {})
     extras["blenderVersion"] = bpy.app.version_string
+    write_glb_document(glb_path, document, rest)
 
-    chunk = json.dumps(document, separators=(",", ":")).encode()
-    chunk += b" " * (-len(chunk) % 4)
-    rest = data[20 + json_length :]
-    total = 12 + 8 + len(chunk) + len(rest)
 
-    glb_path.write_bytes(
-        struct.pack("<4sII", magic, version, total)
-        + struct.pack("<I4s", len(chunk), b"JSON")
-        + chunk
-        + rest
-    )
+def record_provenance(glb_path: Path, provenance_path: Path) -> None:
+    # blender_export_assets (CMake/BlenderExport.cmake) hashes the source, the
+    # files it depends on and this script, and passes them here, so a stale
+    # committed .glb can be found without Blender: asset.extras.eacpProvenance.
+    provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
+    provenance["blenderVersion"] = bpy.app.version_string
+
+    document, rest = read_glb_document(glb_path)
+    extras = document["asset"].setdefault("extras", {})
+    extras["eacpProvenance"] = provenance
+    write_glb_document(glb_path, document, rest)
 
 
 def level_of(name: str) -> tuple[str, int] | None:
@@ -351,6 +352,9 @@ def link_levels_of_detail(glb_path: Path, coverages: dict[str, float]) -> None:
 def main() -> None:
     args = parse_args(sys.argv)
     export_glb(args.output, args.selected_only, args.lod_ratios)
+
+    if args.provenance_file:
+        record_provenance(args.output.resolve(), args.provenance_file)
 
 
 if __name__ == "__main__":
