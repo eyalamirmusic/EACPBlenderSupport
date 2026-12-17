@@ -4,6 +4,7 @@
 
 #include <BlenderSupport/Animation/Hierarchy.h>
 #include <BlenderSupport/Animation/SkinPalette.h>
+#include <BlenderSupport/Maths/NormalMatrix.h>
 #include <BlenderSupport/Scene/SceneTraversal.h>
 
 #include <algorithm>
@@ -494,14 +495,6 @@ void uploadMeshes(GPU::Device& device, const Model& model, GpuModel& result)
     }
 }
 
-Mat4 safeNormalMatrix(const Mat4& worldMatrix, float det)
-{
-    if (std::abs(det) < 1e-8f)
-        return Mat4 {};
-
-    return worldMatrix.inverted().transposed();
-}
-
 Vector<Mat4> restPaletteOf(const Model& model,
                            const Vector<Mat4>& restWorlds,
                            const GpuMesh& mesh,
@@ -594,7 +587,7 @@ void collectDrawInstances(GPU::Device& device, const Model& model, GpuModel& res
         instance.meshIndex = node.meshIndex;
         instance.skinIndex = node.skinIndex;
         instance.worldMatrix = nodeWorld;
-        instance.normalMatrix = safeNormalMatrix(nodeWorld, det);
+        instance.normalMatrix = normalMatrixFor(nodeWorld);
         instance.mirrored = det < 0.f;
         instance.morphWeights = defaultMorphWeights(node, mesh);
         instance.instanceBatches = batchInstances(device, node, result);
@@ -671,8 +664,7 @@ bool GpuModel::isValid() const
 
 GpuInstanceTransform GpuInstanceTransform::of(const Mat4& instanceMatrix)
 {
-    auto normal =
-        safeNormalMatrix(instanceMatrix, instanceMatrix.linearDeterminant());
+    auto normal = normalMatrixFor(instanceMatrix);
     return {instanceMatrix.column(0),
             instanceMatrix.column(1),
             instanceMatrix.column(2),

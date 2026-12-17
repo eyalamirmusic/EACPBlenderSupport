@@ -23,6 +23,7 @@ target_sources(blender-support PRIVATE
         Animation/Hierarchy.cpp
         Animation/Morph.cpp
         Animation/Pose.cpp
+        Animation/PoseEvaluation.cpp
         Animation/PosedBounds.cpp
         Animation/Sampler.cpp
         Animation/Skeleton.cpp

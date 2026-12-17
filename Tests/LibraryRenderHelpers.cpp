@@ -269,6 +269,37 @@ auto tAnimatedModel = test("AnimatedModel/playsTheStripsClips") = []
     check(still.framingBounds() == still.getGpuModel().bounds);
 };
 
+auto tShownBounds = test("AnimatedModel/boundsFollowTheShownPose") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto animated = AnimatedModel {makeSkinnedStrip()};
+    const auto& model = animated.getModel();
+    animated.getPlayer().play(0);
+    animated.update(0.5f);
+    check(animated.currentBounds() == posedBounds(model, animated.currentPose()));
+
+    auto rest = restPose(model);
+    animated.showPose(rest);
+    check(animated.currentBounds() == posedBounds(model, rest));
+
+    auto evaluator = PoseEvaluator {model};
+    auto moveRootJointAway = [](const TRS& local, const Mat4&)
+    {
+        auto moved = local;
+        moved.translation.x += 100.f;
+        return moved;
+    };
+    check(evaluator.setOverride("Joint0", moveRootJointAway));
+    animated.showPose(evaluator.evaluateRest());
+    check(animated.currentBounds().minimum.x > 90.f);
+    check(animated.currentBounds() == evaluator.getPosedBounds());
+
+    animated.refreshPose();
+    check(animated.currentBounds() == posedBounds(model, animated.currentPose()));
+};
+
 auto tRenderModelImage = test("ModelImageView/rendersAFramedModel") = []
 {
     if (!Device::shared().isValid())

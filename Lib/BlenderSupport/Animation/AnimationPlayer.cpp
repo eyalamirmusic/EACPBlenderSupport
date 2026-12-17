@@ -1,5 +1,6 @@
 #include "AnimationPlayer.h"
 
+#include "PoseEvaluation.h"
 #include "Sampler.h"
 
 #include <eacp/Core/Utils/Format.h>
@@ -161,10 +162,7 @@ float AnimationPlayer::wrapped(const ClipState& state, float time) const
 
 Pose AnimationPlayer::clipPose(const Model& model, const ClipState& state) const
 {
-    if (state.clip < 0 || state.clip >= model.animations.size())
-        return restPose(model);
-
-    return animatedPose(model, model.animations[state.clip], state.time);
+    return BlenderSupport::clipPose(model, state.clip, state.time);
 }
 
 std::string clipDisplayName(const Model& model, int clip)

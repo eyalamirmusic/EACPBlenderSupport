@@ -2,6 +2,7 @@
 
 #include "Hierarchy.h"
 #include "Morph.h"
+#include "PoseEvaluation.h"
 #include "Sampler.h"
 #include "SkinPalette.h"
 
@@ -80,12 +81,13 @@ void includeMesh(Bounds& bounds,
         }
     }
 }
-} // namespace
 
-Bounds posedBounds(const Model& model, const Pose& pose)
+template <typename WeightsOfNode>
+Bounds boundsOfScene(const Model& model,
+                     Span<const Mat4> worlds,
+                     WeightsOfNode&& weightsOfNode)
 {
     auto bounds = Bounds {};
-    auto worlds = worldMatrices(model, pose);
 
     auto includeNode = [&](int nodeIndex, const Mat4&)
     {
@@ -94,7 +96,7 @@ Bounds posedBounds(const Model& model, const Pose& pose)
         if (node.meshIndex < 0 || node.meshIndex >= model.meshes.size())
             return;
 
-        auto weights = morphWeights(model, pose, nodeIndex);
+        auto weights = weightsOfNode(nodeIndex);
         auto palette = jointMatrices(model, node.skinIndex, worlds);
         for (const auto& instance: instanceMatrices(node))
             includeMesh(bounds,
@@ -106,6 +108,27 @@ Bounds posedBounds(const Model& model, const Pose& pose)
 
     visitSceneNodes(model, includeNode);
     return bounds;
+}
+} // namespace
+
+Bounds posedBounds(const Model& model, const Pose& pose)
+{
+    auto worlds = worldMatrices(model, pose);
+    return boundsOfScene(model,
+                         worlds,
+                         [&](int nodeIndex)
+                         { return morphWeights(model, pose, nodeIndex); });
+}
+
+Bounds posedBounds(const Model& model, const EvaluatedPose& evaluated)
+{
+    if (evaluated.getNodeCount() != model.nodes.size())
+        return {};
+
+    return boundsOfScene(model,
+                         evaluated.worldMatrices,
+                         [&](int nodeIndex)
+                         { return evaluated.morphWeightsOf(nodeIndex); });
 }
 
 Bounds animationBounds(const Model& model, int animationIndex, int sampleCount)

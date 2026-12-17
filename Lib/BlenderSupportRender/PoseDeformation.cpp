@@ -1,8 +1,6 @@
 #include "PoseDeformation.h"
 
-#include <BlenderSupport/Animation/Hierarchy.h>
-#include <BlenderSupport/Animation/Morph.h>
-#include <BlenderSupport/Animation/SkinPalette.h>
+#include <utility>
 
 namespace BlenderSupport::Render
 {
@@ -13,37 +11,28 @@ PoseDeformation::PoseDeformation(const Model& model, const Pose& pose)
 
 void PoseDeformation::update(const Model& model, const Pose& pose)
 {
-    worlds = worldMatrices(model, pose);
-    palettes.clear();
-    weights.clear();
+    evaluated = evaluatePose(model, pose);
+}
 
-    for (int i = 0; i < model.nodes.size(); ++i)
-    {
-        const auto& node = model.nodes[i];
-        auto hasMesh = node.meshIndex >= 0 && node.meshIndex < model.meshes.size();
-
-        palettes.add(hasMesh ? jointMatrices(model, node.skinIndex, worlds, i)
-                             : Vector<Mat4> {});
-        weights.add(morphWeights(model, pose, i));
-    }
+void PoseDeformation::update(EvaluatedPose evaluatedPose)
+{
+    evaluated = std::move(evaluatedPose);
 }
 
 void PoseDeformation::clear()
 {
-    worlds.clear();
-    palettes.clear();
-    weights.clear();
+    evaluated = {};
 }
 
 ModelDeformation PoseDeformation::deformation() const
 {
     auto result = ModelDeformation {};
-    result.nodeWorldMatrices = worlds;
+    result.nodeWorldMatrices = evaluated.worldMatrices;
 
-    for (const auto& palette: palettes)
+    for (const auto& palette: evaluated.skinPalettes)
         result.skinPalettes.add(Span<const Mat4> {palette});
 
-    for (const auto& nodeWeights: weights)
+    for (const auto& nodeWeights: evaluated.morphWeights)
         result.morphWeights.add(Span<const float> {nodeWeights});
 
     return result;
@@ -51,6 +40,11 @@ ModelDeformation PoseDeformation::deformation() const
 
 Span<const Mat4> PoseDeformation::nodeWorlds() const
 {
-    return worlds;
+    return evaluated.worldMatrices;
+}
+
+const EvaluatedPose& PoseDeformation::getEvaluatedPose() const
+{
+    return evaluated;
 }
 } // namespace BlenderSupport::Render
