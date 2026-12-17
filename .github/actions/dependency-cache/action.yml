@@ -1,0 +1,59 @@
+name: Dependency cache
+description: >
+  Restores the CPM source cache and the Khronos sample models SampleAssets.cmake
+  downloads, and saves them at the end of a job that missed. Packages that
+  track a branch (eacp develop, NanoTest main and those eacp adds) are brought
+  up to date after the restore, so a cached checkout is never stale.
+
+runs:
+  using: composite
+  steps:
+    # CPM_SOURCE_CACHE keeps every CPM package outside the build tree, under
+    # one directory per package and version. Windows gets the path with
+    # forward slashes, which CMake takes as it is.
+    - name: Point CPM at its source cache
+      shell: bash
+      run: |
+        dir="$RUNNER_TEMP/cpm"
+        if [ "$RUNNER_OS" = Windows ]; then dir=$(cygpath -m "$dir"); fi
+        echo "CPM_SOURCE_CACHE=$dir" >> "$GITHUB_ENV"
+
+    # One cache per job and OS, as each job's configure can fetch a different
+    # set of packages. The key changes with the CMake files that pin versions;
+    # an older entry is still a good start.
+    - name: Restore the CPM source cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: cpm-${{ runner.os }}-${{ github.job }}-${{ hashFiles('CMakeLists.txt', 'CMake/*.cmake') }}
+        restore-keys: cpm-${{ runner.os }}-${{ github.job }}-
+        path: ${{ runner.temp }}/cpm
+
+    # CPM uses a cached checkout as it is, so a package whose GIT_TAG is a
+    # branch is fetched afresh here: a shallow fetch of the branch's head,
+    # where CPM would have cloned it. One that cannot be refreshed is removed,
+    # and CPM clones it again.
+    - name: Bring branch-tracking packages up to date
+      shell: bash
+      run: |
+        shopt -s nullglob
+        for dir in "$CPM_SOURCE_CACHE"/*/*/; do
+          [ -e "$dir/.git" ] || continue
+          branch=$(git -C "$dir" symbolic-ref -q --short HEAD) || continue
+          if git -C "$dir" fetch -q --depth 1 origin "$branch" \
+              && git -C "$dir" reset -q --hard FETCH_HEAD; then
+            echo "$dir: $branch at $(git -C "$dir" rev-parse --short HEAD)"
+          else
+            echo "::warning::Could not refresh $dir, so CPM fetches it again"
+            rm -rf "$dir"
+          fi
+        done
+
+    # file(DOWNLOAD) with EXPECTED_HASH skips a file that is already there
+    # with that hash, so a restored model is not downloaded again and a
+    # changed one is.
+    - name: Restore the Khronos sample models
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: khronos-samples-${{ hashFiles('CMake/SampleAssets.cmake') }}
+        restore-keys: khronos-samples-
+        path: build/Tests/Assets

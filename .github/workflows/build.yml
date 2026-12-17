@@ -151,6 +151,9 @@ jobs:
               gh cache delete --repo "$GITHUB_REPOSITORY" "$id"
             done
 
+      - name: Restore the CPM sources and sample models
+        uses: ./.github/actions/dependency-cache
+
       # What eacp's Linux backend links or generates code with: Wayland,
       # xkbcommon, libdecor and wayland-scanner, XCB, and FreeType, HarfBuzz
       # and fontconfig. WebKitGTK and the font packages eacp's own lanes add
@@ -253,9 +256,11 @@ jobs:
 
       # The Vulkan 1.0 barrier, timestamp and submit calls a device without
       # VK_KHR_synchronization2 takes, on render passes: the combination a
-      # Mali-G71 runs.
+      # Mali-G71 runs. This and the pass below are left out of pull requests and
+      # run on main, which keeps both paths covered without lengthening a
+      # pull request's run.
       - name: Test the render suite on legacy barriers
-        if: matrix.vulkan
+        if: matrix.vulkan && github.event_name != 'pull_request'
         env:
           EACP_VK_RENDER_PASSES: '1'
           EACP_VK_LEGACY_SYNC: '1'
@@ -264,17 +269,127 @@ jobs:
       # lavapipe is a 1.3 device; this forces the render-pass path a Vulkan 1.1
       # device takes, so both paths stay covered.
       - name: Test the render suite on render passes
-        if: matrix.vulkan
+        if: matrix.vulkan && github.event_name != 'pull_request'
         env:
           EACP_VK_RENDER_PASSES: '1'
         run: build/Tests/BlenderSupportRenderTests
 
+  # The suite that runs in the simulator, built alone with Ninja and ccache:
+  # the demos and the render suite compile in the job after this one, off
+  # this lane's critical path.
   build-ios:
     name: iOS Simulator
+    runs-on: macos-latest
+    permissions:
+      contents: read
+      actions: write
+    env:
+      CCACHE_DEPEND: '1'
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up the compiler cache
+        uses: hendrikmuhs/ccache-action@f09c25b45002a07be2955cbe52e8cee55643f89d # v1.2.24
+        with:
+          key: ios-simulator
+          max-size: 1G
+          evict-old-files: job
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Prune this lane's older compiler caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: ccache-ios-simulator-
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --key "$CACHE_PREFIX" \
+            --ref refs/heads/main --sort created_at --order desc --limit 100 \
+            --json id,key \
+            --jq '.[] | select(.key | test("^" + env.CACHE_PREFIX + "[0-9]{4}-")) | .id' \
+            | tail -n +2 | while read -r id; do
+              gh cache delete --repo "$GITHUB_REPOSITORY" "$id"
+            done
+
+      - name: Restore the CPM sources and sample models
+        uses: ./.github/actions/dependency-cache
+
+      # The Ninja generator writes the suite's .app bundle with its Info.plist
+      # and an ad-hoc, linker-applied signature, which the simulator takes.
+      - name: Configure
+        run: >
+          cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DCMAKE_SYSTEM_NAME=iOS
+          -DCMAKE_OSX_SYSROOT=iphonesimulator
+          -DCMAKE_OSX_ARCHITECTURES=arm64
+          -DEACP_CI_BUILD=ON
+          -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+          -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache
+
+      # simctl boot alone takes a minute or more on the runner, so it runs
+      # in the background through the build. It starts after the configure:
+      # booting alongside the configure stalled its compiler checks behind
+      # CoreSimulator.
+      - name: Boot the simulator in the background
+        run: |
+          SIMULATOR_UDID=$(xcrun simctl list devices available --json | jq -r \
+            '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          echo "SIMULATOR_UDID=$SIMULATOR_UDID" >> "$GITHUB_ENV"
+          echo "[$(date -u +%T)] booting $SIMULATOR_UDID"
+          nohup xcrun simctl boot "$SIMULATOR_UDID" > "$RUNNER_TEMP/simulator-boot.log" 2>&1 &
+
+      - name: Build
+        run: cmake --build build --target BlenderSupportTests
+
+      # simctl spawn runs the suite's executable in the booted simulator
+      # directly, as soon as its launchd is up: it waits neither for the
+      # first boot's data migration, which takes minutes on the runner, nor
+      # for an install, and it relays the exit code. The suite reads its
+      # assets from the source and build trees, which the simulator shares
+      # with the host; a run that never exits hits the timeout.
+      - name: Test BlenderSupportTests in the simulator
+        timeout-minutes: 15
+        run: |
+          stamp() { echo "[$(date -u +%T)] $*"; }
+          stamp "waiting for the simulator"
+          until xcrun simctl spawn "$SIMULATOR_UDID" launchctl list > /dev/null 2>&1; do
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/simulator-boot.log"
+          stamp "simulator up, running the suite"
+          set +e
+          xcrun simctl spawn "$SIMULATOR_UDID" \
+            "$PWD/build/Tests/BlenderSupportTests.app/BlenderSupportTests" \
+            2>&1 | tee blender-support-tests.log
+          status=${PIPESTATUS[0]}
+          set -e
+          stamp "the suite exited with $status"
+          grep -Eq '^[0-9]+ passed, 0 failed' blender-support-tests.log
+          exit "$status"
+
+      - name: Shut the simulator down
+        if: always()
+        run: |
+          echo "[$(date -u +%T)] shutting down"
+          xcrun simctl shutdown all || true
+          echo "[$(date -u +%T)] shut down"
+
+  # The rest of this project's iOS build, through the Xcode generator the
+  # README's iOS section uses: the library, the four demos and both suites,
+  # compiled for the simulator and not run, beside the job above.
+  build-ios-apps:
+    name: iOS Simulator apps (Xcode)
     runs-on: macos-latest
 
     steps:
       - uses: actions/checkout@v6
+
+      - name: Restore the CPM sources and sample models
+        uses: ./.github/actions/dependency-cache
 
       - name: Configure
         run: >
@@ -289,24 +404,43 @@ jobs:
       - name: Build
         run: cmake --build build --config RelWithDebInfo -- -sdk iphonesimulator
 
-      # The simulator boots here, after the build: booting it alongside the
-      # build stalled the Xcode generator's compiler checks behind
-      # CoreSimulator. simctl launch does not relay the app's exit code, so
-      # the step reads NanoTest's summary line; a run that never exits hits
-      # the timeout. The suite reads its assets from the source and build
-      # trees, which the simulator shares with the host.
-      - name: Test BlenderSupportTests in the simulator
-        timeout-minutes: 20
+  # Temporary: times a first boot of the runner's own iPhone against one
+  # simctl create makes, to pick between them.
+  ios-boot-experiment:
+    name: iOS boot experiment (${{ matrix.device }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [premade, fresh]
+    steps:
+      - name: Time the boot
+        timeout-minutes: 15
         run: |
-          SIMULATOR_UDID=$(xcrun simctl list devices available --json | jq -r \
-            '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
-          xcrun simctl boot "$SIMULATOR_UDID"
-          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
-          xcrun simctl install "$SIMULATOR_UDID" \
-            build/Tests/RelWithDebInfo-iphonesimulator/BlenderSupportTests.app
-          xcrun simctl launch --console-pty "$SIMULATOR_UDID" com.eacpblendersupport.tests \
-            | tee blender-support-tests.log
-          grep -Eq '^[0-9]+ passed, 0 failed' blender-support-tests.log
+          stamp() { echo "[$(date -u +%T)] $*"; }
+          xcrun simctl list runtimes available
+          if [ "${{ matrix.device }}" = fresh ]; then
+            runtime=$(xcrun simctl list runtimes available --json | jq -r \
+              '[.runtimes[] | select(.platform == "iOS")] | last | .identifier')
+            devtype=$(xcrun simctl list runtimes available --json | jq -r \
+              '[.runtimes[] | select(.platform == "iOS")] | last
+               | [.supportedDeviceTypes[] | select(.name | startswith("iPhone"))] | last | .identifier')
+            stamp "creating $devtype on $runtime"
+            udid=$(xcrun simctl create ci-iphone "$devtype" "$runtime")
+          else
+            udid=$(xcrun simctl list devices available --json | jq -r \
+              '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          fi
+          stamp "booting $udid"
+          xcrun simctl boot "$udid"
+          stamp "boot returned"
+          until xcrun simctl spawn "$udid" launchctl list > /dev/null 2>&1; do sleep 1; done
+          stamp "spawn works"
+          xcrun simctl bootstatus "$udid" > /dev/null
+          stamp "bootstatus finished"
+          xcrun simctl bootstatus "$udid" -d | tail -40
+          xcrun simctl shutdown "$udid"
+          stamp "shut down"
 
   # Everything this project builds for Android, through the NDK's clang: the
   # library, the four demos and both suites. The configure also writes the
@@ -330,6 +464,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "platforms;android-35"
+
+      - name: Restore the CPM sources and sample models
+        uses: ./.github/actions/dependency-cache
 
       - name: Configure
         run: cmake -G Ninja -B build -DCMAKE_SYSTEM_NAME=Android -DEACP_ANDROID_NDK_VERSION=$NDK_VERSION -DCMAKE_BUILD_TYPE=RelWithDebInfo -DEACP_CI_BUILD=ON -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
@@ -425,6 +562,9 @@ jobs:
             ~/emsdk/upstream/emscripten/cache/ports
             ~/emsdk/upstream/emscripten/cache/sysroot/lib/wasm32-emscripten/libemdawnwebgpu-*
 
+      - name: Restore the CPM sources and sample models
+        uses: ./.github/actions/dependency-cache
+
       - name: Configure
         run: >
           cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Debug -DEACP_CI_BUILD=ON
@@ -437,5 +577,7 @@ jobs:
       - name: Build
         run: cmake --build build
 
+      # The headless-Chrome entries spend much of their time starting Chrome
+      # and waiting on it, so twice the runner's cores run at once.
       - name: Test
-        run: ctest --test-dir build --output-on-failure -j 4 --timeout 300
+        run: ctest --test-dir build --output-on-failure -j 8 --timeout 300
