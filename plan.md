@@ -372,6 +372,22 @@ are copies in the page's in-memory file system. Not on the web: the `--check` mo
 and the render/golden suites, which read back (needs eacp's nested pump on `main()`'s
 stack) and read assets and goldens from the host's disk.
 
+**Goldens in a browser.** `GoldenPage` (`Tests/GoldenPage.cpp` + `GoldenPage.js`, a
+`--pre-js`) draws one golden scene (`Tests/GoldenScenes.{h,cpp}`, the scene list the
+desktop `Golden/*` and `ExtensionGolden/*` tests render too) in its canvas, at the
+golden's pixel size whatever `devicePixelRatio` is, reads the 30th frame back
+through a 2D canvas in a microtask of the frame that drew it (no nested pump), and
+compares it with the embedded `Goldens/{metal,vulkan,d3d12}` by the suite's
+tolerance; the Metal golden decides the exit code (`--family`). `--dump` prints
+the frame as a PNG data URL. The ctest entries `WebGolden.<scene>` run it in
+headless Chrome, all 13 enabled. Other browsers: `node Tools/web/golden_browsers.mjs
+build-web/Tests/GoldenPage.js --browser Firefox --out <dir>` serves the page, runs
+every scene in one tab (an iframe each), saves the frames and prints a summary;
+`--no-open` prints the URL to open by hand. Safari needs an unlocked, visible
+screen (below). `BLENDER_SUPPORT_DRAWN_ENVIRONMENT_MIPS=1` makes the desktop
+golden scenes build the environment mips as the web does (the renderer's own
+box-filter passes instead of `generateMipmaps`).
+
 - Code reaches boxes by `git push <host>:<path> HEAD:refs/heads/wip`. Check the box's
   `git status` first.
 - Configure: `cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DEACP_UNITY_BUILD=OFF`,
@@ -488,6 +504,38 @@ stack) and read assets and goldens from the host's disk.
   develop at 4988169 passes the web ctest 61/61 (43 node entries, 18
   headless-Chrome smokes). Unchecked: visual correctness in the browser against
   the desktop goldens, Firefox/Safari, a real drag-drop and the native chooser.
+  *Status (browser goldens, 2026-12-16, branch `web-visual-checks`):* the 13
+  golden scenes render in the page through `GoldenPage` (§10). On studio,
+  headless Chrome 159 and Firefox 162 (windowed; headless Firefox gets no
+  adapter) give the same frames (max 1 step apart) and match Metal, Vulkan and
+  D3D12 in 10 of 13 scenes (MaterialGridDirectOnly and UnlitTest exactly; the
+  rest mean ≤ 0.8, max ≤ 39). MaterialGridStudio (mean 0.94, max 66, 1.25%
+  over), ClearCoatTest (mean 1.52, 0.43% over) and IORTestGrid (mean 4.6,
+  4.0% over; the floor 7.5 steps darker) fail, and none of it is the browser:
+  Metal with `BLENDER_SUPPORT_DRAWN_ENVIRONMENT_MIPS=1` reproduces every web
+  number, and the Chrome frames to within one step. The cause is the web's
+  environment cube, whose levels are drawn from the equirect's CPU mip chain
+  where the desktop box-filters them with `generateMipmaps`
+  (`supportsMipGeneration(RGBA16Float)` is false on WebGPU); the GGX prefilter
+  reads those levels, so glossy reflections of the studio's bright panels and
+  the IOR floor come out different. `EnvironmentDevice/drawnCubeMipsMatchGeneratedOnes`
+  passes only because its smooth test equirect hides it. Safari 27.2 is
+  untested: studio's screen was locked, and with it the page's frames never
+  came (Firefox ran through the same lock).
+  *Fixed (same branch):* without GPU mip generation the environment cube's
+  levels are now box-filtered on the GPU, level by level, by
+  `CubeDownsampleShader` (one linear sample at each texel's centre, the corner
+  of the four texels above). A pass cannot sample the cube it renders into, so
+  a second cube with the same chain (`mipPartner`) is built beside it, each
+  level of each cube drawn from the other's level above. The shader is in the
+  shader set and `everyRendererShaderIsPrecompiled`. `drawnCubeMipsMatchGeneratedOnes`
+  now bakes a dim equirect with small HDR patches and checks every level
+  against `generateMipmaps` within 1%; the old path fails it at levels 1 to 5.
+  Results: all 13 `WebGolden.*` enabled and the web ctest 77/77 on studio;
+  headless Chrome and Firefox both match every Metal golden at mean 0.000,
+  max ≤ 1; desktop goldens with `BLENDER_SUPPORT_DRAWN_ENVIRONMENT_MIPS=1` are
+  max 0 on Metal; the render suite is 109/109 on studio, linux and
+  win-desktop with every golden unchanged.
 
 ### Phase 6: shadows and the LitScene
 - [x] Directional CSM (depth array + `sampleCompare` PCF + `depthBias`), spot and
@@ -829,8 +877,17 @@ no shader warnings).
 - The web lane is green on main: eacp's WebGPU sampler fix
   ([eacp#518](https://github.com/eyalamirmusic/eacp/pull/518)) is merged into
   develop, and the web ctest passes 64/64 on studio, shadows, instancing, the
-  material extensions and `MaterialShowcaseExtensionsHeadless` included. Visual checks in a browser, Firefox and
-  Safari are still to do.
+  material extensions and `MaterialShowcaseExtensionsHeadless` included.
+- Browser goldens (branch `web-visual-checks`, uncommitted in the worktree
+  `~/Code/eacpblendersupport-web-visual`): `GoldenPage`, the 13 `WebGolden.*`
+  entries and `Tools/web/golden_browsers.mjs`; the golden tests now render
+  from `Tests/GoldenScenes`, which reproduces every golden exactly on studio
+  (Metal), linux (Vulkan) and win-desktop (D3D12, max 1); the web's
+  environment mips are box-filtered on the GPU (`CubeDownsampleShader`), so
+  Chrome and Firefox match the Metal goldens to within one step in all 13
+  (§11 Phase 5). Web ctest 77/77 on studio. Firefox 162 is now installed on
+  studio (Homebrew cask). Safari is still to do, at studio's console.
+  The Safari tabs those tries opened on studio are still open.
 - FXC X3571 `pow` warnings in `PbrShader` on D3D12: fixed and merged.
 - D3D12 override variants are precompiled (merged from `phase8-d3d12-variants`;
   eacp's `visitWithOverrides` is in develop through
@@ -849,7 +906,9 @@ done and merged into main (§11 Phase 8).
 1. Transmission leftovers: lights in front of glass transmitting
    (Sample-Viewer's mirrored punctual term), instance scale in the volume
    thickness.
-2. Browser-visual checks against the desktop goldens, Firefox, Safari.
+2. Browser goldens: done for Chrome and Firefox, the environment-mip
+   difference fixed (§11 Phase 5). Left: run
+   `golden_browsers.mjs --browser Safari` at studio's unlocked console.
 3. Mobile support, iOS and Android (§13 Q2), once the machines for it are
    provided.
 
