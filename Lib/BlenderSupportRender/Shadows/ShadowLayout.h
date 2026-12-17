@@ -1,12 +1,20 @@
 #pragma once
 
 #include <BlenderSupport/Shadows/ShadowMaths.h>
+#include <BlenderSupportBlocks/Shadows/ShadowMap.h>
+
+namespace BlenderSupport::Render
+{
+// The filter the cascades and the spot lights are read with, fixed in
+// PbrShader: Taps9, a 3x3 grid ShadowSettings::filterStep texels apart.
+inline constexpr auto pbrShadowFilter = Blocks::ShadowFilter::Taps9;
+} // namespace BlenderSupport::Render
 
 namespace BlenderSupport::Render::ShadowRecords
 {
 // The per-frame shadow buffer PbrShader reads, in float4 records:
 //   header              (cascade count, normal offset in texels,
-//                        cascade filter step in uv, spot filter step in uv)
+//                        cascade filter radius in uv, spot filter radius in uv)
 //   cameraForward       the view direction in xyz, the cascades' depth axis
 //   cascadeFarDistances where each cascade's slice ends; unused ones huge
 //   cascadeTexelSizes   each cascade's texel in world units

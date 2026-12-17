@@ -491,6 +491,90 @@ auto tCascadeFit = test("BlocksCascades/fittingAroundACameraSetsTheViewAxis") = 
           "the far slice lies outside the nearest cascade");
 };
 
+auto tCascadesSet = test("BlocksCascades/aRenderersOwnFitReplacesTheMapsFit") = []
+{
+    auto camera = cameraLooking({0.f, 2.f, 5.f}, {0.f, 2.f, -5.f});
+    auto map = CascadedShadowMap {};
+    map.fitAround(camera, 1.f, sunward());
+
+    auto own = ShadowCascadeFit {};
+    own.viewProjection = Mat4::orthographic(-2.f, 2.f, -2.f, 2.f, 0.f, 10.f);
+    own.texelWorldSize = 0.5f;
+    own.nearDistance = camera.nearPlane;
+    own.farDistance = 12.f;
+    own.blendStartDistance = 12.f;
+    map.setCascades({own}, camera);
+
+    check(map.getNumCascades() == 1);
+    check(nearlyEqual(map.getCascade(0).farDistance, 12.f, 1e-6f));
+    check(nearlyEqual(map.getCascade(0).texelWorldSize, 0.5f, 1e-6f));
+
+    const auto& axis = map.getViewDepthAxis();
+    check(nearlyEqual(axis.z, -1.f, 1e-5f) && nearlyEqual(axis.w, 5.f, 1e-4f),
+          "the view axis still comes from the camera");
+};
+
+auto tSpotFit = test("BlocksShadows/aSpotsLayerIsTheShadowMathsProjection") = []
+{
+    auto spot = PunctualLight {};
+    spot.type = LightType::Spot;
+    spot.position = {0.f, 3.f, 0.f};
+    spot.direction = normalize(Vec3 {0.2f, -1.f, 0.1f});
+    auto range = ShadowDepthRange {0.1f, 8.f};
+
+    auto maps = SpotShadowMaps {{.size = 512, .numSpots = 2}};
+    check(maps.getNumSpots() == 2);
+
+    maps.fitSpot(1, spot, range);
+    auto expected = spotShadowViewProjection(spot, range);
+    auto probe = spot.position + spot.direction * 2.f + Vec3 {0.3f, 0.f, 0.f};
+    check(nearVec3(projected(maps.getSpot(1).viewProjection, probe),
+                   projected(expected, probe)));
+
+    auto halfAngle = spotShadowFieldOfView(spot) * 0.5f;
+    check(nearlyEqual(maps.getSpot(1).texelWorldSizePerDistance,
+                      2.f * std::tan(halfAngle) / 512.f,
+                      1e-7f),
+          "a texel's width per unit of distance");
+
+    auto generation = maps.getGeneration();
+    maps.setSettings({.size = 512, .numSpots = 3});
+    check(maps.getGeneration() == generation + 1, "another spot, another layer");
+    check(maps.getNumSpots() == 3);
+
+    maps.setSettings({.size = 512, .numSpots = 3, .depthBiasSlope = 4.f});
+    check(maps.getGeneration() == generation + 2, "a new bias, a new pipeline");
+    check(nearlyEqual(maps.makeCasterPipeline().depthBias.slopeScale, 4.f, 1e-6f));
+};
+
+auto tPointFit = test("BlocksShadows/aPointMapsFacesAreTheShadowMathsFaces") = []
+{
+    auto map = PointShadowMap {{.size = 256}};
+    auto position = Vec3 {1.f, 2.f, -1.f};
+    auto range = ShadowDepthRange {0.05f, 6.f};
+    map.fitAround(position, range);
+
+    check(nearVec3(map.getLightPosition(), position));
+    check(nearlyEqual(map.getDepthRange().farPlane, 6.f, 1e-6f));
+
+    for (int face = 0; face < cubeFaceCount; ++face)
+    {
+        auto probe = position + Vec3 {0.4f, -0.3f, 0.2f};
+        auto expected = pointShadowFaceViewProjection(position, face, range);
+        auto clip =
+            map.getFaceViewProjection(face) * Vec4 {probe.x, probe.y, probe.z, 1.f};
+        auto expectedClip = expected * Vec4 {probe.x, probe.y, probe.z, 1.f};
+        check(nearlyEqual(clip.x, expectedClip.x, 1e-5f)
+              && nearlyEqual(clip.w, expectedClip.w, 1e-5f));
+    }
+
+    auto generation = map.getGeneration();
+    map.setSettings({.size = 512});
+    check(map.getGeneration() == generation + 1, "a new size makes a new cube");
+    map.setSettings({.size = 512, .depthBiasConstant = 1.f});
+    check(map.getGeneration() == generation + 2, "a new bias, a new pipeline");
+};
+
 auto tGeometry = test("BlocksMeshes/extractedMeshesTakeAnyVertexLayout") = []
 {
     auto options = MeshExtractionOptions {};

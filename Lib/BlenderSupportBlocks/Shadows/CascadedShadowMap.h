@@ -95,6 +95,13 @@ public:
                    float aspectRatio,
                    const Vec3& towardLight);
 
+    // For a renderer that fits the cascades its own way (to a scene's
+    // bounds, say): at most settings.numCascades of them, nearest first, each
+    // with its slice's far distance, blend start and texel size filled in.
+    // The camera gives the view depth receivers pick a cascade by.
+    void setCascades(const Vector<ShadowCascadeFit>& fits,
+                     const SceneCamera& camera);
+
     int getNumCascades() const { return cascades.size(); }
     const ShadowCascadeFit& getCascade(int cascade) const
     {

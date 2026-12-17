@@ -6,20 +6,6 @@ namespace BlenderSupport::Blocks
 {
 namespace
 {
-constexpr auto targetColourFormat = GPU::TextureFormat::R8Unorm;
-
-GPU::Texture makeShadowTarget(int size)
-{
-    auto descriptor = GPU::TextureDescriptor {};
-    descriptor.width = size;
-    descriptor.height = size;
-    descriptor.format = targetColourFormat;
-    descriptor.renderTarget = true;
-    descriptor.depth = true;
-    descriptor.sampleableDepth = true;
-    return GPU::Device::shared().makeTexture(descriptor, nullptr);
-}
-
 bool changesTarget(const ShadowMapSettings& before, const ShadowMapSettings& after)
 {
     auto wasEnabled = before.filter != ShadowFilter::Off;
@@ -79,31 +65,19 @@ int ShadowMap::targetSize() const
 const GPU::Texture& ShadowMap::getTarget()
 {
     if (!target.has_value())
-        target = makeShadowTarget(targetSize());
+        target = makeShadowTarget({.size = targetSize()});
 
     return *target;
 }
 
 GPU::RenderPass ShadowMap::beginCasterPass(GPU::Frame& frame, std::string_view label)
 {
-    auto descriptor = GPU::RenderPassDescriptor {};
-    descriptor.clearDepth = 1.f;
-    descriptor.depthAction = GPU::DepthAction::Keep;
-    descriptor.label = label;
-    return frame.beginPass(getTarget(), descriptor);
+    return beginShadowCasterPass(frame, getTarget(), 0, label);
 }
 
 GPU::RenderPipelineDescriptor ShadowMap::makeCasterPipeline() const
 {
-    auto descriptor = GPU::RenderPipelineDescriptor {};
-    descriptor.colorFormat = GPU::pixelFormatFor(targetColourFormat);
-    descriptor.sampleCount = 1;
-    descriptor.cullMode = GPU::CullMode::None;
-    descriptor.depth = true;
-    descriptor.depthCompare = GPU::DepthCompare::LessEqual;
-    descriptor.depthWrite = true;
-    descriptor.depthBias = {.constant = settings.depthBiasConstant,
-                            .slopeScale = settings.depthBiasSlope};
-    return descriptor;
+    return makeShadowCasterPipeline(
+        {.constant = settings.depthBiasConstant, .slope = settings.depthBiasSlope});
 }
 } // namespace BlenderSupport::Blocks

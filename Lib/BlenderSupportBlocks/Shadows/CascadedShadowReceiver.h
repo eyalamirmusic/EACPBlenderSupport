@@ -4,6 +4,7 @@
 #include "ShadowReceiver.h"
 
 #include <algorithm>
+#include <functional>
 
 // Sampling a CascadedShadowMap from a game's own fragment shader, exactly as a
 // single map's receiver (ShadowReceiver.h) with the other uniform group:
@@ -121,4 +122,35 @@ GPU::Float sampleShadow(ComposedProgram& program,
 // past the last: beyond them all), for a shader that shows or tints by it.
 GPU::Float cascadeIndexAt(const CascadedShadowReceiverUniforms& shadow,
                           const GPU::Float3& world);
+
+// What a cascaded lookup reads, for a program that keeps the cascades
+// somewhere other than CascadedShadowReceiverUniforms (a storage buffer of
+// several lights' records, say). The four-wide values hold one cascade each,
+// as the uniforms' do.
+struct CascadedShadowLookup final
+{
+    const GPU::Uniform<GPU::TextureDepth2DArray>& maps;
+    // A point in a cascade's clip space; the cascade is 0 to numCascades - 1.
+    std::function<GPU::Float4(const GPU::Float& cascade, const GPU::Float3& world)>
+        clipInCascade;
+    // The receiver's distance along the view, which picks its cascade.
+    GPU::Float viewDepth;
+    GPU::Float4 farDistances;
+    GPU::Float4 blendStartDistances;
+    GPU::Float4 texelWorldSizes;
+    GPU::Float numCascades;
+    // In uv, as CascadedShadowReceiverUniforms::parameters' y.
+    GPU::Float filterRadius;
+    GPU::Float normalOffsetTexels;
+    // Without it no next cascade is read, and blendStartDistances is unused.
+    bool fadesIntoNextCascade = true;
+};
+
+// sampleShadow's lookup over a CascadedShadowLookup, with the filter the
+// blocksShadowFilter override or one fixed in the program.
+GPU::Float sampleCascadedShadow(ComposedProgram& program,
+                                const CascadedShadowLookup& lookup,
+                                const ShadowFilterChoice& filter,
+                                const GPU::Float3& world,
+                                const GPU::Float3& normal);
 } // namespace BlenderSupport::Blocks

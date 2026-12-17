@@ -10,9 +10,13 @@ target_sources(blender-support-blocks PRIVATE
         Shading/Shading.cpp
         Shadows/CascadedShadowMap.cpp
         Shadows/CascadedShadowReceiver.cpp
+        Shadows/LocalShadowReceivers.cpp
+        Shadows/PointShadowMap.cpp
         Shadows/ShadowFitting.cpp
         Shadows/ShadowMap.cpp
         Shadows/ShadowReceiver.cpp
+        Shadows/ShadowTargets.cpp
+        Shadows/SpotShadowMaps.cpp
         Sky/GradientSkyProgram.cpp)
 
 target_include_directories(blender-support-blocks PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
@@ -33,6 +37,7 @@ eacp_add_precompiled_shaders(blender-support-blocks
             Shaders/BlocksShaderSet.cpp
             Shading/Shading.cpp
             Shadows/CascadedShadowReceiver.cpp
+            Shadows/LocalShadowReceivers.cpp
             Shadows/ShadowReceiver.cpp
             Sky/GradientSkyProgram.cpp
         LINK blender-support)

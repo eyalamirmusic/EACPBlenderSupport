@@ -6,17 +6,17 @@
 #include "ShadowLayout.h"
 
 #include <BlenderSupport/Lighting/Directions.h>
+#include <BlenderSupportBlocks/Shadows/ShadowReceiver.h>
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
-#include <span>
 
 namespace BlenderSupport::Render
 {
 namespace
 {
 constexpr auto recordWidth = 4;
+constexpr auto shadowPassLabel = "shadow map";
 
 bool castsShadow(const ShadowCaster& caster)
 {
@@ -41,41 +41,58 @@ Bounds paddedBounds(const Bounds& bounds)
     return result;
 }
 
-GPU::Texture makeShadowTarget(int size,
-                              GPU::TextureType kind,
-                              int layers,
-                              GPU::TextureFormat colourFormat)
+Blocks::ShadowCasterBias casterBiasOf(const ShadowSettings& settings)
 {
-    auto desc = GPU::TextureDescriptor {};
-    desc.width = size;
-    desc.height = size;
-    desc.format = colourFormat;
-    desc.renderTarget = true;
-    desc.depth = true;
-    desc.sampleableDepth = true;
-    desc.kind = kind;
-    desc.arrayLength = kind == GPU::TextureType::TwoDArray ? std::max(layers, 1) : 1;
-    return GPU::Device::shared().makeTexture(desc, nullptr);
+    return {.constant = settings.depthBiasConstant,
+            .slope = settings.depthBiasSlope};
 }
 
-int sliceCount(const GPU::Texture& texture)
+// The filter's radius in uv for a map of mapSize texels, so the 3x3 grid's
+// taps fall filterStep texels apart.
+float filterRadiusInUv(const ShadowSettings& settings, int mapSize)
 {
-    return texture.kind() == GPU::TextureType::Cube ? cubeFaceCount
-                                                    : texture.arrayLength();
+    auto size = static_cast<float>(std::max(mapSize, 1));
+    return settings.filterStep / size / Blocks::nineTapSpacing;
 }
 
-void clearDepth(GPU::Frame& frame, const GPU::Texture& target, int slice)
+Blocks::CascadedShadowMapSettings cascadeMapSettings(const ShadowSettings& settings,
+                                                     int numCascades)
 {
-    auto colour = GPU::ColorTarget {&target};
-    colour.slice = slice;
+    auto result = Blocks::CascadedShadowMapSettings {};
+    result.size = settings.directionalMapSize;
+    result.filter = pbrShadowFilter;
+    result.numCascades = numCascades;
+    result.shadowDistance = settings.maxDistance;
+    result.splitBlend = settings.splitBlend;
+    result.blendBand = 0.f;
+    result.normalOffsetTexels = settings.normalOffset;
+    result.filterRadiusTexels = settings.filterStep / Blocks::nineTapSpacing;
+    result.depthBiasConstant = settings.depthBiasConstant;
+    result.depthBiasSlope = settings.depthBiasSlope;
+    return result;
+}
 
-    auto descriptor = GPU::RenderPassDescriptor {};
-    descriptor.depthAction = GPU::DepthAction::Keep;
-    descriptor.clearDepth = 1.f;
-    descriptor.label = "shadow map";
+// The cascades as the blocks keep them: each slice from where the last ended,
+// switching at its far end with no blend.
+Vector<Blocks::ShadowCascadeFit> cascadeFitsOf(const Vector<ShadowCascade>& cascades,
+                                               const SceneCamera& camera)
+{
+    auto fits = Vector<Blocks::ShadowCascadeFit> {};
+    auto nearDistance = camera.nearPlane;
 
-    auto pass = frame.beginMultiTargetPass(
-        std::span<const GPU::ColorTarget> {&colour, 1}, descriptor);
+    for (const auto& cascade: cascades)
+    {
+        auto fit = Blocks::ShadowCascadeFit {};
+        fit.viewProjection = cascade.viewProjection;
+        fit.texelWorldSize = cascade.texelWorldSize;
+        fit.nearDistance = nearDistance;
+        fit.farDistance = cascade.farDistance;
+        fit.blendStartDistance = cascade.farDistance;
+        fits.add(fit);
+        nearDistance = cascade.farDistance;
+    }
+
+    return fits;
 }
 
 void setColumn(Array<float, 16>& matrix, int column, const Vec4& value)
@@ -121,6 +138,17 @@ void dropSlots(Vector<ShadowSlot>& slots, ShadowKind kind)
         if (slot.kind == kind)
             slot = {};
 }
+
+int sliceCount(const GPU::Texture& texture)
+{
+    return texture.kind() == GPU::TextureType::Cube ? cubeFaceCount
+                                                    : texture.arrayLength();
+}
+
+void clearDepth(GPU::Frame& frame, const GPU::Texture& target, int slice)
+{
+    auto pass = Blocks::beginShadowCasterPass(frame, target, slice, shadowPassLabel);
+}
 } // namespace
 
 ShadowRenderer::ShadowRenderer() = default;
@@ -145,15 +173,8 @@ ShadowCasterShader& ShadowRenderer::casterFor(const CasterKey& key)
             return *entry.shader;
 
     auto shader = makeOwned<ShadowCasterShader>();
-    auto desc = GPU::RenderPipelineDescriptor {};
-    desc.colorFormat = key.colorFormat;
-    desc.sampleCount = 1;
+    auto desc = Blocks::makeShadowCasterPipeline(key.bias);
     desc.topology = key.topology;
-    desc.cullMode = GPU::CullMode::None;
-    desc.depth = true;
-    desc.depthCompare = GPU::DepthCompare::LessEqual;
-    desc.depthWrite = true;
-    desc.depthBias = {.constant = key.biasConstant, .slopeScale = key.biasSlope};
 
     shader->prepare(desc, key.features.overrides());
 
@@ -166,10 +187,10 @@ void ShadowRenderer::ensureStandIns(GPU::Frame* frame)
 {
     if (!standInArray.has_value())
     {
-        standInArray = makeShadowTarget(
-            1, GPU::TextureType::TwoDArray, 1, GPU::TextureFormat::R8Unorm);
-        standInCube = makeShadowTarget(
-            1, GPU::TextureType::Cube, 1, GPU::TextureFormat::R8Unorm);
+        standInArray = Blocks::makeShadowTarget(
+            {.size = 1, .kind = GPU::TextureType::TwoDArray, .layers = 1});
+        standInCube =
+            Blocks::makeShadowTarget({.size = 1, .kind = GPU::TextureType::Cube});
         standInsCleared = false;
     }
 
@@ -184,38 +205,12 @@ void ShadowRenderer::ensureStandIns(GPU::Frame* frame)
     standInsCleared = true;
 }
 
-const GPU::Texture& ShadowRenderer::targetFor(std::optional<GPU::Texture>& texture,
-                                              TargetKey& current,
-                                              const TargetKey& wanted,
-                                              GPU::TextureType kind)
-{
-    if (!texture.has_value() || current != wanted)
-    {
-        texture = makeShadowTarget(wanted.size, kind, wanted.layers, colourFormat);
-        current = wanted;
-    }
-
-    return *texture;
-}
-
-void ShadowRenderer::drawCasters(GPU::Frame& frame,
-                                 const GPU::Texture& target,
-                                 int slice,
+void ShadowRenderer::drawCasters(GPU::RenderPass& pass,
                                  const Mat4& viewProjection,
                                  const GpuModel& model,
                                  Span<const ShadowCaster> shadowCasters,
                                  const ShadowSettings& settings)
 {
-    auto colour = GPU::ColorTarget {&target};
-    colour.slice = slice;
-
-    auto descriptor = GPU::RenderPassDescriptor {};
-    descriptor.depthAction = GPU::DepthAction::Keep;
-    descriptor.clearDepth = 1.f;
-    descriptor.label = "shadow map";
-
-    auto pass = frame.beginMultiTargetPass(
-        std::span<const GPU::ColorTarget> {&colour, 1}, descriptor);
     ++frameDrawn.mapPasses;
 
     for (const auto& caster: shadowCasters)
@@ -227,15 +222,13 @@ void ShadowRenderer::drawCasters(GPU::Frame& frame,
 
         auto key = CasterKey {};
         key.topology = primitive.topology;
-        key.colorFormat = GPU::pixelFormatFor(colourFormat);
         key.features.baseColourTexture =
             masked && hasTexture(model, material.baseColour);
         key.features.alphaMasked = masked;
         key.features.skinning = caster.jointPalette.has_value();
         key.features.morphTargets = hasMorphs;
         key.features.instances = caster.instances != nullptr;
-        key.biasConstant = settings.depthBiasConstant;
-        key.biasSlope = settings.depthBiasSlope;
+        key.bias = casterBiasOf(settings);
 
         auto& shader = casterFor(key);
         shader.modelMatrix = caster.worldMatrix;
@@ -304,6 +297,102 @@ void ShadowRenderer::drawCasters(GPU::Frame& frame,
     }
 }
 
+void ShadowRenderer::drawCascades(GPU::Frame& frame,
+                                  const PunctualLight& sun,
+                                  const GpuModel& model,
+                                  Span<const ShadowCaster> casters,
+                                  const SceneCamera& camera,
+                                  float aspectRatio,
+                                  const ShadowSettings& settings)
+{
+    auto fitting = CascadeSettings {};
+    fitting.cascadeCount = std::clamp(settings.cascadeCount, 1, maxShadowCascades);
+    fitting.mapSize = settings.directionalMapSize;
+    fitting.maxDistance = settings.maxDistance;
+    fitting.splitBlend = settings.splitBlend;
+
+    auto cascades = fitDirectionalCascades(
+        camera, aspectRatio, sun.direction, paddedBounds(model.bounds), fitting);
+
+    cascadeMaps.setSettings(cascadeMapSettings(settings, cascades.size()));
+    cascadeMaps.setCascades(cascadeFitsOf(cascades, camera), camera);
+
+    if (!cascadeMaps.getTarget().isValid())
+    {
+        dropSlots(frameDrawn.slots, ShadowKind::Directional);
+        return;
+    }
+
+    for (int i = 0; i < cascades.size(); ++i)
+    {
+        auto pass = cascadeMaps.beginCasterPass(frame, i, shadowPassLabel);
+        drawCasters(pass, cascades[i].viewProjection, model, casters, settings);
+    }
+
+    frameDrawn.cascades = cascades;
+}
+
+void ShadowRenderer::drawSpots(GPU::Frame& frame,
+                               int spotCount,
+                               const GpuModel& model,
+                               Span<const ShadowCaster> casters,
+                               const ShadowSettings& settings)
+{
+    spotMaps.setSettings({.size = settings.spotMapSize,
+                          .numSpots = spotCount,
+                          .depthBiasConstant = settings.depthBiasConstant,
+                          .depthBiasSlope = settings.depthBiasSlope});
+
+    if (!spotMaps.getTarget().isValid())
+    {
+        dropSlots(frameDrawn.slots, ShadowKind::Spot);
+        return;
+    }
+
+    auto bounds = paddedBounds(model.bounds);
+
+    for (int layer = 0; layer < spotCount; ++layer)
+    {
+        const auto* spot =
+            lightWithSlot(model.lights, frameDrawn.slots, ShadowKind::Spot, layer);
+        spotMaps.fitSpot(layer, *spot, localShadowRange(*spot, bounds));
+
+        const auto& viewProjection = spotMaps.getSpot(layer).viewProjection;
+        auto pass = spotMaps.beginCasterPass(frame, layer, shadowPassLabel);
+        drawCasters(pass, viewProjection, model, casters, settings);
+        frameDrawn.spotViewProjections.add(viewProjection);
+    }
+}
+
+void ShadowRenderer::drawPoint(GPU::Frame& frame,
+                               const PunctualLight& point,
+                               const GpuModel& model,
+                               Span<const ShadowCaster> casters,
+                               const ShadowSettings& settings)
+{
+    pointMap.setSettings({.size = settings.pointMapSize,
+                          .depthBiasConstant = settings.depthBiasConstant,
+                          .depthBiasSlope = settings.depthBiasSlope});
+
+    if (!pointMap.getTarget().isValid())
+    {
+        dropSlots(frameDrawn.slots, ShadowKind::Point);
+        return;
+    }
+
+    auto range = localShadowRange(point, paddedBounds(model.bounds));
+    pointMap.fitAround(point.position, range);
+
+    for (int face = 0; face < cubeFaceCount; ++face)
+    {
+        auto pass = pointMap.beginCasterPass(frame, face, shadowPassLabel);
+        drawCasters(
+            pass, pointMap.getFaceViewProjection(face), model, casters, settings);
+    }
+
+    frameDrawn.pointRange = range;
+}
+
 void ShadowRenderer::render(GPU::Frame& frame,
                             const GpuModel& model,
                             Span<const ShadowCaster> allCasters,
@@ -319,22 +408,18 @@ void ShadowRenderer::render(GPU::Frame& frame,
         return;
 
     frameDrawn.slots = assignShadowSlots(model.lights);
+    auto& slots = frameDrawn.slots;
 
-    auto anyCaster = std::any_of(frameDrawn.slots.begin(),
-                                 frameDrawn.slots.end(),
+    auto anyCaster = std::any_of(slots.begin(),
+                                 slots.end(),
                                  [](const ShadowSlot& slot)
                                  { return slot.kind != ShadowKind::None; });
 
     if (!anyCaster)
     {
-        frameDrawn.slots.clear();
+        slots.clear();
         return;
     }
-
-    auto& device = GPU::Device::shared();
-    colourFormat = device.supportsRenderTarget(GPU::TextureFormat::R8Unorm)
-                       ? GPU::TextureFormat::R8Unorm
-                       : GPU::TextureFormat::RGBA8Unorm;
 
     auto kept = Vector<ShadowCaster> {};
 
@@ -344,45 +429,9 @@ void ShadowRenderer::render(GPU::Frame& frame,
 
     auto casters = Span<const ShadowCaster>(kept.data(), kept.size());
 
-    auto bounds = paddedBounds(model.bounds);
-    auto& slots = frameDrawn.slots;
-
     if (const auto* sun =
             lightWithSlot(model.lights, slots, ShadowKind::Directional, 0))
-    {
-        auto cascadeSettings = CascadeSettings {};
-        cascadeSettings.cascadeCount =
-            std::clamp(settings.cascadeCount, 1, maxShadowCascades);
-        cascadeSettings.mapSize = settings.directionalMapSize;
-        cascadeSettings.maxDistance = settings.maxDistance;
-        cascadeSettings.splitBlend = settings.splitBlend;
-
-        auto cascades = fitDirectionalCascades(
-            camera, aspectRatio, sun->direction, bounds, cascadeSettings);
-        const auto& target =
-            targetFor(cascadeTexture,
-                      cascadeKey,
-                      {settings.directionalMapSize, cascades.size()},
-                      GPU::TextureType::TwoDArray);
-
-        if (target.isValid())
-        {
-            for (int i = 0; i < cascades.size(); ++i)
-                drawCasters(frame,
-                            target,
-                            i,
-                            cascades[i].viewProjection,
-                            model,
-                            casters,
-                            settings);
-
-            frameDrawn.cascades = cascades;
-        }
-        else
-        {
-            dropSlots(slots, ShadowKind::Directional);
-        }
-    }
+        drawCascades(frame, *sun, model, casters, camera, aspectRatio, settings);
 
     auto spotCount = static_cast<int>(std::count_if(
         slots.begin(),
@@ -390,55 +439,10 @@ void ShadowRenderer::render(GPU::Frame& frame,
         [](const ShadowSlot& slot) { return slot.kind == ShadowKind::Spot; }));
 
     if (spotCount > 0)
-    {
-        const auto& target = targetFor(spotTexture,
-                                       spotKey,
-                                       {settings.spotMapSize, spotCount},
-                                       GPU::TextureType::TwoDArray);
-
-        for (int layer = 0; layer < spotCount && target.isValid(); ++layer)
-        {
-            const auto* spot =
-                lightWithSlot(model.lights, slots, ShadowKind::Spot, layer);
-            auto viewProjection =
-                spotShadowViewProjection(*spot, localShadowRange(*spot, bounds));
-            drawCasters(
-                frame, target, layer, viewProjection, model, casters, settings);
-            frameDrawn.spotViewProjections.add(viewProjection);
-        }
-
-        if (!target.isValid())
-            dropSlots(slots, ShadowKind::Spot);
-    }
+        drawSpots(frame, spotCount, model, casters, settings);
 
     if (const auto* point = lightWithSlot(model.lights, slots, ShadowKind::Point, 0))
-    {
-        const auto& target = targetFor(pointTexture,
-                                       pointKey,
-                                       {settings.pointMapSize, 1},
-                                       GPU::TextureType::Cube);
-
-        if (target.isValid())
-        {
-            auto range = localShadowRange(*point, bounds);
-
-            for (int face = 0; face < cubeFaceCount; ++face)
-                drawCasters(
-                    frame,
-                    target,
-                    face,
-                    pointShadowFaceViewProjection(point->position, face, range),
-                    model,
-                    casters,
-                    settings);
-
-            frameDrawn.pointRange = range;
-        }
-        else
-        {
-            dropSlots(slots, ShadowKind::Point);
-        }
-    }
+        drawPoint(frame, *point, model, casters, settings);
 
     if (frameDrawn.hasMaps())
         writeRecords(settings, camera, model.lights);
@@ -455,17 +459,13 @@ void ShadowRenderer::writeRecords(const ShadowSettings& settings,
     data.resize(recordCount * recordWidth, 0.f);
 
     const auto& cascades = frameDrawn.cascades;
-    auto directionalSize =
-        static_cast<float>(std::max(settings.directionalMapSize, 1));
-    auto spotSize = static_cast<float>(std::max(settings.spotMapSize, 1));
-    auto pointSize = static_cast<float>(std::max(settings.pointMapSize, 1));
 
     putRecord(data,
               R::header,
               {static_cast<float>(cascades.size()),
                settings.normalOffset,
-               settings.filterStep / directionalSize,
-               settings.filterStep / spotSize});
+               filterRadiusInUv(settings, settings.directionalMapSize),
+               filterRadiusInUv(settings, settings.spotMapSize)});
 
     auto forward = camera.forward();
     putRecord(data, R::cameraForward, {forward.x, forward.y, forward.z, 0.f});
@@ -492,25 +492,25 @@ void ShadowRenderer::writeRecords(const ShadowSettings& settings,
 
     for (int layer = 0; layer < frameDrawn.spotViewProjections.size(); ++layer)
     {
+        const auto& spot = spotMaps.getSpot(layer);
         putMatrix(data,
                   R::spotMatrices + 4u * static_cast<unsigned>(layer),
-                  frameDrawn.spotViewProjections[layer]);
-
-        const auto* spot =
-            lightWithSlot(lights, frameDrawn.slots, ShadowKind::Spot, layer);
-        auto halfAngle = spotShadowFieldOfView(*spot) * 0.5f;
-        spotFactors[layer] = 2.f * std::tan(halfAngle) / spotSize;
+                  spot.viewProjection);
+        spotFactors[layer] = spot.texelWorldSizePerDistance;
     }
 
     putRecord(data, R::spotTexelFactors, spotFactors);
 
     if (frameDrawn.pointRange.has_value())
+    {
+        auto pointSize = static_cast<float>(std::max(settings.pointMapSize, 1));
         putRecord(data,
                   R::pointParameters,
                   {frameDrawn.pointRange->nearPlane,
                    frameDrawn.pointRange->farPlane,
                    2.f / pointSize,
                    settings.filterStep});
+    }
 
     for (int i = 0; i < frameDrawn.slots.size(); ++i)
         putRecord(data,
@@ -532,17 +532,15 @@ void ShadowRenderer::bind(PbrShader& shader, const GpuModel& model)
     ensureStandIns(nullptr);
 
     auto drawn = hasMaps();
-    auto usable = [&](const std::optional<GPU::Texture>& texture, bool used)
-    { return drawn && used && texture.has_value() && texture->isValid(); };
 
-    shader.cascadeShadowMaps = usable(cascadeTexture, !frameDrawn.cascades.empty())
-                                   ? *cascadeTexture
+    shader.cascadeShadowMaps = drawn && !frameDrawn.cascades.empty()
+                                   ? cascadeMaps.getTarget()
                                    : *standInArray;
-    shader.spotShadowMaps =
-        usable(spotTexture, !frameDrawn.spotViewProjections.empty()) ? *spotTexture
-                                                                     : *standInArray;
-    shader.pointShadowMap = usable(pointTexture, frameDrawn.pointRange.has_value())
-                                ? *pointTexture
+    shader.spotShadowMaps = drawn && !frameDrawn.spotViewProjections.empty()
+                                ? spotMaps.getTarget()
+                                : *standInArray;
+    shader.pointShadowMap = drawn && frameDrawn.pointRange.has_value()
+                                ? pointMap.getTarget()
                                 : *standInCube;
 
     if (drawn)

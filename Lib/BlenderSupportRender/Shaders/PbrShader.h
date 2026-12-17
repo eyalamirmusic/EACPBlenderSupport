@@ -8,6 +8,8 @@
 #include "InstanceTransform.h"
 
 #include <BlenderSupportBlocks/Shading/Shading.h>
+#include <BlenderSupportBlocks/Shadows/CascadedShadowReceiver.h>
+#include <BlenderSupportBlocks/Shadows/LocalShadowReceivers.h>
 #include <eacp/GPU/GPU.h>
 
 #include <numbers>
@@ -126,7 +128,9 @@ struct PbrShader final : Blocks::ComposedProgram
     // Shadows (the hasShadows variant), texture slots 12-14: the directional
     // cascades, the spot lights' layers and one point light's cube, all depth
     // planes read through a LessEqual comparison, plus the frame's
-    // ShadowRecords buffer saying which light reads which map and how.
+    // ShadowRecords buffer saying which light reads which map and how. The
+    // lookups are the blocks' (sampleCascadedShadow, sampleSpotShadow,
+    // samplePointShadow), handed what they read from the records.
     GPU::Uniform<GPU::TextureDepth2DArray> cascadeShadowMaps;
     GPU::Uniform<GPU::TextureDepth2DArray> spotShadowMaps;
     GPU::Uniform<GPU::TextureDepthCube> pointShadowMap;
@@ -597,107 +601,74 @@ struct PbrShader final : Blocks::ComposedProgram
                                  values.y(),
                                  select(index < 2.5f, values.z(), values.w())));
         };
-        auto shadowUv = [&](const Float4& clip)
-        { return float2(clip.x() * 0.5f + 0.5f, 0.5f - clip.y() * 0.5f); };
-        auto filteredCompare = [&](const GPU::Uniform<GPU::TextureDepth2DArray>& map,
-                                   const GPU::Float2& uv,
-                                   const GPU::UInt& layer,
-                                   const Float& reference,
-                                   const Float& step)
-        {
-            auto sum = constant(0.f);
-
-            for (int y = -1; y <= 1; ++y)
-                for (int x = -1; x <= 1; ++x)
-                {
-                    auto offset = float2(constant(static_cast<float>(x)),
-                                         static_cast<float>(y))
-                                  * step;
-                    sum = sum
-                          + sampleCompareLevel(
-                              map, uv + offset, toInt(layer), reference);
-                }
-
-            return sum * (1.f / 9.f);
-        };
-        auto majorAxis = [&](const Float3& d)
-        { return max(abs(d.x()), max(abs(d.y()), abs(d.z()))); };
-
         auto shadowHeader = [&] { return recordAt(ShadowRecords::header); };
-        auto normalOffsetBy = [&](const Float& texelWorldSize)
-        {
-            return fragPosition
-                   + geometricNormal * (shadowHeader().y() * texelWorldSize);
-        };
 
         auto cascadeShadow = [&]
         {
             auto header = shadowHeader();
             auto forward = recordAt(ShadowRecords::cameraForward).xyz();
-            auto viewDepth = dot(fragPosition - cameraPosition, forward);
-            auto ends = recordAt(ShadowRecords::cascadeFarDistances);
-            auto beyond = [&](const Float& end)
-            { return select(viewDepth > end, constant(1.f), constant(0.f)); };
-            auto cascade = beyond(ends.x()) + beyond(ends.y()) + beyond(ends.z())
-                           + beyond(ends.w());
-            auto texelWorldSize =
-                componentAt(recordAt(ShadowRecords::cascadeTexelSizes), cascade);
-            auto layer = toUInt(min(cascade, constant(3.f)));
-            auto clip = transformedBy(unsignedInteger(ShadowRecords::cascadeMatrices)
-                                          + layer * 4u,
-                                      normalOffsetBy(texelWorldSize));
-            auto lit = filteredCompare(cascadeShadowMaps,
-                                       shadowUv(clip),
-                                       layer,
-                                       min(clip.z(), constant(1.f)),
-                                       header.z());
-            return select(cascade < header.x(), lit, constant(1.f));
+            auto clipInCascade = [&](const Float& cascade, const Float3& point)
+            {
+                return transformedBy(unsignedInteger(ShadowRecords::cascadeMatrices)
+                                         + toUInt(cascade) * 4u,
+                                     point);
+            };
+            auto lookup = Blocks::CascadedShadowLookup {
+                .maps = cascadeShadowMaps,
+                .clipInCascade = clipInCascade,
+                .viewDepth = dot(fragPosition - cameraPosition, forward),
+                .farDistances = recordAt(ShadowRecords::cascadeFarDistances),
+                .blendStartDistances = recordAt(ShadowRecords::cascadeFarDistances),
+                .texelWorldSizes = recordAt(ShadowRecords::cascadeTexelSizes),
+                .numCascades = header.x(),
+                .filterRadius = header.z(),
+                .normalOffsetTexels = header.y(),
+                .fadesIntoNextCascade = false,
+            };
+            return Blocks::sampleCascadedShadow(
+                *this, lookup, pbrShadowFilter, fragPosition, geometricNormal);
         };
 
         auto spotShadow =
             [&](const Float& layerIndex, const Float3& origin, const Float3& axis)
         {
             auto header = shadowHeader();
-            auto distance = max(dot(fragPosition - origin, axis), 1e-3f);
-            auto texelWorldSize =
-                componentAt(recordAt(ShadowRecords::spotTexelFactors), layerIndex)
-                * distance;
             auto layer = toUInt(layerIndex);
-            auto clip = transformedBy(unsignedInteger(ShadowRecords::spotMatrices)
-                                          + layer * 4u,
-                                      normalOffsetBy(texelWorldSize));
-            auto w = max(clip.w(), 1e-6f);
-            auto projected = float4(clip.xyz() / w, 1.f);
-            auto lit = filteredCompare(spotShadowMaps,
-                                       shadowUv(projected),
-                                       layer,
-                                       min(projected.z(), constant(1.f)),
-                                       header.w());
-            return select(clip.w() > 0.f, lit, constant(1.f));
+            auto clipOf = [&](const Float3& point)
+            {
+                return transformedBy(unsignedInteger(ShadowRecords::spotMatrices)
+                                         + layer * 4u,
+                                     point);
+            };
+            auto lookup = Blocks::SpotShadowLookup {
+                .maps = spotShadowMaps,
+                .layer = toInt(layer),
+                .clipOf = clipOf,
+                .lightPosition = origin,
+                .lightAxis = axis,
+                .texelWorldSizePerDistance = componentAt(
+                    recordAt(ShadowRecords::spotTexelFactors), layerIndex),
+                .filterRadius = header.w(),
+                .normalOffsetTexels = header.y(),
+            };
+            return Blocks::sampleSpotShadow(
+                *this, lookup, pbrShadowFilter, fragPosition, geometricNormal);
         };
 
         auto pointShadow = [&](const Float3& origin)
         {
             auto parameters = recordAt(ShadowRecords::pointParameters);
-            auto nearPlane = parameters.x();
-            auto farPlane = parameters.y();
-            auto texelPerDistance = parameters.z();
-            auto unbiased = majorAxis(fragPosition - origin);
-            auto toFragment = normalOffsetBy(texelPerDistance * unbiased) - origin;
-            auto major = max(majorAxis(toFragment), 1e-4f);
-            auto reference =
-                farPlane * (major - nearPlane) / ((farPlane - nearPlane) * major);
-            auto spread = texelPerDistance * parameters.w() * major;
-            auto tap = [&](float x, float y, float z)
-            {
-                auto offset = float3(constant(x), y, z) * spread;
-                return sampleCompareLevel(
-                    pointShadowMap, toFragment + offset, min(reference, 1.f));
+            auto lookup = Blocks::PointShadowLookup {
+                .map = pointShadowMap,
+                .lightPosition = origin,
+                .nearPlane = parameters.x(),
+                .farPlane = parameters.y(),
+                .texelWorldSizePerDistance = parameters.z(),
+                .filterSpacingTexels = parameters.w(),
+                .normalOffsetTexels = shadowHeader().y(),
             };
-
-            return (tap(1.f, 1.f, 1.f) + tap(-1.f, -1.f, 1.f) + tap(1.f, -1.f, -1.f)
-                    + tap(-1.f, 1.f, -1.f))
-                   * 0.25f;
+            return Blocks::samplePointShadow(
+                *this, lookup, fragPosition, geometricNormal);
         };
 
         auto lightVisibility =
