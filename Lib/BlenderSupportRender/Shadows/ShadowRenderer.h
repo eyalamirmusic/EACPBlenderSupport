@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../GpuModel.h"
+#include "../Shaders/ShaderFeatures.h"
 #include "ShadowSettings.h"
 
 #include <BlenderSupport/Scene/SceneCamera.h>
@@ -78,11 +79,7 @@ private:
     {
         GPU::PrimitiveTopology topology = GPU::PrimitiveTopology::Triangles;
         GPU::PixelFormat colorFormat = GPU::PixelFormat::R8Unorm;
-        bool baseColourTexture = false;
-        bool alphaMasked = false;
-        bool skinning = false;
-        bool morphTargets = false;
-        bool instanced = false;
+        ShadowCasterFeatures features;
         float biasConstant = 0.f;
         float biasSlope = 0.f;
 

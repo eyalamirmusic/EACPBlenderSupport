@@ -2,6 +2,7 @@
 
 #include "GpuModel.h"
 #include "PbrEnvironment.h"
+#include "Shaders/ShaderFeatures.h"
 
 #include <BlenderSupport/Scene/PunctualLights.h>
 #include <eacp/GPU/GPU.h>
@@ -9,32 +10,6 @@
 namespace BlenderSupport::Render
 {
 struct PbrShader;
-
-// The PbrShader variant a draw needs: each flag is one of the shader's
-// overrideConstant<Bool>s, so a pipeline is keyed by these plus its state.
-struct PbrFeatures
-{
-    bool baseColourTexture = false;
-    bool metallicRoughnessTexture = false;
-    bool normalTexture = false;
-    bool occlusionTexture = false;
-    bool emissiveTexture = false;
-    bool unlit = false;
-    bool specularEnvironment = false;
-    bool encodeForDisplay = false;
-    bool skinning = false;
-    bool morphTargets = false;
-    bool shadows = false;
-    bool instances = false;
-    bool specularExtension = false;
-    bool clearcoat = false;
-    bool transmission = false;
-    bool volume = false;
-
-    bool operator==(const PbrFeatures&) const = default;
-
-    GPU::OverrideValues overrides() const;
-};
 
 // Whether the shader should clamp and gamma-encode itself: true for an 8-bit
 // linear target (the drawable), false for a float HDR target that a tonemap

@@ -25,7 +25,7 @@ nano_add_executable(BlenderSupportTests
         TARGETS blender-support)
 
 target_compile_definitions(BlenderSupportTests PRIVATE
-        BLENDER_OWN_ASSET_DIRECTORY="${CMAKE_SOURCE_DIR}/Assets")
+        BLENDER_OWN_ASSET_DIRECTORY="${PROJECT_SOURCE_DIR}/Assets")
 
 # A stand-in Blender executable, so opening a .blend is tested end to end
 # (subprocess, export script, temporary .glb) on boxes without Blender.
@@ -65,7 +65,7 @@ if (EACP_HAS_GPU)
     endif ()
 
     target_compile_definitions(BlenderSupportRenderTests PRIVATE
-            BLENDER_OWN_ASSET_DIRECTORY="${CMAKE_SOURCE_DIR}/Assets"
+            BLENDER_OWN_ASSET_DIRECTORY="${PROJECT_SOURCE_DIR}/Assets"
             BLENDER_GOLDEN_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/Goldens"
             BLENDER_GOLDEN_OUTPUT_DIRECTORY="${CMAKE_CURRENT_BINARY_DIR}/GoldenOutput")
 
@@ -80,8 +80,8 @@ endif ()
 if (TARGET Viewer AND NOT EMSCRIPTEN)
     add_test(NAME Viewer.hotReload
             COMMAND Viewer --check-reload
-                "${CMAKE_SOURCE_DIR}/Assets/CheckerCube.glb"
-                "${CMAKE_SOURCE_DIR}/Assets/MultiMaterial.glb")
+                "${PROJECT_SOURCE_DIR}/Assets/CheckerCube.glb"
+                "${PROJECT_SOURCE_DIR}/Assets/MultiMaterial.glb")
 
     # Save in a real headless Blender with the eacp_live_link add-on, reload in
     # the Viewer in under two seconds with the camera kept. Skipped where no
@@ -91,7 +91,7 @@ if (TARGET Viewer AND NOT EMSCRIPTEN)
     if (Python3_Interpreter_FOUND)
         add_test(NAME Viewer.liveLinkBlender
                 COMMAND "${Python3_EXECUTABLE}"
-                    "${CMAKE_SOURCE_DIR}/Tools/blender/measure_live_link.py"
+                    "${PROJECT_SOURCE_DIR}/Tools/blender/measure_live_link.py"
                     --viewer "$<TARGET_FILE:Viewer>")
         set_tests_properties(Viewer.liveLinkBlender PROPERTIES
                 SKIP_RETURN_CODE 77
@@ -104,7 +104,7 @@ endif ()
 if (TARGET AnimatedCharacter AND NOT EMSCRIPTEN)
     add_test(NAME AnimatedCharacter.twoBoneRig
             COMMAND AnimatedCharacter --check
-                "${CMAKE_SOURCE_DIR}/Assets/TwoBoneRig.glb")
+                "${PROJECT_SOURCE_DIR}/Assets/TwoBoneRig.glb")
 endif ()
 
 # The web runs the suites under node on the host's file system, so the asset
@@ -145,7 +145,7 @@ if (EMSCRIPTEN)
     # KHR_materials_* samples and the lit room embedded in its page's file
     # system, so headless Chrome draws each one, and some with shadows on.
     if (TARGET Viewer AND BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS)
-        add_executable(ViewerSamples "${CMAKE_SOURCE_DIR}/Apps/Viewer/Main.cpp")
+        add_executable(ViewerSamples "${PROJECT_SOURCE_DIR}/Apps/Viewer/Main.cpp")
         target_link_libraries(ViewerSamples PRIVATE blender-support-render)
         set_default_target_setting(ViewerSamples)
         eacp_web_executable(ViewerSamples NO_GALLERY)
@@ -158,7 +158,7 @@ if (EMSCRIPTEN)
             list(APPEND web_sample_files "${sample_directory}/${sample}.glb")
         endforeach ()
 
-        list(APPEND web_sample_files "${CMAKE_SOURCE_DIR}/Assets/LitRoom.glb")
+        list(APPEND web_sample_files "${PROJECT_SOURCE_DIR}/Assets/LitRoom.glb")
         set(web_sample_tests "")
 
         foreach (file ${web_sample_files})
