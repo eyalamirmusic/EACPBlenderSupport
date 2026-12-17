@@ -22,7 +22,7 @@ std::optional<FilePath> defaultCharacterFile();
 // (left/right) and change speed (up/down), 1-9 cut to a clip, [ and ] crossfade
 // to the previous or next clip, C crossfades back to the clip before, K shows
 // the skeleton, L toggles looping, R frames the model, O opens a file.
-struct CharacterView final : GPU::GPUView
+struct CharacterView final : TouchNavigable<GPU::GPUView>
 {
     // startClip is zero-based; one out of range plays the first clip.
     explicit CharacterView(const std::optional<FilePath>& file = {},
@@ -35,16 +35,16 @@ struct CharacterView final : GPU::GPUView
     void playClip(int clip);
     void crossfadeToClip(int clip);
     void showPoseAt(int clip, float seconds);
-    void refreshPose();
     void frameCamera();
 
+    const Model& model() const;
+    AnimationPlayer& player();
     int clipCount() const;
     std::string clipName(int clip) const;
     std::string statusLine() const;
 
     void update(Threads::FrameTime time) override;
     void render(GPU::Frame& frame) override;
-    void drawSkeleton(GPU::Frame& frame);
 
     void mouseDown(const Graphics::MouseEvent& event) override;
     void mouseDragged(const Graphics::MouseEvent& event) override;
@@ -56,11 +56,8 @@ struct CharacterView final : GPU::GPUView
     bool fileDragMove(const Vector<std::string>& files, Graphics::Point) override;
     void filesDropped(const Vector<std::string>& files, Graphics::Point) override;
 
-    Model model;
+    AnimatedModel character;
     std::string modelName;
-    GpuModel gpuModel;
-    std::optional<AnimationPlayer> player;
-    PoseDeformation pose;
     OrbitCamera camera;
     RenderOptions options;
     Renderer renderer;

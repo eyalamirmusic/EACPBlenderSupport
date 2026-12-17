@@ -24,6 +24,28 @@ void OrbitCamera::frame(const Bounds& bounds)
     farPlane = std::max(distance + radius * 100.f, nearPlane + 10.f);
 }
 
+void OrbitCamera::frame(const Bounds& bounds, const OrbitFraming& framing)
+{
+    frame(bounds);
+    yaw = framing.yaw;
+    pitch = framing.pitch;
+    distance *= framing.zoom;
+}
+
+void OrbitCamera::lookAlong(const SceneCamera& camera)
+{
+    auto forward = camera.forward();
+    target = camera.eye + forward * distance;
+    yaw = std::atan2(-forward.x, -forward.z);
+    pitch = std::asin(std::clamp(-forward.y, -1.f, 1.f));
+}
+
+bool OrbitCamera::hasSameViewAs(const OrbitCamera& other) const
+{
+    return target == other.target && yaw == other.yaw && pitch == other.pitch
+           && distance == other.distance;
+}
+
 void OrbitCamera::orbit(float deltaX, float deltaY)
 {
     constexpr auto sensitivity = 0.008f;
@@ -83,5 +105,12 @@ Mat4 OrbitCamera::viewProjectionMatrix(float aspectRatio) const
 SceneCamera OrbitCamera::sceneCamera() const
 {
     return {viewMatrix(), eyePosition(), verticalFov, nearPlane, farPlane};
+}
+
+SceneCamera framedCamera(const Bounds& bounds, const OrbitFraming& framing)
+{
+    auto orbit = OrbitCamera {};
+    orbit.frame(bounds, framing);
+    return orbit.sceneCamera();
 }
 } // namespace BlenderSupport::Render

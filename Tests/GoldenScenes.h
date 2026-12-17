@@ -20,12 +20,7 @@ using namespace BlenderSupport;
 using namespace BlenderSupport::Render;
 
 // An orbit camera framing the model's bounds, turned and then moved in or out.
-struct FramedOrbit
-{
-    float yaw = 0.f;
-    float pitch = 0.f;
-    float zoom = 1.f;
-};
+using FramedOrbit = OrbitFraming;
 
 struct Scene
 {
@@ -54,26 +49,14 @@ SceneResult makeScene(std::string_view name);
 // Draws a scene unmultisampled with the neutral environment. With
 // BLENDER_SUPPORT_DRAWN_ENVIRONMENT_MIPS=1 its cube's mips are drawn from the
 // equirect, as on the web, rather than generated on the GPU.
-struct SceneView final : eacp::GPU::GPUView
+struct SceneView final : ModelImageView
 {
     explicit SceneView(const Scene& scene);
-
-    void render(eacp::GPU::Frame& frame) override;
-
-    GpuModel gpuModel;
-    SceneCamera camera;
-    RenderOptions options;
-    Renderer renderer;
 };
 
 eacp::Graphics::Image renderScene(const Scene& scene);
 
-// The shadow suite's scene: a 4 x 4 m ground at y = 0 and, unless asked not
-// to, a 0.6 m cube floating with its centre at (0, 0.8, 0), seen from above.
-Model groundAndCube(bool withCube = true);
-PunctualLight sunLight(const Vec3& direction);
-PunctualLight pointLightAt(const Vec3& position);
-PunctualLight spotLightAt(const Vec3& position, const Vec3& target);
+// The shadow suite's scene (makeGroundAndCube) seen from above.
 SceneCamera overheadCamera();
 RenderOptions shadowOptions(bool shadows);
 

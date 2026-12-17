@@ -1,6 +1,5 @@
 #include "GoldenImages.h"
 #include "GoldenScenes.h"
-#include "InstanceExpansion.h"
 
 #include <BlenderSupport/BlenderSupport.h>
 #include <BlenderSupportRender/BlenderSupportRender.h>
@@ -17,49 +16,15 @@ using namespace nano;
 using namespace BlenderSupport;
 using namespace BlenderSupport::Render;
 using eacp::GPU::Device;
-using eacp::GPU::Frame;
-using eacp::GPU::GPUView;
-using eacp::Graphics::Color;
 using eacp::Graphics::Image;
 
 namespace ShadowRenderTests
 {
 namespace
 {
-using GoldenScenes::groundAndCube;
 using GoldenScenes::overheadCamera;
-using GoldenScenes::pointLightAt;
 using GoldenScenes::shadowImageSize;
 using GoldenScenes::shadowOptions;
-using GoldenScenes::spotLightAt;
-using GoldenScenes::sunLight;
-
-struct ShadowSceneView final : GPUView
-{
-    ShadowSceneView(const Model& model,
-                    const Vector<PunctualLight>& lights,
-                    const SceneCamera& cameraToUse,
-                    const RenderOptions& optionsToUse)
-        : gpuModel(GpuModel::upload(model))
-        , camera(cameraToUse)
-        , options(optionsToUse)
-    {
-        setSampleCount(1);
-        gpuModel.lights = lights;
-        gpuModel.lightBuffer = makeLightBuffer(Device::shared(), lights);
-        renderer.setEnvironment(EnvironmentLighting::neutral());
-    }
-
-    void render(Frame& frame) override
-    {
-        renderer.render(frame, gpuModel, camera, options);
-    }
-
-    GpuModel gpuModel;
-    SceneCamera camera;
-    RenderOptions options;
-    Renderer renderer;
-};
 
 struct Rendered
 {
@@ -72,25 +37,17 @@ Rendered renderShadowScene(const Model& model,
                            bool shadows,
                            const SceneCamera& camera = overheadCamera())
 {
-    auto view = ShadowSceneView {model, lights, camera, shadowOptions(shadows)};
-    auto size = static_cast<float>(shadowImageSize);
-    view.setBounds({0.f, 0.f, size, size});
-    auto image = view.renderToImage(1.f);
+    auto view =
+        ModelImageView {GpuModel::upload(model), camera, shadowOptions(shadows)};
+    replaceLights(view.gpuModel, lights);
+    view.renderer.setEnvironment(EnvironmentLighting::neutral());
+    auto image = view.renderImage(shadowImageSize, shadowImageSize);
     return {image, view.renderer.shadowFrame()};
-}
-
-float brightnessOf(const Color& colour)
-{
-    return (colour.r + colour.g + colour.b) / 3.f;
 }
 
 float brightnessAt(const Image& image, const SceneCamera& camera, const Vec3& point)
 {
-    auto clip = transformPoint(camera.viewProjection(1.f), point);
-    auto size = static_cast<float>(image.width());
-    auto x = static_cast<int>((clip.x * 0.5f + 0.5f) * size);
-    auto y = static_cast<int>((0.5f - clip.y * 0.5f) * size);
-    return brightnessOf(image.at(x, y));
+    return brightness(pixelAt(image, camera.viewProjection(1.f), point));
 }
 
 // Where the cube's centre throws its shadow onto the ground.
@@ -101,32 +58,6 @@ Vec3 groundShadowOf(const Vec3& centre, const PunctualLight& light)
     return centre + travel * (centre.y / -travel.y);
 }
 
-// The fraction of pixels the shadows darken by more than `threshold`, and
-// the largest amount any pixel is brightened by.
-struct ImageChange
-{
-    float darkenedFraction = 0.f;
-    float largestBrightening = 0.f;
-};
-
-ImageChange changeBetween(const Image& without, const Image& with, float threshold)
-{
-    auto darkened = 0;
-    auto brightening = 0.f;
-
-    for (int y = 0; y < without.height(); ++y)
-        for (int x = 0; x < without.width(); ++x)
-        {
-            auto delta =
-                brightnessOf(with.at(x, y)) - brightnessOf(without.at(x, y));
-            darkened += delta < -threshold ? 1 : 0;
-            brightening = std::max(brightening, delta);
-        }
-
-    auto total = static_cast<float>(std::max(without.width() * without.height(), 1));
-    return {static_cast<float>(darkened) / total, brightening};
-}
-
 void checkCubeShadow(const PunctualLight& light, std::string_view name)
 {
     if (!Device::shared().isValid())
@@ -134,8 +65,8 @@ void checkCubeShadow(const PunctualLight& light, std::string_view name)
 
     auto lights = Vector<PunctualLight> {light};
     auto camera = overheadCamera();
-    auto lit = renderShadowScene(groundAndCube(), lights, false);
-    auto shadowed = renderShadowScene(groundAndCube(), lights, true);
+    auto lit = renderShadowScene(makeGroundAndCube(), lights, false);
+    auto shadowed = renderShadowScene(makeGroundAndCube(), lights, true);
     check(lit.image.isValid() && shadowed.image.isValid());
     check(shadowed.shadows.hasMaps());
 
@@ -159,8 +90,8 @@ void checkCubeShadow(const PunctualLight& light, std::string_view name)
                               shadowDark));
     check(std::abs(openShadowed - openLit) < 0.02f, "open ground keeps its light");
 
-    auto change = changeBetween(lit.image, shadowed.image, 0.05f);
-    check(change.darkenedFraction > 0.01f);
+    auto change = brightnessChange(lit.image, shadowed.image, 0.05f);
+    check(change.darkened > 0.01f);
     check(change.largestBrightening < 0.02f, "shadows only take light away");
 }
 
@@ -170,17 +101,17 @@ void checkNoAcne(const PunctualLight& light)
         return;
 
     auto lights = Vector<PunctualLight> {light};
-    auto lit = renderShadowScene(groundAndCube(false), lights, false);
-    auto shadowed = renderShadowScene(groundAndCube(false), lights, true);
+    auto lit = renderShadowScene(makeGroundAndCube(false), lights, false);
+    auto shadowed = renderShadowScene(makeGroundAndCube(false), lights, true);
     check(shadowed.shadows.hasMaps());
 
     if (!lit.image.isValid() || !shadowed.image.isValid())
         return;
 
-    auto change = changeBetween(lit.image, shadowed.image, 3.f / 255.f);
-    check(change.darkenedFraction < 0.002f,
+    auto change = brightnessChange(lit.image, shadowed.image, 3.f / 255.f);
+    check(change.darkened < 0.002f,
           eacp::Strings::format("{:.3f}% of a flat lit plane darkened",
-                                change.darkenedFraction * 100.f));
+                                change.darkened * 100.f));
 }
 } // namespace
 } // namespace ShadowRenderTests
@@ -188,27 +119,27 @@ void checkNoAcne(const PunctualLight& light)
 using namespace ShadowRenderTests;
 
 auto tSunShadow = test("Shadows/directionalLightShadowsTheGroundUnderTheCube") = []
-{ checkCubeShadow(sunLight({1.f, -1.2f, 0.3f}), "CubeShadowSun"); };
+{ checkCubeShadow(makeSunLight({1.f, -1.2f, 0.3f}), "CubeShadowSun"); };
 
 auto tPointShadow = test("Shadows/pointLightShadowsTheGroundUnderTheCube") = []
-{ checkCubeShadow(pointLightAt({-1.f, 2.5f, 0.f}), "CubeShadowPoint"); };
+{ checkCubeShadow(makePointLight({-1.f, 2.5f, 0.f}), "CubeShadowPoint"); };
 
 auto tSpotShadow = test("Shadows/spotLightShadowsTheGroundUnderTheCube") = []
 {
-    checkCubeShadow(spotLightAt({-1.f, 2.5f, 0.f}, {0.5f, 0.f, 0.f}),
+    checkCubeShadow(makeSpotLight({-1.f, 2.5f, 0.f}, {0.5f, 0.f, 0.f}),
                     "CubeShadowSpot");
 };
 
 auto tSunAcne = test("Shadows/flatPlaneUnderTheSunHasNoAcne") = []
 {
-    checkNoAcne(sunLight({0.7f, -0.7f, 0.2f}));
-    checkNoAcne(sunLight({1.f, -0.35f, 0.2f}));
+    checkNoAcne(makeSunLight({0.7f, -0.7f, 0.2f}));
+    checkNoAcne(makeSunLight({1.f, -0.35f, 0.2f}));
 };
 
 auto tLocalAcne = test("Shadows/flatPlaneUnderLocalLightsHasNoAcne") = []
 {
-    checkNoAcne(pointLightAt({-0.5f, 1.5f, 0.3f}));
-    checkNoAcne(spotLightAt({-1.5f, 2.f, 1.f}, {0.f, 0.f, 0.f}));
+    checkNoAcne(makePointLight({-0.5f, 1.5f, 0.3f}));
+    checkNoAcne(makeSpotLight({-1.5f, 2.f, 1.f}, {0.f, 0.f, 0.f}));
 };
 
 auto tShadowsOff = test("Shadows/lightsThatCastNoShadowLeaveTheImageAsItWas") = []
@@ -216,12 +147,12 @@ auto tShadowsOff = test("Shadows/lightsThatCastNoShadowLeaveTheImageAsItWas") = 
     if (!Device::shared().isValid())
         return;
 
-    auto light = sunLight({1.f, -1.2f, 0.3f});
+    auto light = makeSunLight({1.f, -1.2f, 0.3f});
     light.castsShadows = false;
     auto lights = Vector<PunctualLight> {light};
 
-    auto off = renderShadowScene(groundAndCube(), lights, false);
-    auto on = renderShadowScene(groundAndCube(), lights, true);
+    auto off = renderShadowScene(makeGroundAndCube(), lights, false);
+    auto on = renderShadowScene(makeGroundAndCube(), lights, true);
     check(!on.shadows.hasMaps());
 
     if (!off.image.isValid() || !on.image.isValid())
@@ -237,10 +168,10 @@ auto tShadowFrame = test("Shadows/theFrameRecordsWhatItDrew") = []
         return;
 
     auto lights =
-        Vector<PunctualLight> {sunLight({1.f, -1.2f, 0.3f}),
-                               pointLightAt({-1.f, 2.5f, 0.f}),
-                               spotLightAt({-1.f, 2.5f, 0.f}, {0.5f, 0.f, 0.f})};
-    auto rendered = renderShadowScene(groundAndCube(), lights, true);
+        Vector<PunctualLight> {makeSunLight({1.f, -1.2f, 0.3f}),
+                               makePointLight({-1.f, 2.5f, 0.f}),
+                               makeSpotLight({-1.f, 2.5f, 0.f}, {0.5f, 0.f, 0.f})};
+    auto rendered = renderShadowScene(makeGroundAndCube(), lights, true);
 
     check(rendered.shadows.cascades.size() == maxShadowCascades);
     check(rendered.shadows.spotViewProjections.size() == 1);
@@ -256,11 +187,11 @@ auto tInstancedShadows = test("Shadows/everyInstanceOfAnInstancedMeshCasts") = [
 
     constexpr auto spacing = 1.2f;
     auto offsets = Array<float, 3> {-spacing, 0.f, spacing};
-    auto model = groundAndCube();
+    auto model = makeGroundAndCube();
     for (auto x: offsets)
         model.nodes[1].instances.add(TRS {{x, 0.f, 0.f}, {}, {1.f, 1.f, 1.f}});
 
-    auto light = sunLight({1.f, -1.2f, 0.3f});
+    auto light = makeSunLight({1.f, -1.2f, 0.3f});
     auto lights = Vector<PunctualLight> {light};
     auto camera = overheadCamera();
     auto lit = renderShadowScene(model, lights, false);
@@ -294,7 +225,7 @@ auto tInstancedShadowsMatch =
     if (!Device::shared().isValid())
         return;
 
-    auto model = groundAndCube();
+    auto model = makeGroundAndCube();
     auto& instances = model.nodes[1].instances;
     instances.add(TRS {{-1.2f, 0.f, 0.f}, {}, {1.f, 1.f, 1.f}});
     instances.add(TRS {{0.f, 0.2f, 0.f},
@@ -303,9 +234,9 @@ auto tInstancedShadowsMatch =
     instances.add(TRS {{1.2f, 0.f, 0.3f}, {}, {0.7f, 1.4f, 0.7f}});
 
     auto lights =
-        Vector<PunctualLight> {sunLight({1.f, -1.2f, 0.3f}),
-                               pointLightAt({-1.f, 2.5f, -0.6f}),
-                               spotLightAt({0.8f, 2.2f, 1.2f}, {0.f, 0.f, 0.f})};
+        Vector<PunctualLight> {makeSunLight({1.f, -1.2f, 0.3f}),
+                               makePointLight({-1.f, 2.5f, -0.6f}),
+                               makeSpotLight({0.8f, 2.2f, 1.2f}, {0.f, 0.f, 0.f})};
 
     auto instanced = renderShadowScene(model, lights, true);
     auto expanded = renderShadowScene(expandInstances(model), lights, true);

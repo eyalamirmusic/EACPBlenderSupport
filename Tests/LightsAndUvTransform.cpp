@@ -27,17 +27,6 @@ bool nearVec3(const Vec3& a, const Vec3& b)
     return length(a - b) < 1e-5f;
 }
 
-int addLightNode(Model& model, const Light& light, const TRS& placement)
-{
-    model.lights.add(light);
-
-    auto node = Node {};
-    node.local = placement;
-    node.lightIndex = model.lights.size() - 1;
-    model.nodes.add(node);
-    return model.nodes.size() - 1;
-}
-
 Model modelWithOneScene()
 {
     auto model = Model {};

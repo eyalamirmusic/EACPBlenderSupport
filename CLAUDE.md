@@ -50,6 +50,12 @@ open build/Apps/Viewer/Viewer.app          # macOS
 build\Apps\Viewer\Viewer.exe               # Windows
 ```
 
+iOS and Android build on `studio` (Xcode, and the Android SDK with NDK
+30.0.16248370 in `~/Library/Android/sdk`; Gradle needs
+`JAVA_HOME=/opt/homebrew/opt/openjdk`). The README's "iOS" and "Android"
+sections have the configure lines, the simulator test run and the
+`Run<suite>OnAndroid` targets.
+
 Keep `EACP_UNITY_BUILD` off and pass it explicitly, as eacp's own CLAUDE.md
 says, so `compile_commands.json` keeps one entry per file.
 
@@ -85,6 +91,14 @@ which fetch eacp themselves share one copy.
   `Graphics::runWindowedApp<View>()` or `Apps::run<App>()`.
 - Libraries call `set_default_target_setting` (warnings, LTO in Release) and
   `add_ide_sources`.
+- Apps stay thin: what a demo works out that another app could use goes in
+  the libraries. For mobile, `BlenderSupport::Render::TouchNavigable<View>`
+  (`Input/TouchNavigation.h`) turns fingers into the mouse gestures the
+  views already answer, and `BlenderSupport::bundledAssetFile`
+  (`Files/BundledAssets.h`) reads back a model an app carries on iOS and
+  Android, where an app has no path to a file. `blender_bundle_assets`
+  (`CMake/BundleAssets.cmake`, defined once the library is added, so
+  downstream projects have it too) embeds it through eacp's ResEmbed.
 - Before writing a helper, check eacp's `Docs/Toolbox.md`: eacp probably has
   it (files, strings, maths, threads, images, JSON).
 - Follow eacp's must-know rules where they apply: `Threads/Mutex.h` rather

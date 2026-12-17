@@ -82,11 +82,6 @@ Color centreOf(const Image& image)
     return image.at(image.width() / 2, image.height() / 2);
 }
 
-float brightness(const Color& colour)
-{
-    return (colour.r + colour.g + colour.b) / 3.f;
-}
-
 RenderOptions withoutAmbient()
 {
     auto options = clampedOptions();

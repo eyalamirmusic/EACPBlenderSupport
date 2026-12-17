@@ -1,5 +1,4 @@
 #include "GoldenImages.h"
-#include "InstanceExpansion.h"
 
 #include <BlenderSupport/BlenderSupport.h>
 #include <BlenderSupportRender/BlenderSupportRender.h>

@@ -39,6 +39,24 @@ struct SpotConeFactors
 
 SpotConeFactors spotConeFactors(const PunctualLight& light);
 
+// A glTF light placed by its node's world matrix: at the node's origin,
+// shining along its local -Z. A range of none becomes 0, unlimited.
+PunctualLight placeLight(const Light& source, const Mat4& world);
+
+// A white directional light travelling along `travel`, in lux.
+PunctualLight makeSunLight(const Vec3& travel, float lux = 3.f);
+
+// A white point light, in candela, with no range limit.
+PunctualLight makePointLight(const Vec3& position, float candela = 12.f);
+
+// A white spot light at `position` aimed at `target`, in candela, its cone
+// angles in radians.
+PunctualLight makeSpotLight(const Vec3& position,
+                            const Vec3& target,
+                            float candela = 20.f,
+                            float innerConeAngle = 0.5f,
+                            float outerConeAngle = 0.8f);
+
 // Every light node reachable from the scene, with its world transform applied.
 Vector<PunctualLight> gatherSceneLights(const Model& model);
 

@@ -2,6 +2,8 @@
 
 #include "../Model/Model.h"
 
+#include <optional>
+
 namespace BlenderSupport
 {
 // A perspective camera as the renderer draws with it: a view matrix, the eye it
@@ -29,4 +31,13 @@ SceneCamera cameraFromNode(const Camera& camera, const Mat4& nodeWorld);
 
 // The nodes of the default scene that carry a camera, in node order.
 Vector<int> cameraNodes(const Model& model);
+
+// The first of cameraNodes, or -1 when the scene has no camera.
+int firstCameraNode(const Model& model);
+
+// The camera a node carries, placed by that node's entry in `worlds` (from
+// worldMatrices, posed to follow an animated camera). None when the node is
+// out of range or carries no camera.
+std::optional<SceneCamera>
+    cameraAtNode(const Model& model, int nodeIndex, Span<const Mat4> worlds);
 } // namespace BlenderSupport

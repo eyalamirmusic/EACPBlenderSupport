@@ -10,8 +10,12 @@ target_link_libraries(LitScene PRIVATE blender-support-render)
 set_target_properties(LitScene PROPERTIES MACOSX_BUNDLE TRUE)
 
 # The room comes from the repository's own assets (Assets/LitRoom.glb), which
-# the web build embeds in the page's file system.
-if (EMSCRIPTEN)
+# the web build embeds in the page's file system and iOS and Android in the app.
+if (IOS OR ANDROID)
+    blender_bundle_assets(LitScene
+            DIRECTORY "${BLENDER_SUPPORT_ASSET_DIRECTORY}"
+            FILES LitRoom.glb)
+elseif (EMSCRIPTEN)
     target_link_options(LitScene PRIVATE
             "--embed-file=${PROJECT_SOURCE_DIR}/Assets/LitRoom.glb@/Assets/LitRoom.glb")
     set_property(TARGET LitScene APPEND PROPERTY

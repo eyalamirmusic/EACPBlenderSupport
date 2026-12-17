@@ -156,4 +156,30 @@ void SkeletonOverlay::draw(GPU::RenderPass& pass,
     pass.bind(shader, range);
     pass.draw(vertices.size());
 }
+
+void SkeletonOverlay::drawOver(GPU::Frame& frame,
+                               const Model& model,
+                               Span<const Mat4> nodeWorlds,
+                               const SceneCamera& camera,
+                               int targetSampleCount,
+                               const SkeletonOverlayOptions& options)
+{
+    if (model.skins.empty())
+        return;
+
+    auto bones = boneSegments(model, nodeWorlds);
+    auto joints = jointPositions(model, nodeWorlds);
+
+    auto size = frame.pixelSize();
+    auto aspect = size.y > 0.f ? size.x / size.y : 1.f;
+
+    auto overlayOptions = options;
+    overlayOptions.colorFormat = GPU::pixelFormatFor(frame.drawableFormat());
+    overlayOptions.sampleCount = targetSampleCount;
+
+    auto keepPicture = GPU::RenderPassDescriptor {};
+    keepPicture.clear = false;
+    auto pass = frame.beginPass(keepPicture);
+    draw(pass, bones, joints, camera.viewProjection(aspect), overlayOptions);
+}
 } // namespace BlenderSupport::Render

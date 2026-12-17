@@ -5,6 +5,7 @@
 #include <numbers>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace BlenderSupport
 {
@@ -14,6 +15,21 @@ enum class LightType
     Point,
     Spot
 };
+
+constexpr std::string_view lightTypeName(LightType type)
+{
+    switch (type)
+    {
+        case LightType::Directional:
+            return "directional";
+        case LightType::Point:
+            return "point";
+        case LightType::Spot:
+            return "spot";
+    }
+
+    return "light";
+}
 
 struct Light
 {

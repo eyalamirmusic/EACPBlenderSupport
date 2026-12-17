@@ -1,10 +1,16 @@
 #pragma once
 
+#include "AnimatedModel.h"
+#include "Analysis/ImageAnalysis.h"
+#include "Analysis/ImageComparison.h"
 #include "Deformation.h"
 #include "Environment/EnvironmentLighting.h"
 #include "Environment/ShIrradiance.h"
 #include "Environment/SkyRenderer.h"
 #include "GpuModel.h"
+#include "Input/OrbitControls.h"
+#include "Input/TouchNavigation.h"
+#include "ModelImageView.h"
 #include "OrbitCamera.h"
 #include "PbrBinding.h"
 #include "PbrEnvironment.h"

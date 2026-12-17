@@ -4,16 +4,46 @@ find_package(NanoTest REQUIRED)
 
 set(NANO_TEST_GROUP_BY PREFIX)
 
+# Android runs the suites through adb on a device, which has none of the host's
+# paths, so there they read the copies RunOnAndroid.cmake pushes to it.
+if (ANDROID)
+    set(android_test_root "/data/local/tmp/BlenderSupportTests")
+    set(test_asset_directory "${android_test_root}/Assets")
+    set(test_sample_directory "${android_test_root}/Samples")
+    set(test_golden_directory "${android_test_root}/Goldens")
+    set(test_golden_output_directory "${android_test_root}/GoldenOutput")
+else ()
+    set(test_asset_directory "${PROJECT_SOURCE_DIR}/Assets")
+    set(test_sample_directory "${CMAKE_CURRENT_BINARY_DIR}/Assets")
+    set(test_golden_directory "${CMAKE_CURRENT_SOURCE_DIR}/Goldens")
+    set(test_golden_output_directory "${CMAKE_CURRENT_BINARY_DIR}/GoldenOutput")
+endif ()
+
+# On iOS a suite is an app the simulator installs and launches, as eacp's own
+# VideoTests is: xcrun simctl launch --console-pty <bundle id> prints the run.
+function(blender_add_ios_test_bundle target bundle_id)
+    if (IOS)
+        eacp_bundle_plist_template(plist)
+        set_target_properties(${target} PROPERTIES
+                MACOSX_BUNDLE_INFO_PLIST "${plist}"
+                MACOSX_BUNDLE_BUNDLE_NAME ${target}
+                MACOSX_BUNDLE_GUI_IDENTIFIER ${bundle_id}
+                XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER ${bundle_id})
+    endif ()
+endfunction()
+
 nano_add_executable(BlenderSupportTests
         SOURCES
             AnimationTests.cpp
             BlenderTests.cpp
             Bounds.cpp
+            BundledAssetsTests.cpp
             EnvironmentTests.cpp
             ExtensionTests.cpp
             GltfImporter.cpp
             ImageDecode.cpp
             KhronosMaterials.cpp
+            LibraryHelpers.cpp
             LightsAndUvTransform.cpp
             LiveModelTests.cpp
             MaterialExtensionTests.cpp
@@ -25,11 +55,16 @@ nano_add_executable(BlenderSupportTests
         TARGETS blender-support)
 
 target_compile_definitions(BlenderSupportTests PRIVATE
-        BLENDER_OWN_ASSET_DIRECTORY="${PROJECT_SOURCE_DIR}/Assets")
+        BLENDER_OWN_ASSET_DIRECTORY="${test_asset_directory}")
+blender_add_ios_test_bundle(BlenderSupportTests com.eacpblendersupport.tests)
+blender_bundle_assets(BlenderSupportTests ALL_PLATFORMS
+        DIRECTORY "${PROJECT_SOURCE_DIR}/Assets"
+        FILES CheckerCube.glb)
 
 # A stand-in Blender executable, so opening a .blend is tested end to end
-# (subprocess, export script, temporary .glb) on boxes without Blender.
-if (NOT EMSCRIPTEN)
+# (subprocess, export script, temporary .glb) on boxes without Blender. Not
+# where an app cannot start another program: the web, iOS and Android.
+if (NOT EMSCRIPTEN AND NOT IOS AND NOT ANDROID)
     add_executable(FakeBlender FakeBlender.cpp)
     target_link_libraries(FakeBlender PRIVATE eacp-core)
     set_default_target_setting(FakeBlender)
@@ -53,28 +88,62 @@ if (EACP_HAS_GPU)
                 GoldenScenes.cpp
                 InstancingRenderTests.cpp
                 KhronosMaterialRenderTests.cpp
+                LibraryRenderHelpers.cpp
                 MaterialExtensionRenderTests.cpp
                 PbrRenderTests.cpp
                 RenderTests.cpp
                 ShadowRenderTests.cpp
                 SkinningRenderTests.cpp
+                TouchNavigationTests.cpp
                 TransmissionRenderTests.cpp
             TARGETS blender-support-render eacp-test-support)
 
     if (BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS)
         target_compile_definitions(BlenderSupportRenderTests PRIVATE
-                BLENDER_SAMPLE_DIRECTORY="${sample_directory}")
+                BLENDER_SAMPLE_DIRECTORY="${test_sample_directory}")
     endif ()
 
     target_compile_definitions(BlenderSupportRenderTests PRIVATE
-            BLENDER_OWN_ASSET_DIRECTORY="${PROJECT_SOURCE_DIR}/Assets"
-            BLENDER_GOLDEN_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/Goldens"
-            BLENDER_GOLDEN_OUTPUT_DIRECTORY="${CMAKE_CURRENT_BINARY_DIR}/GoldenOutput")
+            BLENDER_OWN_ASSET_DIRECTORY="${test_asset_directory}"
+            BLENDER_GOLDEN_DIRECTORY="${test_golden_directory}"
+            BLENDER_GOLDEN_OUTPUT_DIRECTORY="${test_golden_output_directory}")
+    blender_add_ios_test_bundle(BlenderSupportRenderTests
+            com.eacpblendersupport.rendertests)
 
     # Only where the build compiles the renderer's shaders ahead of time.
     if (TARGET blender-support-render-shaders)
         target_sources(BlenderSupportRenderTests PRIVATE PrecompiledShaderTests.cpp)
     endif ()
+endif ()
+
+# Android runs nothing at build time: Run<suite>OnAndroid pushes a suite and
+# what it reads to the device or emulator adb reaches, and runs it there.
+if (ANDROID)
+    find_program(BLENDER_SUPPORT_ADB adb
+            HINTS "$ENV{ANDROID_HOME}/platform-tools"
+                "$ENV{ANDROID_SDK_ROOT}/platform-tools"
+                "${ANDROID_NDK}/../../platform-tools")
+
+    if (BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS)
+        set(android_samples "${sample_directory}")
+    endif ()
+
+    foreach (suite BlenderSupportTests BlenderSupportRenderTests)
+        if (TARGET ${suite})
+            add_custom_target(Run${suite}OnAndroid
+                    COMMAND "${CMAKE_COMMAND}"
+                        "-DADB=${BLENDER_SUPPORT_ADB}"
+                        "-DSUITE=$<TARGET_FILE:${suite}>"
+                        "-DDEVICE_ROOT=${android_test_root}"
+                        "-DASSETS=${PROJECT_SOURCE_DIR}/Assets"
+                        "-DSAMPLES=${android_samples}"
+                        "-DGOLDENS=${CMAKE_CURRENT_SOURCE_DIR}/Goldens"
+                        -P "${CMAKE_CURRENT_SOURCE_DIR}/RunOnAndroid.cmake"
+                    DEPENDS ${suite}
+                    USES_TERMINAL
+                    VERBATIM)
+        endif ()
+    endforeach ()
 endif ()
 
 # The Viewer's hot reload, headless: a half-written model is ignored, the

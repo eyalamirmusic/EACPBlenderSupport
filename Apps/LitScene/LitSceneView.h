@@ -25,7 +25,7 @@ std::optional<FilePath> defaultSceneFile();
 // off, 1-9 toggle whether that light casts a shadow, E toggles the
 // environment light, = and - change exposure, R reframes the orbit camera, O
 // opens another glTF scene.
-struct LitSceneView final : GPU::GPUView
+struct LitSceneView final : TouchNavigable<GPU::GPUView>
 {
     explicit LitSceneView(const std::optional<FilePath>& file = {});
 

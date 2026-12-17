@@ -20,55 +20,7 @@ constexpr auto roomExposure = 0.6f;
 
 std::optional<FilePath> firstSceneFile(const Vector<std::string>& files)
 {
-    for (const auto& entry: files)
-    {
-        auto path = FilePath {entry};
-
-        if (formatFromPath(path) != ModelFormat::Unknown)
-            return path;
-    }
-
-    return std::nullopt;
-}
-
-int lightForDigit(std::uint16_t keyCode)
-{
-    constexpr Array<std::uint16_t, 9> digits {Graphics::KeyCode::Num1,
-                                              Graphics::KeyCode::Num2,
-                                              Graphics::KeyCode::Num3,
-                                              Graphics::KeyCode::Num4,
-                                              Graphics::KeyCode::Num5,
-                                              Graphics::KeyCode::Num6,
-                                              Graphics::KeyCode::Num7,
-                                              Graphics::KeyCode::Num8,
-                                              Graphics::KeyCode::Num9};
-
-    for (int i = 0; i < static_cast<int>(digits.size()); ++i)
-        if (digits[i] == keyCode)
-            return i;
-
-    return -1;
-}
-
-const char* lightTypeName(LightType type)
-{
-    switch (type)
-    {
-        case LightType::Directional:
-            return "directional";
-        case LightType::Point:
-            return "point";
-        case LightType::Spot:
-            return "spot";
-    }
-
-    return "light";
-}
-
-int firstCameraNode(const Model& model)
-{
-    auto nodes = cameraNodes(model);
-    return nodes.empty() ? -1 : nodes.front();
+    return sortAssetFiles(files).firstModel();
 }
 } // namespace
 
@@ -81,7 +33,7 @@ std::optional<FilePath> defaultSceneFile()
         return path;
 #endif
 
-    return std::nullopt;
+    return bundledAssetFile("LitRoom.glb");
 }
 
 LitSceneView::LitSceneView(const std::optional<FilePath>& file)
@@ -150,7 +102,8 @@ bool LitSceneView::loadSceneFile(const FilePath& path)
 void LitSceneView::openFilePicker()
 {
     auto pickerOptions = Apps::FilePickerOptions {};
-    pickerOptions.allowedExtensions = {"glb", "gltf", "obj", "blend"};
+    pickerOptions.allowedExtensions =
+        pickerExtensions({.environments = false, .companions = false});
     pickerOptions.title = "Open a Scene";
 
     Apps::chooseFileAsync(pickerOptions,
@@ -189,8 +142,7 @@ SceneCamera LitSceneView::currentCamera() const
 
     auto worlds = player ? worldMatrices(model, player->evaluate(model))
                          : worldMatrices(model);
-    const auto& node = model.nodes[cameraNode];
-    return cameraFromNode(model.cameras[node.cameraIndex], worlds[cameraNode]);
+    return cameraAtNode(model, cameraNode, worlds).value_or(orbit.sceneCamera());
 }
 
 void LitSceneView::toggleLightShadow(int lightIndex)
@@ -234,11 +186,7 @@ void LitSceneView::useOrbitCamera()
     if (!flyingThrough)
         return;
 
-    auto camera = currentCamera();
-    auto forward = camera.forward();
-    orbit.target = camera.eye + forward * orbit.distance;
-    orbit.yaw = std::atan2(-forward.x, -forward.z);
-    orbit.pitch = std::asin(std::clamp(-forward.y, -1.f, 1.f));
+    orbit.lookAlong(currentCamera());
     flyingThrough = false;
 }
 
@@ -258,7 +206,7 @@ void LitSceneView::render(GPU::Frame& frame)
 
 void LitSceneView::mouseDown(const Graphics::MouseEvent& event)
 {
-    if (event.button == Graphics::MouseButton::Left && event.clickCount >= 2)
+    if (isReframeClick(event))
     {
         flyingThrough = false;
         orbit.frame(gpuModel.bounds);
@@ -269,17 +217,7 @@ void LitSceneView::mouseDown(const Graphics::MouseEvent& event)
 void LitSceneView::mouseDragged(const Graphics::MouseEvent& event)
 {
     useOrbitCamera();
-
-    auto isPan =
-        event.button == Graphics::MouseButton::Middle
-        || event.button == Graphics::MouseButton::Right
-        || (event.button == Graphics::MouseButton::Left && event.modifiers.shift);
-
-    if (isPan)
-        orbit.pan(event.delta.x, event.delta.y, std::max(1.f, getLocalBounds().h));
-    else if (event.button == Graphics::MouseButton::Left)
-        orbit.orbit(event.delta.x, event.delta.y);
-
+    dragOrbitCamera(orbit, event, getLocalBounds().h);
     updateTitle();
     repaint();
 }
@@ -287,9 +225,7 @@ void LitSceneView::mouseDragged(const Graphics::MouseEvent& event)
 void LitSceneView::mouseWheel(const Graphics::MouseEvent& event)
 {
     useOrbitCamera();
-    auto step =
-        event.preciseScrolling ? event.delta.y * 0.01f : event.delta.y * 0.1f;
-    orbit.dolly(std::exp(-step));
+    wheelOrbitCamera(orbit, event);
     repaint();
 }
 
@@ -298,7 +234,7 @@ void LitSceneView::mouseMagnify(const Graphics::MouseEvent& event)
     if (event.magnifyScale > 0.f)
     {
         useOrbitCamera();
-        orbit.dolly(1.f / event.magnifyScale);
+        magnifyOrbitCamera(orbit, event);
         repaint();
     }
 }
@@ -307,12 +243,12 @@ void LitSceneView::keyDown(const Graphics::KeyEvent& event)
 {
     using namespace Graphics::KeyCode;
 
-    auto digit = lightForDigit(event.keyCode);
+    auto digit = digitKeyIndex(event.keyCode);
 
     if (digit >= 0)
         toggleLightShadow(digit);
     else if (event.keyCode == Space && player)
-        player->isPlaying() ? player->pause() : player->resume();
+        player->togglePlaying();
     else if (event.keyCode == F)
         flyingThrough = !flyingThrough && cameraNode >= 0;
     else if (event.keyCode == S)
@@ -321,9 +257,9 @@ void LitSceneView::keyDown(const Graphics::KeyEvent& event)
         options.environmentIntensity =
             options.environmentIntensity > 0.f ? 0.f : roomEnvironmentIntensity;
     else if (event.keyCode == Equals)
-        options.exposure = std::min(options.exposure * std::sqrt(2.f), 256.f);
+        options.exposure = stepExposure(options.exposure, 0.5f);
     else if (event.keyCode == Minus)
-        options.exposure = std::max(options.exposure / std::sqrt(2.f), 1.f / 256.f);
+        options.exposure = stepExposure(options.exposure, -0.5f);
     else if (event.keyCode == R)
     {
         flyingThrough = false;

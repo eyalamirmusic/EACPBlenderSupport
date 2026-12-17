@@ -12,10 +12,7 @@
 #include <eacp/GPU/GPU.h>
 #include <eacp/Graphics/Graphics.h>
 
-#include <algorithm>
 #include <chrono>
-#include <cmath>
-#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -27,128 +24,6 @@ using namespace BlenderSupport::Render;
 
 namespace
 {
-void appendFace(Primitive& primitive,
-                const Array<Vec3, 4>& positions,
-                const Vec3& normal,
-                const Vec4& colour)
-{
-    auto base = static_cast<std::uint32_t>(primitive.vertices.size());
-    constexpr Array<Vec2, 4> uvs {{{0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}}};
-
-    for (int i = 0; i < 4; ++i)
-    {
-        auto vertex = Vertex {};
-        vertex.position = positions[i];
-        vertex.normal = normal;
-        vertex.uv0 = uvs[i];
-        vertex.colour = colour;
-        primitive.vertices.add(vertex);
-        primitive.bounds.include(vertex.position);
-    }
-
-    primitive.indices.add({base, base + 1, base + 2, base, base + 2, base + 3});
-}
-
-Model makeFallbackCube()
-{
-    auto model = Model {};
-
-    auto material = Material {};
-    material.name = "FallbackCube";
-    material.roughnessFactor = 0.6f;
-    material.metallicFactor = 0.f;
-    model.materials.add(material);
-
-    auto primitive = Primitive {};
-    primitive.materialIndex = 0;
-
-    appendFace(primitive,
-               {{{-0.5f, -0.5f, 0.5f},
-                 {0.5f, -0.5f, 0.5f},
-                 {0.5f, 0.5f, 0.5f},
-                 {-0.5f, 0.5f, 0.5f}}},
-               {0.f, 0.f, 1.f},
-               {0.85f, 0.35f, 0.30f, 1.f});
-
-    appendFace(primitive,
-               {{{0.5f, -0.5f, -0.5f},
-                 {-0.5f, -0.5f, -0.5f},
-                 {-0.5f, 0.5f, -0.5f},
-                 {0.5f, 0.5f, -0.5f}}},
-               {0.f, 0.f, -1.f},
-               {0.30f, 0.72f, 0.85f, 1.f});
-
-    appendFace(primitive,
-               {{{0.5f, -0.5f, 0.5f},
-                 {0.5f, -0.5f, -0.5f},
-                 {0.5f, 0.5f, -0.5f},
-                 {0.5f, 0.5f, 0.5f}}},
-               {1.f, 0.f, 0.f},
-               {0.36f, 0.78f, 0.42f, 1.f});
-
-    appendFace(primitive,
-               {{{-0.5f, -0.5f, -0.5f},
-                 {-0.5f, -0.5f, 0.5f},
-                 {-0.5f, 0.5f, 0.5f},
-                 {-0.5f, 0.5f, -0.5f}}},
-               {-1.f, 0.f, 0.f},
-               {0.84f, 0.40f, 0.78f, 1.f});
-
-    appendFace(primitive,
-               {{{-0.5f, 0.5f, 0.5f},
-                 {0.5f, 0.5f, 0.5f},
-                 {0.5f, 0.5f, -0.5f},
-                 {-0.5f, 0.5f, -0.5f}}},
-               {0.f, 1.f, 0.f},
-               {0.92f, 0.76f, 0.28f, 1.f});
-
-    appendFace(primitive,
-               {{{-0.5f, -0.5f, -0.5f},
-                 {0.5f, -0.5f, -0.5f},
-                 {0.5f, -0.5f, 0.5f},
-                 {-0.5f, -0.5f, 0.5f}}},
-               {0.f, -1.f, 0.f},
-               {0.34f, 0.46f, 0.88f, 1.f});
-
-    auto mesh = Mesh {};
-    mesh.name = "Cube";
-    mesh.bounds = primitive.bounds;
-    mesh.primitives.add(std::move(primitive));
-    model.bounds = mesh.bounds;
-    model.meshes.add(std::move(mesh));
-
-    auto node = Node {};
-    node.name = "Cube";
-    node.meshIndex = 0;
-    model.nodes.add(std::move(node));
-
-    auto scene = Scene {};
-    scene.name = "Default";
-    scene.roots.add(0);
-    model.scenes.add(std::move(scene));
-    model.defaultScene = 0;
-
-    return model;
-}
-
-bool isEnvironmentFile(const FilePath& path)
-{
-    return path.hasExtension("hdr");
-}
-
-bool isModelFile(const FilePath& path)
-{
-    return formatFromPath(path) != ModelFormat::Unknown;
-}
-
-// A .gltf's buffers and images are picked with it, since a page reads only the
-// files it is handed, each pick copied into a folder of its own.
-Vector<std::string> pickableExtensions()
-{
-    return {
-        "glb", "gltf", "obj", "mtl", "blend", "hdr", "bin", "png", "jpg", "jpeg"};
-}
-
 struct ViewerFiles
 {
     std::optional<FilePath> model;
@@ -169,42 +44,18 @@ LiveModelOptions liveOptionsFor(const ViewerFiles& files)
     return options;
 }
 
-ViewerFiles sortFiles(const Vector<FilePath>& files)
+template <typename Paths>
+ViewerFiles sortFiles(const Paths& files)
 {
-    auto sorted = ViewerFiles {};
-
-    for (const auto& path: files)
-    {
-        if (!sorted.model && isModelFile(path))
-            sorted.model = path;
-        else if (!sorted.environment && isEnvironmentFile(path))
-            sorted.environment = path;
-    }
-
-    return sorted;
-}
-
-ViewerFiles sortFiles(const Vector<std::string>& files)
-{
-    auto paths = Vector<FilePath> {};
-
-    for (const auto& entry: files)
-        paths.add(FilePath {entry});
-
-    return sortFiles(paths);
-}
-
-bool isNearColor(const Graphics::Color& actual,
-                 const Graphics::Color& expected,
-                 float tolerance)
-{
-    return std::abs(actual.r - expected.r) <= tolerance
-           && std::abs(actual.g - expected.g) <= tolerance
-           && std::abs(actual.b - expected.b) <= tolerance;
+    auto sorted = sortAssetFiles(files);
+    auto viewerFiles = ViewerFiles {};
+    viewerFiles.model = sorted.firstModel();
+    viewerFiles.environment = sorted.firstEnvironment();
+    return viewerFiles;
 }
 } // namespace
 
-struct ViewerView final : GPU::GPUView
+struct ViewerView final : TouchNavigable<GPU::GPUView>
 {
     explicit ViewerView(const ViewerFiles& initialFiles = {}, int samples = 4)
         : live(liveOptionsFor(initialFiles))
@@ -226,25 +77,26 @@ struct ViewerView final : GPU::GPUView
             openModelFile(*initialFiles.model);
 
         if (live.getShownPath().empty())
-            showModel(makeFallbackCube(), false);
+            showModel(makeColouredCube(), false);
 
         if (initialFiles.environment)
             loadEnvironmentFile(*initialFiles.environment);
     }
 
+    const Model& model() const { return shown.getModel(); }
+    const GpuModel& gpuModel() const { return shown.getGpuModel(); }
+
     void showModel(const Model& modelToShow, bool keepCamera)
     {
-        auto clip = keepCamera && player ? player->getClip() : 0;
+        auto clip = keepCamera ? shown.getPlayer().getClip() : 0;
 
-        model = modelToShow;
-        gpuModel = GpuModel::upload(model);
-        player.emplace(model);
+        shown.setModel(modelToShow);
         playClip(clip);
 
         if (!keepCamera)
-            camera.frame(gpuModel.bounds);
+            camera.frame(gpuModel().bounds);
 
-        setContinuous(!model.animations.empty());
+        setContinuous(shown.hasAnimations());
         repaint();
     }
 
@@ -290,19 +142,20 @@ struct ViewerView final : GPU::GPUView
 
     void playClip(int clip)
     {
-        if (model.animations.empty())
+        if (!shown.hasAnimations())
         {
-            pose.update(model, restPose(model));
+            shown.refreshPose();
             return;
         }
 
-        auto count = model.animations.size();
-        auto wrappedClip = ((clip % count) + count) % count;
-        player->play(wrappedClip);
-        player->setLooping(true);
-        pose.update(model, player->evaluate(model));
+        auto count = shown.clipCount();
+        auto wrappedClip = wrapIndex(clip, count);
+        auto& player = shown.getPlayer();
+        player.play(wrappedClip);
+        player.setLooping(true);
+        shown.refreshPose();
 
-        const auto& name = model.animations[wrappedClip].name;
+        const auto& name = model().animations[wrappedClip].name;
         Console::print(Strings::format("Viewer: clip {}/{} {}",
                                        wrappedClip + 1,
                                        count,
@@ -311,24 +164,17 @@ struct ViewerView final : GPU::GPUView
 
     void togglePlayback()
     {
-        if (!player || model.animations.empty())
+        if (!shown.hasAnimations())
             return;
 
-        if (player->isPlaying())
-            player->pause();
-        else
-            player->resume();
-
-        setContinuous(player->isPlaying());
+        auto& player = shown.getPlayer();
+        player.togglePlaying();
+        setContinuous(player.isPlaying());
     }
 
     void update(Threads::FrameTime time) override
     {
-        if (!player || model.animations.empty())
-            return;
-
-        player->update(static_cast<float>(time.delta));
-        pose.update(model, player->evaluate(model));
+        shown.update(static_cast<float>(time.delta));
     }
 
     void loadFiles(const ViewerFiles& files)
@@ -361,7 +207,7 @@ struct ViewerView final : GPU::GPUView
     void openFilePicker()
     {
         auto pickerOptions = Apps::FilePickerOptions {};
-        pickerOptions.allowedExtensions = pickableExtensions();
+        pickerOptions.allowedExtensions = pickerExtensions();
         pickerOptions.title = "Open glTF, OBJ or .blend Model or HDR Environment";
         pickerOptions.allowMultiple = true;
 
@@ -372,57 +218,36 @@ struct ViewerView final : GPU::GPUView
 
     void mouseDown(const Graphics::MouseEvent& event) override
     {
-        if (event.button == Graphics::MouseButton::Left && event.clickCount >= 2)
+        if (isReframeClick(event))
         {
-            camera.frame(gpuModel.bounds);
+            camera.frame(gpuModel().bounds);
             repaint();
         }
     }
 
     void mouseDragged(const Graphics::MouseEvent& event) override
     {
-        auto isPan = event.button == Graphics::MouseButton::Middle
-                     || event.button == Graphics::MouseButton::Right
-                     || (event.button == Graphics::MouseButton::Left
-                         && event.modifiers.shift);
-
-        if (isPan)
-        {
-            auto height = std::max(1.f, getLocalBounds().h);
-            camera.pan(event.delta.x, event.delta.y, height);
+        if (dragOrbitCamera(camera, event, getLocalBounds().h))
             repaint();
-            return;
-        }
-
-        if (event.button == Graphics::MouseButton::Left)
-        {
-            camera.orbit(event.delta.x, event.delta.y);
-            repaint();
-        }
     }
 
     void mouseWheel(const Graphics::MouseEvent& event) override
     {
-        auto step =
-            event.preciseScrolling ? event.delta.y * 0.01f : event.delta.y * 0.1f;
-        camera.dolly(std::exp(-step));
-        repaint();
+        if (wheelOrbitCamera(camera, event))
+            repaint();
     }
 
     void mouseMagnify(const Graphics::MouseEvent& event) override
     {
-        if (event.magnifyScale > 0.f)
-        {
-            camera.dolly(1.f / event.magnifyScale);
+        if (magnifyOrbitCamera(camera, event))
             repaint();
-        }
     }
 
     void keyDown(const Graphics::KeyEvent& event) override
     {
         if (event.keyCode == Graphics::KeyCode::R)
         {
-            camera.frame(gpuModel.bounds);
+            camera.frame(gpuModel().bounds);
             repaint();
         }
         else if (event.keyCode == Graphics::KeyCode::L)
@@ -460,9 +285,9 @@ struct ViewerView final : GPU::GPUView
         {
             togglePlayback();
         }
-        else if (event.keyCode == Graphics::KeyCode::N && player)
+        else if (event.keyCode == Graphics::KeyCode::N)
         {
-            playClip(player->getClip() + 1);
+            playClip(shown.getPlayer().getClip() + 1);
             repaint();
         }
         else if (event.keyCode == Graphics::KeyCode::T)
@@ -480,12 +305,12 @@ struct ViewerView final : GPU::GPUView
 
     bool fileDragEnter(const Vector<std::string>& files, Graphics::Point) override
     {
-        return !sortFiles(files).empty();
+        return !sortAssetFiles(files).empty();
     }
 
     bool fileDragMove(const Vector<std::string>& files, Graphics::Point) override
     {
-        return !sortFiles(files).empty();
+        return !sortAssetFiles(files).empty();
     }
 
     void filesDropped(const Vector<std::string>& files, Graphics::Point) override
@@ -495,22 +320,17 @@ struct ViewerView final : GPU::GPUView
 
     void changeExposure(float stops)
     {
-        options.exposure =
-            std::clamp(options.exposure * std::exp2(stops), 1.f / 256.f, 256.f);
+        options.exposure = stepExposure(options.exposure, stops);
         Console::print(Strings::format("Viewer: exposure {:.3f}", options.exposure));
         repaint();
     }
 
     void render(GPU::Frame& frame) override
     {
-        auto deformation = pose.deformation();
-        renderer.render(frame, gpuModel, camera, options, deformation);
+        renderer.render(frame, gpuModel(), camera, options, shown.deformation());
     }
 
-    Model model;
-    std::optional<AnimationPlayer> player;
-    PoseDeformation pose;
-    GpuModel gpuModel;
+    AnimatedModel shown;
     OrbitCamera camera;
     RenderOptions options;
     Renderer renderer;
@@ -519,18 +339,11 @@ struct ViewerView final : GPU::GPUView
     int errorCount = 0;
 };
 
-// The share of the image that is not the background: the model's coverage.
-float litFraction(const Graphics::Image& image, const Graphics::Color& background)
+float coverageOf(const Graphics::Image& image, const RenderOptions& options)
 {
-    auto lit = 0;
-
-    for (int y = 0; y < image.height(); ++y)
-        for (int x = 0; x < image.width(); ++x)
-            if (!isNearColor(image.at(x, y), background, 0.03f))
-                ++lit;
-
-    auto total = std::max(image.width() * image.height(), 1);
-    return static_cast<float>(lit) / static_cast<float>(total);
+    return image.isValid()
+               ? measureCoverage(image, displayedBackground(options)).fraction
+               : 0.f;
 }
 
 // Passes when the corner shows the background and the model covers a visible
@@ -561,9 +374,9 @@ int runCheck(const ViewerFiles& files)
     auto background = displayedBackground(view.options);
     auto center = image.at(image.width() / 2, image.height() / 2);
     auto corner = image.at(2, 2);
-    auto centerLit = !isNearColor(center, background, 0.03f);
-    auto cornerClear = isNearColor(corner, background, 0.03f);
-    auto coverage = litFraction(image, background);
+    auto centerLit = !isNearRgb(center, background, 0.03f);
+    auto cornerClear = isNearRgb(corner, background, 0.03f);
+    auto coverage = coverageOf(image, view.options);
     auto passed = cornerClear && coverage >= minimumLitFraction;
 
     Console::print(
@@ -582,12 +395,6 @@ int runCheck(const ViewerFiles& files)
                         passed ? "PASS" : "FAIL"));
 
     return passed ? 0 : 1;
-}
-
-bool sameCamera(const OrbitCamera& a, const OrbitCamera& b)
-{
-    return a.target == b.target && a.yaw == b.yaw && a.pitch == b.pitch
-           && a.distance == b.distance;
 }
 
 bool showsModel(const Model& shown, const Model& expected)
@@ -649,7 +456,7 @@ int runCheckReload(const FilePath& first, const FilePath& second)
         [&] { return view.errorCount > 0 || view.reloadCount > 0; },
         Time::MS {5000});
     auto partialIgnored = partialSeen && view.errorCount > 0 && view.reloadCount == 0
-                          && sameCamera(view.camera, cameraBefore);
+                          && view.camera.hasSameViewAs(cameraBefore);
 
     auto sinceWrite = Time::Stopwatch {};
     Files::writeFile(shown, bytes);
@@ -657,14 +464,11 @@ int runCheckReload(const FilePath& first, const FilePath& second)
                                                Time::MS {5000});
     auto latencyMs = sinceWrite.elapsedMilliseconds();
 
-    auto cameraKept = sameCamera(view.camera, cameraBefore);
-    auto modelReplaced = showsModel(view.model, *expected.model);
+    auto cameraKept = view.camera.hasSameViewAs(cameraBefore);
+    auto modelReplaced = showsModel(view.model(), *expected.model);
 
-    view.camera.frame(view.gpuModel.bounds);
-    auto image = view.renderToImage(1.f);
-    auto coverage = image.isValid()
-                        ? litFraction(image, displayedBackground(view.options))
-                        : 0.f;
+    view.camera.frame(view.gpuModel().bounds);
+    auto coverage = coverageOf(view.renderToImage(1.f), view.options);
 
     auto passed = partialIgnored && reloaded && latencyMs < maximumLatencyMs
                   && cameraKept && modelReplaced && coverage >= minimumLitFraction;
@@ -725,7 +529,7 @@ int runCheckLiveLink(const FilePath& folder, int reloads)
         ++updates;
 
         auto kept = update.reloaded && cameraBefore
-                    && sameCamera(view.camera, *cameraBefore);
+                    && view.camera.hasSameViewAs(*cameraBefore);
 
         if (update.reloaded && !kept)
             camerasKept = false;
@@ -751,10 +555,7 @@ int runCheckLiveLink(const FilePath& folder, int reloads)
     auto finished = Threads::runEventLoopUntil(
         [&] { return view.reloadCount >= reloads || view.errorCount > 0; }, timeout);
 
-    auto image = view.renderToImage(1.f);
-    auto coverage = image.isValid()
-                        ? litFraction(image, displayedBackground(view.options))
-                        : 0.f;
+    auto coverage = coverageOf(view.renderToImage(1.f), view.options);
 
     auto passed = finished && view.reloadCount == reloads && view.errorCount == 0
                   && camerasKept && coverage >= minimumLitFraction;
@@ -823,6 +624,10 @@ int main(int argc, char** argv)
     }
 
     auto files = ViewerDemo::sortFiles(paths);
+
+    if (files.empty())
+        files.model = BlenderSupport::bundledAssetFile("MultiMaterial.glb");
+
     files.blender = blender;
     files.shadows = shadows;
 

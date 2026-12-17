@@ -72,4 +72,25 @@ Vector<int> cameraNodes(const Model& model)
     std::sort(nodes.begin(), nodes.end());
     return nodes;
 }
+
+int firstCameraNode(const Model& model)
+{
+    auto nodes = cameraNodes(model);
+    return nodes.empty() ? -1 : nodes.front();
+}
+
+std::optional<SceneCamera>
+    cameraAtNode(const Model& model, int nodeIndex, Span<const Mat4> worlds)
+{
+    if (nodeIndex < 0 || nodeIndex >= model.nodes.size()
+        || nodeIndex >= static_cast<int>(worlds.size()))
+        return std::nullopt;
+
+    auto cameraIndex = model.nodes[nodeIndex].cameraIndex;
+
+    if (cameraIndex < 0 || cameraIndex >= model.cameras.size())
+        return std::nullopt;
+
+    return cameraFromNode(model.cameras[cameraIndex], worlds[nodeIndex]);
+}
 } // namespace BlenderSupport

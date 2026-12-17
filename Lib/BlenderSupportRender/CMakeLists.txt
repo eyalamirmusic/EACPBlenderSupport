@@ -1,11 +1,17 @@
 add_library(blender-support-render STATIC)
 
 target_sources(blender-support-render PRIVATE
+        AnimatedModel.cpp
+        Analysis/ImageAnalysis.cpp
+        Analysis/ImageComparison.cpp
         Deformation.cpp
         Environment/EnvironmentLighting.cpp
         Environment/SkyRenderer.cpp
         GpuModel.cpp
+        Input/OrbitControls.cpp
+        Input/TouchNavigation.cpp
         MaterialMaps.cpp
+        ModelImageView.cpp
         OrbitCamera.cpp
         PbrBinding.cpp
         PoseDeformation.cpp

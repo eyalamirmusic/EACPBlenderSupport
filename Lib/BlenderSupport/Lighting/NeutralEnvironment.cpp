@@ -52,4 +52,18 @@ HdrImage makeNeutralEnvironment(int height)
 
     return image;
 }
+
+HdrImage makeWhiteFurnaceEnvironment()
+{
+    return HdrImage::filled(64, 32, {1.f, 1.f, 1.f});
+}
+
+Vector<NamedEnvironment> builtInEnvironments()
+{
+    auto environments = Vector<NamedEnvironment> {};
+    environments.add(NamedEnvironment {"Studio", makeNeutralEnvironment()});
+    environments.add(
+        NamedEnvironment {"White furnace", makeWhiteFurnaceEnvironment()});
+    return environments;
+}
 } // namespace BlenderSupport
