@@ -455,8 +455,8 @@ auto tTransmissionReplacesDiffuse =
               + comparison.describe());
 
     // Lit only by a sun behind the camera: the opaque sphere shows its red
-    // base, the transmissive one lets the light through, away from the
-    // camera, and stays dark.
+    // base. The transmissive one has none, but as in glTF-Sample-Viewer the
+    // sun still passes through it, a dimmer red glow from its rough lobe.
     auto litFrom = [](const Material& material, float lightYaw)
     {
         auto model = sphereModel(material);
@@ -469,8 +469,9 @@ auto tTransmissionReplacesDiffuse =
     auto through =
         centreMean(renderSphere(litFrom(glass, 0.f), "TransmissiveSunFront", 0.f));
     check(front.r > 0.3f, "the sun lights the opaque base");
-    check(through.r < front.r * 0.3f,
+    check(through.r < front.r * 0.5f,
           "full transmission replaces the diffuse base the sun lights");
+    check(through.r > through.g + 0.1f, "a sun in front passes through the glass");
 
     auto behind = centreMean(renderSphere(
         litFrom(glass, std::numbers::pi_v<float>), "TransmissiveSunBehind", 0.f));

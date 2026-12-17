@@ -347,6 +347,14 @@ struct PbrShader final : GPU::ShaderProgram
             (modelMatrix * float4(instance.direction(tangent.xyz()), 0.f)).xyz());
         auto fragBitangent = varying(
             (modelMatrix * float4(instance.direction(localBitangent), 0.f)).xyz());
+        auto worldAxisLength = [&](float x, float y, float z)
+        {
+            auto axis = instance.direction(float3(constant(x), y, z));
+            return length((modelMatrix * float4(axis, 0.f)).xyz());
+        };
+        auto fragModelScale = varying(float3(worldAxisLength(1.f, 0.f, 0.f),
+                                             worldAxisLength(0.f, 1.f, 0.f),
+                                             worldAxisLength(0.f, 0.f, 1.f)));
         auto fragUv0 = varying(uv0);
         auto fragUv1 = varying(uv1);
         auto fragColour = varying(colour);
@@ -545,7 +553,8 @@ struct PbrShader final : GPU::ShaderProgram
 
         // Thin-walled transmission sees straight through; with a volume the
         // view ray refracts into it and travels the thickness inside, which
-        // is in the mesh's units and so scaled by the node's scale.
+        // is in the mesh's units and so scaled by the node's and the
+        // instance's scale.
         auto transmissionFactor =
             extensionFactors[2].x() * mapSample(MaterialMap::transmission).x();
         auto iorRoughnessScale = clamp(ior * 2.f - 2.f, 0.f, 1.f);
@@ -554,13 +563,10 @@ struct PbrShader final : GPU::ShaderProgram
         auto transmissionAlphaSquared = transmissionAlpha * transmissionAlpha;
         auto thickness =
             extensionFactors[2].y() * mapSample(MaterialMap::thickness).y();
-        auto modelScale = float3(length(modelMatrix[0].xyz()),
-                                 length(modelMatrix[1].xyz()),
-                                 length(modelMatrix[2].xyz()));
         auto refracted = normalize(refract(-v, n, 1.f / ior));
         auto throughDirection = select(hasVolume, refracted, -v);
         auto volumeRay = select(
-            hasVolume, refracted * thickness * modelScale, splat(constant(0.f)));
+            hasVolume, refracted * thickness * fragModelScale, splat(constant(0.f)));
         auto pathLength = length(volumeRay);
         auto attenuationDistance = extensionFactors[2].z();
         auto attenuationColour = max(extensionFactors[3].xyz(), 1e-4f);
@@ -780,33 +786,37 @@ struct PbrShader final : GPU::ShaderProgram
                            radiance * coatNDotL * coatSpecular * shadowing.get();
                    });
 
-            // Light from behind passes through to the viewer around the
-            // light's mirror image in the surface; the surface's own shadow
-            // map would hide it, so it is left unshadowed. Unlike
-            // glTF-Sample-Viewer, a light in front transmits nothing: its
-            // mirror image lies inside the surface.
-            ifThen(
-                hasTransmission,
-                [&]
-                {
-                    auto throughLight = normalize(toLight - volumeRay);
-                    auto mirrored =
-                        normalize(throughLight - n * (2.f * dot(n, throughLight)));
-                    auto halfway = normalize(mirrored + v);
-                    auto btdfFresnel =
-                        fresnelSchlick(f0, f90, clamp(dot(v, halfway), 0.f, 1.f));
-                    auto btdf =
-                        (1.f - btdfFresnel) * diffuseColour
-                        * (smithVisibility(clamp(dot(n, mirrored), 0.f, 1.f),
-                                           nDotV,
-                                           transmissionAlphaSquared)
-                           * ggxDistribution(clamp(dot(n, halfway), 0.f, 1.f),
-                                             transmissionAlphaSquared));
-                    auto fromBehind =
-                        select(dot(n, mirrored) > 0.f, constant(1.f), constant(0.f));
-                    directDiffuse += radiance * nDotL * diffuse * shadowing.get();
-                    directTransmission += attenuated(radiance * btdf) * fromBehind;
-                });
+            // glTF-Sample-Viewer's punctual transmission: the light, seen from
+            // where the refracted view ray leaves the volume, passes through
+            // around its mirror image in the surface, a GGX lobe as wide as
+            // the ior-scaled roughness. Its absolute cosines let a light in
+            // front transmit too. A light in front is shadowed as the
+            // surface is; one behind is not, as the surface's own shadow
+            // map would hide it.
+            ifThen(hasTransmission,
+                   [&]
+                   {
+                       auto throughLight = normalize(toLight - volumeRay);
+                       auto mirrored = normalize(throughLight
+                                                 - n * (2.f * dot(n, throughLight)));
+                       auto halfwaySum = mirrored + v;
+                       auto halfwayLength = length(halfwaySum);
+                       auto halfway = select(halfwayLength > 1e-5f,
+                                             halfwaySum / max(halfwayLength, 1e-5f),
+                                             n);
+                       auto btdf = diffuseColour
+                                   * (smithVisibility(abs(dot(n, mirrored)),
+                                                      nDotV,
+                                                      transmissionAlphaSquared)
+                                      * ggxDistribution(abs(dot(n, halfway)),
+                                                        transmissionAlphaSquared));
+                       auto lightInFront = dot(geometricNormal, l) > 0.f;
+                       auto throughShadowing =
+                           select(lightInFront, shadowing.get(), constant(1.f));
+                       directDiffuse += radiance * nDotL * diffuse * shadowing.get();
+                       directTransmission +=
+                           attenuated(radiance * btdf) * throughShadowing;
+                   });
 
             lightIndex += 1u;
         };
@@ -900,7 +910,9 @@ struct PbrShader final : GPU::ShaderProgram
         auto reflectedShare = f0 * viewTable.x() + f90 * viewTable.y();
         auto ambientTransmission =
             (1.f - reflectedShare) * attenuated(lightThrough.get()) * diffuseColour;
-        auto transmitted = directTransmission.get() + ambientTransmission
+        auto exitTransmittance = 1.f - fresnelSchlick(f0, f90, nDotV);
+        auto transmitted = directTransmission.get() * exitTransmittance
+                           + ambientTransmission
                            - (directDiffuse.get() + ambientDiffuse * occlusion);
         auto withTransmission =
             select(hasTransmission, lit + transmitted * transmissionFactor, lit);

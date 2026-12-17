@@ -676,8 +676,8 @@ Vulkan (no visible differences) and are committed in `Tests/Goldens/metal/`
 and `d3d12/`; with them `ExtensionGolden` passes 7/7 on Metal and D3D12.
 Implemented: emissive_strength, unlit, ior, specular, clearcoat, transmission and volume.
 Transmission samples a copy of the opaque scene (see *Real transmission*
-below); lights in front of glass still transmit nothing (unlike
-glTF-Sample-Viewer). Texture slots:
+below), and punctual lights pass through it as in glTF-Sample-Viewer, from
+in front as well as behind (*Transmission lights* below). Texture slots:
 0–4 samplers, 5–9 material maps, 10 specular cube, 11 BRDF LUT, 12–14 shadow
 maps, 15 one per-material texture array holding every extension map, resampled
 to one size (≤ 2048), always linear/repeat. 8 new CC0/CC-BY Khronos samples
@@ -816,6 +816,53 @@ on each (`Viewer.liveLinkBlender` skipped); web ctest 63/63 on studio; all
 apps' `--check` pass on all three (win with `EACP_SHADER_WARNINGS_AS_ERRORS=1`,
 no shader warnings).
 
+*Transmission lights (2026-12-16, branch `phase8-transmission-lights`, not
+committed yet):* `PbrShader`'s punctual transmission is now glTF-Sample-Viewer's
+`getPunctualRadianceTransmission` as its current source has it: the light
+direction taken from where the refracted view ray leaves the volume, mirrored
+in the surface, a GGX lobe (`D_GGX` × `V_GGX` at the ior-scaled roughness, on
+absolute cosines, the half vector falling back to the normal when it
+degenerates) times the diffuse colour, volume-attenuated over the ray, then
+weighted by the view-angle transmittance `1 − F(n·v)`. The old
+"from behind only" gate is gone, so a light in front transmits too: rough
+glass lit from the camera's side glows (about a third of the opaque base's
+brightness at roughness 0.5), smooth glass barely changes. Shadows: a light
+in front of the surface (geometric `n·l > 0`) is shadowed as the surface's
+reflected light is, so an occluder between it and the glass also darkens the
+light through it; a light behind stays unshadowed, as the glass's own shadow
+map would hide it (an opaque object behind the glass blocking the light is
+not taken into account). The volume thickness's scale now comes from a new
+vertex varying, the lengths of the model matrix times the instance matrix's
+axes, so `EXT_mesh_gpu_instancing` instance scale counts as node scale does
+(for non-instanced draws it equals the old `length(modelMatrix[i])`). The
+8K note: the scene-colour base factor stops at 4, so an 8K target's level 0
+is 1920 or 2048 wide instead of ≤ 1024, but it still averages every target
+texel (4×4) and the level pick uses its real width, so the blur is right and
+only memory grows (~22 MB at 8K); left as is. Tests:
+`Transmission/thicknessFollowsInstanceScale` (instance scale 3 and node 1.5
+× instance 2 match node scale 3 within 0.02 redness),
+`Transmission/lightInFrontShinesThroughRoughGlass`,
+`Transmission/lightBehindShinesThroughSmoothGlass`,
+`Transmission/occluderShadowsTheLightThroughGlass` (shadows on, a sun
+straight above rough glass: an opaque ball above it, out of view, darkens the
+glass's upper half, the side facing the sun, while the lower half, which sees
+the sun from behind, keeps glowing); and
+`MaterialExtensionRender/transmissionHidesTheBase` now expects the front sun
+to pass through (less than half the opaque red, still clearly red) instead of
+nothing. Goldens: TransmissionTest (26 pixels at the spheres' highlights,
+max 109 steps) and IORTestGrid (max 7) regenerated on all three backends;
+the new ones match across backends as the old ones did. AttenuationTest
+differs by at most 1 step and was kept; every other golden is unchanged.
+`PrecompiledVariants.h` gains two PbrShader sets, drawn by the new tests
+(instanced transmission + volume; shadowed transmission): 36 sets. Results:
+ctest 51/52 (`Viewer.liveLinkBlender` skipped), render suite 112/112 (113/113
+with the occluder test, rerun on all three boxes), all apps'
+`--check` (the Viewer on 33 bundled and sample models) on studio (Metal),
+linux (Vulkan) and win-desktop (D3D12, built with
+`EACP_SHADER_WARNINGS_AS_ERRORS=1`, no warnings; only the `PrecompiledShaders`
+group's 5 "no shader set lists its override values" lines); web ctest 64/64
+on studio. eacp develop 04e703b.
+
 ### Housekeeping and loose ends
 - Blender 5.3.1 is on the MacBook only (§13 Q4); the build boxes skip the
   real-Blender tests unless `BLENDER_SUPPORT_BLENDER` points at a copy.
@@ -844,13 +891,12 @@ no shader warnings).
 
 ### Next steps (in order)
 The materials polish, real transmission and the D3D12 override variants are
-done and merged into main (§11 Phase 8).
+done and merged into main (§11 Phase 8). The transmission leftovers (lights
+in front of glass, instance scale in the volume thickness) are done on
+`phase8-transmission-lights`, waiting to be committed and merged.
 
-1. Transmission leftovers: lights in front of glass transmitting
-   (Sample-Viewer's mirrored punctual term), instance scale in the volume
-   thickness.
-2. Browser-visual checks against the desktop goldens, Firefox, Safari.
-3. Mobile support, iOS and Android (§13 Q2), once the machines for it are
+1. Browser-visual checks against the desktop goldens, Firefox, Safari.
+2. Mobile support, iOS and Android (§13 Q2), once the machines for it are
    provided.
 
 ---
