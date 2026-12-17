@@ -282,8 +282,9 @@ prints/compares measurements so the demos double as integration tests.
 1. **Viewer**: open via file picker (`chooseFileAsync`), drag and drop (`filesDropped`) or
    command line. Orbit camera, frame-to-fit, scene/node tree, toggle wireframe/normals/
    bounds, environment picker, exposure, MSAA. Grows across phases.
-2. **MaterialShowcase**: grid of spheres sweeping metallic × roughness plus the Khronos
-   material test models, side-by-side environment switch. Validates the BRDF.
+2. **MaterialShowcase**: grid of spheres sweeping metallic × roughness, a gallery
+   sweeping each implemented KHR_materials_* extension, and any models opened
+   (`N` steps through them), environment switch. Validates the BRDF.
 3. **AnimatedCharacter**: skinned + morphing character (Khronos `Fox`, `CesiumMan`,
    `RiggedFigure`, a Blender-made rig), clip list, play/pause/scrub/speed, crossfade
    between two clips, skeleton overlay.
@@ -682,9 +683,8 @@ maps, 15 one per-material texture array holding every extension map, resampled
 to one size (≤ 2048), always linear/repeat. 8 new CC0/CC-BY Khronos samples
 (the Compare* ones are left out because they carry the Khronos logo); Vulkan
 goldens for ClearCoat, Specular, Transmission, IORTestGrid, Attenuation,
-EmissiveStrength and Unlit, now with Metal and D3D12 ones too. Remaining:
-maybe frame ClearCoatTest tighter, MaterialShowcase
-additions and README; real transmission follows (§13 Q6). FXC warned X3571 ("pow(f, e) will
+EmissiveStrength and Unlit, now with Metal and D3D12 ones too. Real
+transmission follows (§13 Q6). FXC warned X3571 ("pow(f, e) will
 not work for negative f") 6 times in `PbrShader` on D3D12, which would fail a
 Windows build with `EACP_SHADER_WARNINGS_AS_ERRORS=1`. Fixed on branch
 `fix-fxc-pow-warnings` (merged into main):
@@ -693,6 +693,28 @@ in `PbrShader.h` the sRGB decode in `srgbChannelToLinear` and a new
 take `max(base, 0)`, a mathematical no-op. D3D12 goldens are bit-identical,
 ctest passes 48/48 on all three boxes, and win-desktop with
 `EACP_SHADER_WARNINGS_AS_ERRORS=1` shows no shader warnings.
+
+*Materials polish (2026-12-16, branch `phase8-materials-polish`, uncommitted
+in the worktree `~/Code/eacpblendersupport-polish`):* `ExtensionGolden/
+clearCoatTest` renders 256x320 portrait at zoom 0.66 (was 320x240 at 0.55,
+which cut off the column labels and the bottom row), so all six rows and both
+label sets fit with a small margin. Only the three `ClearCoatTest.png`
+goldens changed; the Metal, Vulkan and D3D12 ones were regenerated and look
+alike. MaterialShowcase gained a `KHR_materials_*` gallery
+(`Apps/MaterialShowcase/ExtensionGallery.*`, procedural, so it works on the
+web with no files): seven columns (emissive_strength, unlit, ior, specular,
+clearcoat, transmission, volume), five rows sweeping each one's main
+parameter from bottom to top. `X` shows it, `G` the grid, `N` steps through
+the grid, the gallery and every model given, picked or dropped (several now
+at once); `--extensions` starts on it. Both sweeps are framed square on and
+closer (0.6 of the bounding-sphere distance). `--check` checks both: every
+sphere lit, each column's bottom and top differ, the emission brightens, the
+volume reddens; `--save-frames <dir>` writes them. New ctest
+`MaterialShowcase.check` and web smoke `MaterialShowcaseExtensionsHeadless`.
+README documents the glTF extensions, the material extension limits and the
+apps. ctest 50/50 on studio (Metal), linux (Vulkan) and win-desktop (D3D12),
+`Viewer.liveLinkBlender` skipped; all four apps' `--check` pass on all three;
+web ctest 62/62 on studio.
 
 *Precompiled shader sets (2026-12-16, branch `phase8-shadersets`, merged into
 main):*
@@ -719,7 +741,8 @@ all three boxes; goldens unchanged. Cost: the tool runs in < 2 s; Viewer grows
 - The web lane is green on main: eacp's WebGPU sampler fix
   ([eacp#518](https://github.com/eyalamirmusic/eacp/pull/518)) is merged into
   develop, and the web ctest passes 61/61 on studio, shadows, instancing and
-  the material extensions included. Visual checks in a browser, Firefox and
+  the material extensions included (62/62 on `phase8-materials-polish`, with
+  `MaterialShowcaseExtensionsHeadless`). Visual checks in a browser, Firefox and
   Safari are still to do.
 - FXC X3571 `pow` warnings in `PbrShader` on D3D12: fixed and merged.
 - Precompiling D3D12 override variants needs an eacp change (§11 Phase 8).
@@ -730,13 +753,12 @@ all three boxes; goldens unchanged. Cost: the tool runs in < 2 s; Viewer grows
 
 ### Next steps (in order)
 1. D3D12 override-variant precompilation (eacp change).
-2. Remaining materials work: ClearCoatTest framing, MaterialShowcase
-   additions, README.
-3. Real transmission: render the opaque scene into a copy first so glass shows
+2. Real transmission: render the opaque scene into a copy first so glass shows
    the objects behind it, as glTF-Sample-Viewer does, replacing the
-   environment-only approximation (§13 Q6).
-4. Browser-visual checks against the desktop goldens, Firefox, Safari.
-5. Mobile support, iOS and Android (§13 Q2), once the machines for it are
+   environment-only approximation (§13 Q6). Then update the README's
+   transmission limitation.
+3. Browser-visual checks against the desktop goldens, Firefox, Safari.
+4. Mobile support, iOS and Android (§13 Q2), once the machines for it are
    provided.
 
 ---

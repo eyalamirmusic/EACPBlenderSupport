@@ -482,7 +482,11 @@ namespace
 {
 // The Khronos KHR_materials_* models from the front, as glTF-Sample-Viewer's
 // screenshots show them, compared against per-backend goldens.
-void checkSampleGolden(std::string_view fileName, std::string_view name, float zoom)
+void checkSampleGolden(std::string_view fileName,
+                       std::string_view name,
+                       float zoom,
+                       float width = 320.f,
+                       float height = 240.f)
 {
     if (!hasDevice())
         return;
@@ -492,7 +496,7 @@ void checkSampleGolden(std::string_view fileName, std::string_view name, float z
     if (!result.model)
         return;
 
-    auto image = renderModel(*result.model, 320.f, 240.f, zoom);
+    auto image = renderModel(*result.model, width, height, zoom);
     check(image.isValid(), name);
     if (image.isValid())
         check(GoldenImages::matchesGolden(image, name), name);
@@ -505,8 +509,9 @@ auto tEmissiveGolden = test("ExtensionGolden/emissiveStrengthTest") = []
 auto tUnlitGolden = test("ExtensionGolden/unlitTest") = []
 { checkSampleGolden("UnlitTest.glb", "UnlitTest", 0.9f); };
 
+// Portrait, so all six rows and the column labels fit with little to spare.
 auto tClearcoatGolden = test("ExtensionGolden/clearCoatTest") = []
-{ checkSampleGolden("ClearCoatTest.glb", "ClearCoatTest", 0.55f); };
+{ checkSampleGolden("ClearCoatTest.glb", "ClearCoatTest", 0.66f, 256.f, 320.f); };
 
 auto tSpecularGolden = test("ExtensionGolden/specularTest") = []
 { checkSampleGolden("SpecularTest.glb", "SpecularTest", 0.6f); };

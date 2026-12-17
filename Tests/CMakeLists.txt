@@ -107,6 +107,12 @@ if (TARGET AnimatedCharacter AND NOT EMSCRIPTEN)
                 "${CMAKE_SOURCE_DIR}/Assets/TwoBoneRig.glb")
 endif ()
 
+# The metallic x roughness grid and the KHR_materials_* gallery through the
+# MaterialShowcase demo's headless check.
+if (TARGET MaterialShowcase AND NOT EMSCRIPTEN)
+    add_test(NAME MaterialShowcase.check COMMAND MaterialShowcase --check)
+endif ()
+
 # The web runs the suites under node on the host's file system, so the asset
 # paths above resolve, with one ctest entry per group, as eacp registers its
 # own; the render suite stands down there, node having no WebGPU device. The
@@ -132,6 +138,11 @@ if (EMSCRIPTEN)
             eacp_web_add_app_tests(${app} RUN_FOR 3)
         endif ()
     endforeach ()
+
+    if (TARGET MaterialShowcase)
+        eacp_web_add_app_tests(MaterialShowcase NAME MaterialShowcaseExtensions
+                RUN_FOR 3 ARGUMENTS --extensions)
+    endif ()
 
     # LitScene's web build embeds the room, so its smoke run draws its sun,
     # spot and point light shadows rather than the stand-in grid.
