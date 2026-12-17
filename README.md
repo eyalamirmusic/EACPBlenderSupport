@@ -3,7 +3,7 @@
 Models made in [Blender](https://www.blender.org), rendered with
 [eacp](https://github.com/eyalamirmusic/eacp).
 
-Three static libraries and five demo apps:
+Three static libraries and six demo apps:
 
 - `blender-support` (`<BlenderSupport/BlenderSupport.h>`) loads glTF 2.0
   (`.gltf`, `.glb`), OBJ and, through a headless Blender, `.blend` scenes into
@@ -118,6 +118,7 @@ into a pass the caller opened.
 | `Shadows/` | `ShadowMap`, `fitOrthographicShadow`, `ShadowCasters`, and `ShadowReceiverUniforms` with `sampleShadow` for a game's fragment shader; `CascadedShadowMap`, `fitShadowCascades` and `CascadedShadowReceiverUniforms` for a view that reaches further than one map covers; `SpotShadowMaps` and `PointShadowMap` for local lights, read with `sampleSpotShadow` and `samplePointShadow`; `ShadowTargets.h`, the target, caster pipeline and caster pass every map is made of |
 | `Shading/` | `Shading::` functions (lambert, wrapped diffuse, specular, rim, hemisphere ambient, haze, value noise, `shadeStylised`), `ToneCurve`, and the uniform groups in `SceneUniforms.h` |
 | `Sky/` | `GradientSkyProgram`: a gradient and a sun glow behind everything |
+| `Bloom/` | `Bloom`, a physically based bloom (13-tap downsample with a Karis average on the first level, tent upsample) in half-size RGBA16Float levels it owns; `BloomCompositeUniforms` with `composeBloom` for a game's present program, or `BloomCompositeProgram`; `BloomSettings` |
 | `Quality/` | `QualityGovernor`, a level picked from the GPU's frame times |
 
 - **Variants.** A program's only variants are two pipeline overrides,
@@ -165,6 +166,28 @@ into a pass the caller opened.
   skinned, morphed and alpha-tested casters through the blocks' caster
   pipeline, and reads them in `PbrShader` through the blocks' lookups with
   `ShadowFilter::Taps9` fixed.
+- **Bloom.** `Bloom::render(frame, hdrTarget, settings)`, with no pass open,
+  downsamples the resolved HDR scene through `mipCount` half-size levels
+  and tent-filters back up, each level adding to the one above, in passes of
+  its own; `setComposite` then points a program's `BloomCompositeUniforms` at
+  the result, which `composeBloom` adds to the scene before the tone curve
+  (`scene + bloom * intensity`, so it never darkens a pixel). `radius`
+  scales the upsample tent, and `threshold` with `softKnee` is a soft knee
+  on the HDR scene before exposure: by default only what is brighter than
+  1 glows (knee 0.5, intensity 0.5) and the dim scene is left as it was; 0
+  blooms everything. Disabled settings draw nothing and keep no targets.
+  The PBR renderer turns it on with `RenderOptions::bloom.enabled`.
+- **Antialiasing.** MSAA (`RenderOptions::sampleCount`, 4 by default)
+  smooths edges but shades once per pixel, so a highlight running along a
+  tube a pixel wide still crawls. `sampleShading` shades every covered
+  sample instead (`PbrShadingRate::PerSample`), as supersampling would, for
+  sampleCount times the fragment work. `lumaWeightedResolve` (on unless
+  bloom is) stores the scene as `compressForResolve` before the resolve and
+  expands it after, so edges against bright emissives resolve as smoothly as
+  dim ones. `specularAntialiasing` (`SpecularAntialiasing`, Tokuyoshi and
+  Kaplanyan's widening of the roughness by the normal's screen-space
+  variance, `Shading::antialiasedRoughness` in the blocks) is off by
+  default: it calms sparkle but broadens and brightens thin glossy metal.
 
 `Apps/BlocksScene` is the worked example a game would follow: its view
 assembles every block in passes it opens, with one shadow map or, with
@@ -456,8 +479,8 @@ frames headlessly and verifies them, with no window.
   environment. Every model it opens reloads when the file changes, and
   `--live-link` follows the `Tools/blender/eacp_live_link.py` Blender add-on,
   which exports on every save. Keys: `S` shadows, `B` sky or clear
-  background, `L` unlit, `T` tonemapper, `=`/`-` exposure, `Space` play or
-  pause, `N` next clip.
+  background, `L` unlit, `T` tonemapper, `G` bloom, `=`/`-` exposure,
+  `Space` play or pause, `N` next clip.
 - **MaterialShowcase**: a metallic × roughness grid of spheres, and a gallery
   of the `KHR_materials_*` extensions: one column each for emissive_strength,
   unlit, ior, specular, clearcoat, transmission and volume, each sweeping its
@@ -474,6 +497,31 @@ frames headlessly and verifies them, with no window.
   spot and a point light with shadows, flown through by its glTF camera.
   `F` the fly-through, `S` shadows, `1`–`9` a light's shadow, `E` the
   environment light, `Space` play or pause.
+- **ClockworkWorkshop**: a cinematic loop through an inventor's workshop at
+  night, `Assets/Workshop.glb`, which `Assets/src/Workshop.py` generates
+  through `blender_export_assets` (a build with Blender exports it again
+  when the script changes) and the app embeds. Moonlight through a tall
+  window (cascaded shadows), a brass desk lamp (a spot) and candles (one
+  point light shadowed, all flickering) light a brass orrery whose rings and
+  planets turn at their own rates, a crank-driven gear train whose gears
+  mesh tooth for tooth, a mechanical bird skinned to seven bones that dozes,
+  wakes, flaps and settles, bellows breathing on a morph target, a
+  long-case clock, a glass bell jar over a balance wheel and coloured potion
+  bottles (transmission and volume), and shelves of shared book and jar
+  meshes. Everything moves on one 60 s clip that loops seamlessly, and the
+  glTF camera flies one closed path twice in it, 30 s a pass, past the
+  orrery, the bell jar, the bird (which wakes and flaps as the camera
+  arrives on each pass) and the gear train, lit by a dim night environment
+  (`makeNightEnvironment`). Bloom is on (`RenderOptions::bloom`, added above
+  a threshold of 8), so the candle flames, the lamp bulb and the orrery's
+  sun, whose emission is strong enough to carry it, glow warmly while the
+  lamp-lit desk and the dark corners stay clean. `Space` pause, `F` the
+  fly-through or an orbit camera (`FlyThroughCamera`, which LitScene
+  shares), `S` shadows, `G` bloom, `=`/`-` exposure. Its `--check` renders
+  eight frames spread over the camera's path, with and without bloom, and
+  fails on a load error, a black or blown-out frame, a still scene, a
+  seam, or bloom that darkens any pixel, hazes the frame or its dark
+  regions, or haloes the brightest pixels in fewer than half the frames.
 - **BlocksScene**: a scene built from `blender-support-blocks` rather than
   opened from a file: instanced cubes and spheres on a ground, shadowed,
   hazed and under a gradient sky, with the camera turning round it.
@@ -487,7 +535,7 @@ The apps also build for the web (Emscripten and WebGPU), where files come in
 through the browser's chooser and drops on the canvas, and for iOS and
 Android, where each carries its default model inside the app (the Viewer
 `Assets/MultiMaterial.glb`, LitScene the room, AnimatedCharacter
-`Assets/TwoBoneRig.glb`). On a touch screen one finger orbits, a double tap
+`Assets/TwoBoneRig.glb`, ClockworkWorkshop the workshop on every platform). On a touch screen one finger orbits, a double tap
 frames the model, and two fingers pinch to zoom and drag to pan.
 
 Both come from the libraries, for apps of your own:

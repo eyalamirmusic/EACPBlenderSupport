@@ -1,8 +1,10 @@
 #include "Renderer.h"
 
 #include "Shaders/PbrShader.h"
+#include "Shaders/ResolveExpandShader.h"
 #include "Shaders/TonemapShader.h"
 
+#include <BlenderSupport/Lighting/LumaWeightedResolve.h>
 #include <BlenderSupport/Maths/NormalMatrix.h>
 
 #include <algorithm>
@@ -296,6 +298,37 @@ GPU::Texture
     desc.clearColor = {clearColor.x, clearColor.y, clearColor.z, clearColor.w};
     return GPU::Device::shared().makeTexture(desc, nullptr);
 }
+
+GPU::Texture makeExpandedTarget(int width, int height)
+{
+    auto desc = GPU::TextureDescriptor {};
+    desc.width = width;
+    desc.height = height;
+    desc.format = Renderer::hdrFormat;
+    desc.renderTarget = true;
+    return GPU::Device::shared().makeTexture(desc, nullptr);
+}
+
+PbrShadingRate shadingRateFor(const RenderOptions& options, int sampleCount)
+{
+    auto perSample = options.sampleShading && sampleCount > 1
+                     && GPU::Device::shared().supportsSampleRateShading();
+    return perSample ? PbrShadingRate::PerSample : PbrShadingRate::PerPixel;
+}
+
+float resolveWeightFor(const RenderOptions& options, int sampleCount)
+{
+    if (!options.lumaWeightedResolve || sampleCount <= 1 || options.bloom.enabled)
+        return 0.f;
+
+    return std::max(options.exposure, 0.f);
+}
+
+Graphics::Color storedClearColour(const Graphics::Color& clear, float weight)
+{
+    auto stored = compressForResolve({clear.r, clear.g, clear.b}, weight);
+    return {stored.x, stored.y, stored.z, clear.a};
+}
 } // namespace
 
 Graphics::Color displayedBackground(const RenderOptions& options)
@@ -354,7 +387,7 @@ PbrShader& Renderer::shaderFor(const PipelineKey& key)
             return *entry.shader;
     }
 
-    auto shader = makeOwned<PbrShader>();
+    auto shader = makeOwned<PbrShader>(key.shadingRate);
     auto desc = GPU::RenderPipelineDescriptor {};
     desc.colorFormat = key.colorFormat;
     desc.sampleCount = key.sampleCount;
@@ -374,19 +407,22 @@ PbrShader& Renderer::shaderFor(const PipelineKey& key)
 
 TonemapShader& Renderer::tonemapShaderFor(const TonemapKey& key)
 {
-    if (tonemapShader && tonemapKey == key)
-        return *tonemapShader;
+    auto& entry = tonemapShaders[key.withBloom ? 1 : 0];
 
-    tonemapShader = makeOwned<TonemapShader>();
-    tonemapKey = key;
+    if (entry.shader && entry.key == key)
+        return *entry.shader;
+
+    entry.shader = makeOwned<TonemapShader>(
+        key.withBloom ? TonemapInput::SceneWithBloom : TonemapInput::Scene);
+    entry.key = key;
 
     auto desc = GPU::RenderPipelineDescriptor {};
     desc.colorFormat = key.colorFormat;
     desc.sampleCount = key.sampleCount;
     desc.depth = false;
-    tonemapShader->prepare(desc, makeTonemapOverrides(key.tonemapper));
+    entry.shader->prepare(desc, makeTonemapOverrides(key.tonemapper));
 
-    return *tonemapShader;
+    return *entry.shader;
 }
 
 const GPU::Texture& Renderer::hdrTargetFor(const HdrTargetKey& key)
@@ -402,6 +438,36 @@ const GPU::Texture& Renderer::hdrTargetFor(const HdrTargetKey& key)
         hdrTexture = makeHdrTarget(key.width, key.height, 1, key.clearColor);
 
     return *hdrTexture;
+}
+
+const GPU::Texture& Renderer::expandedScene(GPU::Frame& frame,
+                                            const GPU::Texture& target)
+{
+    if (resolveWeight <= 0.f)
+        return target;
+
+    if (!expandedTexture.has_value() || expandedTexture->width() != target.width()
+        || expandedTexture->height() != target.height())
+        expandedTexture = makeExpandedTarget(target.width(), target.height());
+
+    if (!expandedTexture->isValid())
+        return target;
+
+    if (!expandShader)
+    {
+        expandShader = makeOwned<ResolveExpandShader>();
+        auto desc = GPU::RenderPipelineDescriptor {};
+        desc.colorFormat = GPU::pixelFormatFor(hdrFormat);
+        desc.depth = false;
+        expandShader->prepare(desc);
+    }
+
+    expandShader->resolvedImage = target;
+    expandShader->resolveWeight = resolveWeight;
+
+    auto pass = frame.beginPass(*expandedTexture, GPU::RenderPassDescriptor {});
+    pass.draw(*expandShader);
+    return *expandedTexture;
 }
 
 PbrEnvironment Renderer::pbrEnvironment(const RenderOptions& options) const
@@ -516,14 +582,16 @@ void Renderer::render(GPU::Frame& frame,
 
     environment().bake(frame);
 
-    const auto& clear = options.clearColor;
-    const auto& target = hdrTargetFor({width,
-                                       height,
-                                       supportedSampleCount(options.sampleCount),
-                                       Vec4 {clear.r, clear.g, clear.b, clear.a}});
+    auto sampleCount = supportedSampleCount(options.sampleCount);
+    auto weight = resolveWeightFor(options, sampleCount);
+    auto clear = storedClearColour(options.clearColor, weight);
+    const auto& target = hdrTargetFor(
+        {width, height, sampleCount, Vec4 {clear.r, clear.g, clear.b, clear.a}});
 
     if (!target.isValid())
         return;
+
+    resolveWeight = weight;
 
     auto casters = options.shadows.enabled ? shadowCasters(model, deformation)
                                            : Vector<ShadowCaster> {};
@@ -551,7 +619,7 @@ void Renderer::render(GPU::Frame& frame,
     };
 
     auto scenePass = GPU::RenderPassDescriptor {};
-    scenePass.clearColor = options.clearColor;
+    scenePass.clearColor = clear;
 
     if (!hasTransmissiveDraws(model, options.unlit))
     {
@@ -572,11 +640,20 @@ void Renderer::render(GPU::Frame& frame,
                  copied ? &sceneColourPyramid : nullptr);
     }
 
+    const auto& scene = expandedScene(frame, target);
+    resolveWeight = 0.f;
+
+    auto withBloom = bloomChain.render(frame, scene, options.bloom);
+
     auto& tonemap = tonemapShaderFor({GPU::pixelFormatFor(frame.drawableFormat()),
                                       std::max(options.targetSampleCount, 1),
-                                      options.tonemapper});
-    tonemap.hdrImage = target;
+                                      options.tonemapper,
+                                      withBloom});
+    tonemap.hdrImage = scene;
     tonemap.exposure = options.exposure;
+
+    if (withBloom)
+        bloomChain.setComposite(tonemap.bloom, options.bloom.intensity);
 
     auto pass = frame.beginPass();
     pass.draw(tonemap);
@@ -598,6 +675,7 @@ void Renderer::drawSky(GPU::RenderPass& pass,
     skyOptions.depth = true;
     skyOptions.intensity = options.environmentIntensity;
     skyOptions.blur = options.skyBlur;
+    skyOptions.resolveWeight = resolveWeight;
     sky.draw(pass, *environmentLighting, view, projection, skyOptions);
 }
 
@@ -700,6 +778,7 @@ void Renderer::drawScenePart(GPU::RenderPass& pass,
             key.blendMode =
                 isBlend ? GPU::BlendMode::AlphaBlend : GPU::BlendMode::None;
             key.depthWrite = !isBlend;
+            key.shadingRate = shadingRateFor(options, sampleCount);
             key.features = pbrFeaturesFor(
                 model, material, environmentForDraws, colorFormat, options.unlit);
             key.features.skinning = item.skinned;
@@ -712,7 +791,12 @@ void Renderer::drawScenePart(GPU::RenderPass& pass,
             shader.normalMatrix = item.pose.normalMatrix;
             shader.viewProjection = viewProjection;
             shader.cameraPosition = cameraPosition;
-            bindMaterial(shader, model, material, primitive.morphTargetCount);
+            bindMaterial(shader,
+                         model,
+                         material,
+                         primitive.morphTargetCount,
+                         options.specularAntialiasing,
+                         resolveWeight);
             bindMorphTargets(
                 shader, model, primitive, morphWeightsFor(instance, deformation));
 
@@ -753,5 +837,10 @@ void Renderer::drawScenePart(GPU::RenderPass& pass,
 const SceneColourPyramid& Renderer::sceneColour() const
 {
     return sceneColourPyramid;
+}
+
+const Blocks::Bloom& Renderer::bloom() const
+{
+    return bloomChain;
 }
 } // namespace BlenderSupport::Render

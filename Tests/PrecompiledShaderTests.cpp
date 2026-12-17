@@ -5,6 +5,7 @@
 #include <BlenderSupportRender/Shaders/OverlayShader.h>
 #include <BlenderSupportRender/Shaders/PbrShader.h>
 #include <BlenderSupportRender/Shaders/PrecompiledVariants.h>
+#include <BlenderSupportRender/Shaders/ResolveExpandShader.h>
 #include <BlenderSupportRender/Shaders/ShadowCasterShader.h>
 #include <BlenderSupportRender/Shaders/TonemapShader.h>
 #include <BlenderSupportRender/Transmission/SceneColourKernels.h>
@@ -213,18 +214,44 @@ auto tTonemapCurves =
     if (!hasDevice())
         return;
 
-    for (auto tonemapper: listAllTonemappers())
+    for (auto input: {TonemapInput::Scene, TonemapInput::SceneWithBloom})
     {
-        auto overrides = makeTonemapOverrides(tonemapper);
-        auto shader = TonemapShader {};
-        auto descriptor = RenderPipelineDescriptor {};
-        descriptor.colorFormat = PixelFormat::BGRA8Unorm;
-        descriptor.depth = false;
-        shader.prepare(descriptor, overrides);
+        for (auto tonemapper: listAllTonemappers())
+        {
+            auto overrides = makeTonemapOverrides(tonemapper);
+            auto shader = TonemapShader {input};
+            auto descriptor = RenderPipelineDescriptor {};
+            descriptor.colorFormat = PixelFormat::BGRA8Unorm;
+            descriptor.depth = false;
+            shader.prepare(descriptor, overrides);
 
-        check(shader.pipeline().isValid(), tonemapperName(tonemapper));
-        check(shader.isPrecompiled(overrides), tonemapperName(tonemapper));
+            check(shader.pipeline().isValid(), tonemapperName(tonemapper));
+            check(shader.isPrecompiled(overrides), tonemapperName(tonemapper));
+        }
     }
+};
+
+auto tAntialiasingShaders =
+    test("PrecompiledShaders/perSampleShadingAndResolveExpandArePrecompiled") = []
+{
+    if (!hasDevice())
+        return;
+
+    check(isPreparedPrecompiled<ResolveExpandShader>());
+
+    if (!Device::shared().supportsSampleCount(4)
+        || !Device::shared().supportsSampleRateShading())
+        return;
+
+    auto shader = PbrShader {PbrShadingRate::PerSample};
+    auto descriptor = RenderPipelineDescriptor {};
+    descriptor.colorFormat = PixelFormat::RGBA16Float;
+    descriptor.sampleCount = 4;
+    descriptor.depth = true;
+    shader.prepare(descriptor);
+
+    check(shader.pipeline().isValid());
+    check(shader.isPrecompiled({}));
 };
 
 auto tListedOnce = test("PrecompiledShaders/eachVariantIsListedOnce") = []

@@ -59,20 +59,18 @@ void LitSceneView::loadScene(Model newModel, const std::string& name)
     model = std::move(newModel);
     sceneName = name;
     gpuModel = GpuModel::upload(model);
-    cameraNode = firstCameraNode(model);
     player.emplace(model);
 
     if (!model.animations.empty())
         player->play(0);
 
-    orbit.frame(gpuModel.bounds);
-    flyingThrough = cameraNode >= 0;
+    camera.reset(model, gpuModel.bounds);
     setContinuous(hasFlyThrough());
 
     Console::print(Strings::format("LitScene: {} with {} light(s){}",
                                    sceneName,
                                    gpuModel.lights.size(),
-                                   cameraNode >= 0 ? " and a camera" : ""));
+                                   camera.hasSceneCamera() ? " and a camera" : ""));
 
     for (int i = 0; i < gpuModel.lights.size(); ++i)
         Console::print(Strings::format("  {}: {} light, {:.2f}",
@@ -116,7 +114,7 @@ void LitSceneView::openFilePicker()
 
 bool LitSceneView::hasFlyThrough() const
 {
-    return cameraNode >= 0 && !model.animations.empty();
+    return camera.hasSceneCamera() && !model.animations.empty();
 }
 
 float LitSceneView::flyThroughDuration() const
@@ -131,18 +129,23 @@ void LitSceneView::showFlyThroughAt(float seconds)
 
     player->setTime(seconds);
     player->pause();
-    flyingThrough = cameraNode >= 0;
+    camera.follow();
     repaint();
+}
+
+Vector<Mat4> LitSceneView::posedWorlds() const
+{
+    return player ? worldMatrices(model, player->evaluate(model))
+                  : worldMatrices(model);
 }
 
 SceneCamera LitSceneView::currentCamera() const
 {
-    if (!flyingThrough || cameraNode < 0)
-        return orbit.sceneCamera();
+    if (!camera.isFollowing())
+        return camera.orbit.sceneCamera();
 
-    auto worlds = player ? worldMatrices(model, player->evaluate(model))
-                         : worldMatrices(model);
-    return cameraAtNode(model, cameraNode, worlds).value_or(orbit.sceneCamera());
+    auto worlds = posedWorlds();
+    return camera.current(model, worlds);
 }
 
 void LitSceneView::toggleLightShadow(int lightIndex)
@@ -159,11 +162,11 @@ void LitSceneView::toggleLightShadow(int lightIndex)
 
 std::string LitSceneView::statusLine() const
 {
-    auto camera = flyingThrough && cameraNode >= 0 ? "fly-through" : "orbit";
+    auto cameraName = camera.isFollowing() ? "fly-through" : "orbit";
     auto time = player && hasFlyThrough() ? player->getTime() : 0.f;
     return Strings::format("Lit Scene - {} - {} camera {:.1f} s - shadows {}",
                            sceneName,
-                           camera,
+                           cameraName,
                            time,
                            options.shadows.enabled ? "on" : "off");
 }
@@ -183,16 +186,22 @@ void LitSceneView::updateTitle()
 
 void LitSceneView::useOrbitCamera()
 {
-    if (!flyingThrough)
+    if (!camera.isFollowing())
         return;
 
-    orbit.lookAlong(currentCamera());
-    flyingThrough = false;
+    auto worlds = posedWorlds();
+    camera.takeOver(model, worlds);
+}
+
+void LitSceneView::toggleFlyThrough()
+{
+    auto worlds = posedWorlds();
+    camera.toggle(model, worlds);
 }
 
 void LitSceneView::update(Threads::FrameTime time)
 {
-    if (!player || !flyingThrough)
+    if (!player || !camera.isFollowing())
         return;
 
     player->update(static_cast<float>(time.delta));
@@ -208,8 +217,8 @@ void LitSceneView::mouseDown(const Graphics::MouseEvent& event)
 {
     if (isReframeClick(event))
     {
-        flyingThrough = false;
-        orbit.frame(gpuModel.bounds);
+        camera.stopFollowing();
+        camera.orbit.frame(gpuModel.bounds);
         repaint();
     }
 }
@@ -217,7 +226,7 @@ void LitSceneView::mouseDown(const Graphics::MouseEvent& event)
 void LitSceneView::mouseDragged(const Graphics::MouseEvent& event)
 {
     useOrbitCamera();
-    dragOrbitCamera(orbit, event, getLocalBounds().h);
+    dragOrbitCamera(camera.orbit, event, getLocalBounds().h);
     updateTitle();
     repaint();
 }
@@ -225,7 +234,7 @@ void LitSceneView::mouseDragged(const Graphics::MouseEvent& event)
 void LitSceneView::mouseWheel(const Graphics::MouseEvent& event)
 {
     useOrbitCamera();
-    wheelOrbitCamera(orbit, event);
+    wheelOrbitCamera(camera.orbit, event);
     repaint();
 }
 
@@ -234,7 +243,7 @@ void LitSceneView::mouseMagnify(const Graphics::MouseEvent& event)
     if (event.magnifyScale > 0.f)
     {
         useOrbitCamera();
-        magnifyOrbitCamera(orbit, event);
+        magnifyOrbitCamera(camera.orbit, event);
         repaint();
     }
 }
@@ -250,7 +259,7 @@ void LitSceneView::keyDown(const Graphics::KeyEvent& event)
     else if (event.keyCode == Space && player)
         player->togglePlaying();
     else if (event.keyCode == F)
-        flyingThrough = !flyingThrough && cameraNode >= 0;
+        toggleFlyThrough();
     else if (event.keyCode == S)
         options.shadows.enabled = !options.shadows.enabled;
     else if (event.keyCode == E)
@@ -262,8 +271,8 @@ void LitSceneView::keyDown(const Graphics::KeyEvent& event)
         options.exposure = stepExposure(options.exposure, -0.5f);
     else if (event.keyCode == R)
     {
-        flyingThrough = false;
-        orbit.frame(gpuModel.bounds);
+        camera.stopFollowing();
+        camera.orbit.frame(gpuModel.bounds);
     }
     else if (event.keyCode == O)
         openFilePicker();

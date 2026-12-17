@@ -12,6 +12,12 @@ namespace BlenderSupport
 // no environment. Equirectangular, twice as wide as tall.
 HdrImage makeNeutralEnvironment(int height = 128);
 
+// A moonlit night, for scenes lit mostly by their own lights: a deep blue sky
+// fading to near black overhead and below the horizon, and a soft glow round
+// the moon, which lies along towardsMoon (glTF's frame, Y up). Dim: radiance
+// well under 0.1 away from the glow.
+HdrImage makeNightEnvironment(const Vec3& towardsMoon, int height = 128);
+
 // A uniform white environment of radiance 1: under it a white Lambertian
 // surface reflects exactly 1, the furnace test for energy conservation.
 HdrImage makeWhiteFurnaceEnvironment();

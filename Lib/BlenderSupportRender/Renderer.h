@@ -13,9 +13,11 @@
 #include "Transmission/SceneColour.h"
 
 #include <BlenderSupport/Scene/SceneCamera.h>
+#include <BlenderSupportBlocks/Bloom/Bloom.h>
 #include <eacp/GPU/GPU.h>
 #include <eacp/Graphics/Graphics.h>
 
+#include <array>
 #include <optional>
 
 namespace BlenderSupport::Render
@@ -23,6 +25,7 @@ namespace BlenderSupport::Render
 namespace Graphics = eacp::Graphics;
 
 struct TonemapShader;
+struct ResolveExpandShader;
 
 struct RenderOptions
 {
@@ -41,6 +44,29 @@ struct RenderOptions
     // made single-sampled (GPUView::setSampleCount(1)).
     int targetSampleCount = 1;
 
+    // With sampleCount above 1, shades every covered sample instead of once
+    // per pixel (PbrShadingRate::PerSample): highlights and detail inside a
+    // pixel, along a tube a pixel wide, antialias as supersampling would, at
+    // the cost of running the fragment stage sampleCount times as often.
+    // Ignored where the device cannot shade per sample.
+    bool sampleShading = false;
+
+    // With sampleCount above 1, stores the scene for a luma-weighted resolve
+    // (compressForResolve) and expands it before the tonemap, so edges
+    // against bright highlights and emissives resolve as smoothly as dim
+    // ones; costs one full-screen pass. Blended draws blend the stored
+    // values, which is exact for dim ones and close for bright ones. Not
+    // while bloom is on: the weighted average keeps what an edge pixel
+    // shows, not the light in it, so a flame a few pixels wide would lose
+    // most of its halo.
+    bool lumaWeightedResolve = true;
+
+    // Widens the roughness where the normal turns within a pixel, so curved
+    // glossy metal sparkles less, which per-pixel shading cannot fix by
+    // itself (SpecularAntialiasing). Off by default: it trades the sparkle
+    // for broader, brighter highlights than the surface has.
+    SpecularAntialiasing specularAntialiasing = SpecularAntialiasing::off();
+
     // The environment as the background (true) or the clear colour (false).
     bool showSky = false;
 
@@ -53,6 +79,10 @@ struct RenderOptions
 
     // Shadow maps for the lights that cast them; off by default.
     ShadowSettings shadows;
+
+    // The blocks' physically based bloom, added to the HDR target before
+    // the tonemap; off by default (bloom.enabled), and free while off.
+    Blocks::BloomSettings bloom;
 };
 
 // The scene pass's draw calls and the instances they drew: an instanced node
@@ -73,9 +103,12 @@ struct SceneDraws
 // tonemapper and the sRGB encode.
 Graphics::Color displayedBackground(const RenderOptions& options);
 
-// Forward PBR into an RGBA16Float target (MSAA when asked for and supported),
-// then a tonemap pass into the drawable:
-// opaque + masked front to back, the sky, blended back to front.
+// Forward PBR into an RGBA16Float target (MSAA when asked for and supported,
+// shaded per sample with options.sampleShading and resolved luma-weighted
+// with options.lumaWeightedResolve), then a tonemap pass into the drawable:
+// opaque + masked front to back, the sky, blended back to front. With
+// options.bloom on, the blocks' Bloom chain is drawn from the resolved target
+// between the two, and the tonemap adds it.
 //
 // With transmissive draws (KHR_materials_transmission) the scene pass is two,
 // as in glTF-Sample-Viewer: the opaque and masked draws without transmission
@@ -134,6 +167,9 @@ struct Renderer
                    const RenderOptions& options = {},
                    const ModelDeformation& deformation = {});
 
+    // The scene's HDR target. Multisampled with options.lumaWeightedResolve,
+    // it holds the values compressForResolve stored, which render() expands
+    // into a target of its own before the tonemap.
     const GPU::Texture* hdrTarget() const;
     int hdrSampleCount() const;
 
@@ -146,6 +182,9 @@ struct Renderer
 
     // The copy of the opaque scene the last render() made for transmission.
     const SceneColourPyramid& sceneColour() const;
+
+    // The bloom chain the last render() drew; no result with bloom off.
+    const Blocks::Bloom& bloom() const;
 
 private:
     enum class ScenePart
@@ -164,6 +203,7 @@ private:
         GPU::Winding frontFace = GPU::Winding::CounterClockwise;
         GPU::BlendMode blendMode = GPU::BlendMode::None;
         bool depthWrite = true;
+        PbrShadingRate shadingRate = PbrShadingRate::PerPixel;
         PbrFeatures features;
 
         bool operator==(const PipelineKey&) const = default;
@@ -190,6 +230,7 @@ private:
         GPU::PixelFormat colorFormat = GPU::PixelFormat::BGRA8Unorm;
         int sampleCount = 1;
         Tonemapper tonemapper = Tonemapper::KhronosPbrNeutral;
+        bool withBloom = false;
 
         bool operator==(const TonemapKey&) const = default;
     };
@@ -197,6 +238,10 @@ private:
     PbrShader& shaderFor(const PipelineKey& key);
     TonemapShader& tonemapShaderFor(const TonemapKey& key);
     const GPU::Texture& hdrTargetFor(const HdrTargetKey& key);
+
+    // The resolved target turned back into radiance, for a luma-weighted
+    // resolve; the target itself when there is nothing to expand.
+    const GPU::Texture& expandedScene(GPU::Frame& frame, const GPU::Texture& target);
     PbrEnvironment pbrEnvironment(const RenderOptions& options) const;
     GPU::BufferRange streamPalette(Span<const Mat4> palette);
     Vector<ShadowCaster> shadowCasters(const GpuModel& model,
@@ -222,13 +267,26 @@ private:
     Vector<PipelineEntry> pipelines;
     std::optional<GPU::Texture> hdrTexture;
     HdrTargetKey hdrKey;
-    OwningPointer<TonemapShader> tonemapShader;
-    TonemapKey tonemapKey;
+
+    // The weight render()'s scene is stored with (compressForResolve), 0
+    // outside render() and without a luma-weighted resolve.
+    float resolveWeight = 0.f;
+    std::optional<GPU::Texture> expandedTexture;
+    OwningPointer<ResolveExpandShader> expandShader;
+    struct TonemapEntry
+    {
+        TonemapKey key;
+        OwningPointer<TonemapShader> shader;
+    };
+
+    // One without bloom and one with, so turning bloom on and off is free.
+    std::array<TonemapEntry, 2> tonemapShaders;
     std::optional<EnvironmentLighting> environmentLighting;
     SkyRenderer sky;
     OwningPointer<GPU::StreamingBuffers> jointPalettes;
     ShadowRenderer shadowMaps;
     SceneColourPyramid sceneColourPyramid;
+    Blocks::Bloom bloomChain;
     SceneDraws sceneDraws;
 };
 } // namespace BlenderSupport::Render

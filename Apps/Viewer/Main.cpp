@@ -297,6 +297,13 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
                                            tonemapperName(options.tonemapper)));
             repaint();
         }
+        else if (event.keyCode == Graphics::KeyCode::G)
+        {
+            options.bloom.enabled = !options.bloom.enabled;
+            Console::print(Strings::format("Viewer: bloom {}",
+                                           options.bloom.enabled ? "on" : "off"));
+            repaint();
+        }
         else
         {
             passKeyOn();

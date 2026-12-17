@@ -668,3 +668,76 @@ auto tVariants = test("BlocksVariants/variantsAreTheProductOfTheKnobs") = []
     check(extended.size() == 1);
     check(extended[0].entries().size() == 3);
 };
+
+auto tBloomChain = test("BlocksBloom/chainHalvesTheSceneEachLevel") = []
+{
+    auto sizes = getBloomChainSizes(1920, 1080, 6);
+    check(sizes.size() == 6);
+    check(sizes[0] == BloomLevelSize {960, 540});
+    check(sizes[1] == BloomLevelSize {480, 270});
+    check(sizes[2] == BloomLevelSize {240, 135});
+    check(sizes[3] == BloomLevelSize {120, 67}, "odd sizes round down");
+    check(sizes[5] == BloomLevelSize {30, 16});
+};
+
+auto tBloomSmall = test("BlocksBloom/chainStopsAtOnePixel") = []
+{
+    auto sizes = getBloomChainSizes(5, 3, 8);
+    check(sizes.size() == 2);
+    check(sizes[0] == BloomLevelSize {2, 1});
+    check(sizes[1] == BloomLevelSize {1, 1}, "no level below 1 x 1");
+
+    auto single = getBloomChainSizes(1, 1, 4);
+    check(single.size() == 1);
+    check(single[0] == BloomLevelSize {1, 1});
+
+    auto tall = getBloomChainSizes(3, 40, 16);
+    check(tall.size() == 5, "the longer side sets the depth");
+    check(tall[0] == BloomLevelSize {1, 20});
+    check(tall[4] == BloomLevelSize {1, 1});
+};
+
+auto tBloomClamps = test("BlocksBloom/mipCountIsClamped") = []
+{
+    check(getBloomChainSizes(1024, 1024, 0).size() == 1, "at least one level");
+    check(getBloomChainSizes(1024, 1024, -3).size() == 1);
+    check(getBloomChainSizes(1 << 20, 1 << 20, 99).size() == maxBloomMipCount);
+    check(getBloomChainSizes(0, 512, 6).empty(), "an empty scene has none");
+    check(getBloomChainSizes(512, -1, 6).empty());
+};
+
+auto tBloomThreshold = test("BlocksBloom/softKneeThreshold") = []
+{
+    check(getBloomThresholdCurve(0.f, 0.5f) == Vec4 {}, "0 turns it off");
+
+    auto colour = Vec3 {0.2f, 0.1f, 0.05f};
+    check(nearVec3(applyBloomThreshold(colour, 0.f, 0.5f), colour));
+
+    auto dim = applyBloomThreshold({0.2f, 0.2f, 0.2f}, 1.f, 0.5f);
+    check(nearVec3(dim, {}), "below the knee nothing blooms");
+
+    auto bright = applyBloomThreshold({4.f, 2.f, 1.f}, 1.f, 0.5f);
+    check(nearVec3(bright, Vec3 {4.f, 2.f, 1.f} * 0.75f), "above it, x - threshold");
+
+    auto atThreshold = applyBloomThreshold({1.f, 1.f, 1.f}, 1.f, 0.5f);
+    check(atThreshold.x > 0.f && atThreshold.x < 0.5f, "the knee is soft");
+
+    auto hard = applyBloomThreshold({1.2f, 0.f, 0.f}, 1.f, 0.f);
+    check(nearlyEqual(hard.x, 0.2f, 1e-3f), "no knee is a hard threshold");
+};
+
+auto tBloomOff = test("BlocksBloom/offByDefault") = []
+{
+    auto settings = BloomSettings {};
+    check(!settings.enabled);
+    check(settings.intensity > 0.f && settings.intensity <= 1.f);
+    check(settings.threshold == 1.f, "only what is brighter than white glows");
+    check(settings.softKnee > 0.f, "with a soft knee");
+
+    auto curve = getBloomThresholdCurve(settings.threshold, settings.softKnee);
+    check(curve != Vec4 {}, "the default threshold is on");
+    check(nearVec3(applyBloomThreshold(
+                       {0.4f, 0.3f, 0.2f}, settings.threshold, settings.softKnee),
+                   {}),
+          "a dim colour adds nothing to the glow");
+};

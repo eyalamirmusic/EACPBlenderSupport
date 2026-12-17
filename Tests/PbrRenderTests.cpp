@@ -2,11 +2,16 @@
 #include <BlenderSupportRender/BlenderSupportRender.h>
 
 #include <NanoTest/NanoTest.h>
+#include <eacp/Core/Utils/Files.h>
+#include <eacp/Core/Utils/Format.h>
 #include <eacp/GPU/GPU.h>
 #include <eacp/TestSupport/Pixels.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <string>
+#include <string_view>
 #include <utility>
 
 using namespace nano;
@@ -383,6 +388,109 @@ auto tPbrNormalMap = test("PbrRender/normalMapTiltsTheShading") = []
         return;
 
     check(brightness(centreOf(tilted)) > brightness(centreOf(flat)) + 0.3f);
+};
+
+namespace
+{
+// The first column right of the centre that is no longer the lit quad.
+int quadRightEdge(const Image& image)
+{
+    auto y = image.height() / 2;
+
+    for (int x = image.width() / 2; x < image.width(); ++x)
+        if (brightness(image.at(x, y)) < 0.5f)
+            return x;
+
+    return image.width();
+}
+
+// The most any channel of any pixel lost from without to with.
+float largestDarkening(const Image& without, const Image& with)
+{
+    auto largest = 0.f;
+
+    for (int y = 0; y < without.height(); ++y)
+        for (int x = 0; x < without.width(); ++x)
+        {
+            auto before = without.at(x, y);
+            auto after = with.at(x, y);
+            largest = std::max({largest,
+                                before.r - after.r,
+                                before.g - after.g,
+                                before.b - after.b});
+        }
+
+    return largest;
+}
+
+void saveBloomRender(const Image& image, std::string_view name)
+{
+    auto directory = eacp::FilePath {BLENDER_GOLDEN_OUTPUT_DIRECTORY} / "Bloom";
+    eacp::Files::createDirectories(directory);
+    image.save(directory / (std::string(name) + ".png"));
+}
+} // namespace
+
+auto tPbrBloom = test("PbrRender/bloomGlowsAroundABrightEmitter") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto material = greyMaterial();
+    material.baseColourFactor = {0.f, 0.f, 0.f, 1.f};
+    material.emissiveFactor = {1.f, 0.9f, 0.7f};
+    material.emissiveStrength = 30.f;
+
+    auto model = quadModel(material);
+    auto options = withoutAmbient();
+    options.tonemapper = Tonemapper::KhronosPbrNeutral;
+    auto off = renderQuad(model, options);
+
+    options.bloom.enabled = true;
+    auto on = renderQuad(model, options);
+
+    check(off.isValid() && on.isValid());
+    if (!off.isValid() || !on.isValid())
+        return;
+
+    saveBloomRender(off, "RendererBloomOff");
+    saveBloomRender(on, "RendererBloomOn");
+
+    auto edge = quadRightEdge(off);
+    check(edge + 4 < off.width(), "the quad leaves a margin");
+    if (edge + 4 >= off.width())
+        return;
+
+    auto y = off.height() / 2;
+    auto glow = brightness(on.at(edge + 3, y));
+    auto dark = brightness(off.at(edge + 3, y));
+    check(glow > dark + 0.05f,
+          eacp::Strings::format(
+              "a glow past the edge: {:.3f} over {:.3f}", glow, dark));
+    check(brightness(centreOf(on)) > 0.8f, "the emitter stays bright");
+
+    auto darkened = largestDarkening(off, on);
+    check(darkened <= 1.5f / 255.f,
+          eacp::Strings::format("bloom only adds: a pixel lost {:.4f}", darkened));
+};
+
+auto tPbrBloomOff = test("PbrRender/bloomIsOffByDefault") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto view = PbrRenderView {quadModel(greyMaterial()), clampedOptions()};
+    view.setBounds({0.f, 0.f, 32.f, 32.f});
+    view.renderToImage(1.f);
+    check(!view.options.bloom.enabled);
+    check(!view.renderer.bloom().hasResult(), "no bloom drawn");
+    check(view.renderer.bloom().getNumLevels() == 0, "no targets kept");
+
+    view.options.bloom.enabled = true;
+    view.renderToImage(1.f);
+    check(view.renderer.bloom().hasResult());
+    check(view.renderer.bloom().getLevelSizes()[0]
+          == Blocks::BloomLevelSize {16, 16});
 };
 
 auto tPbrEnvironmentFallback = test("PbrRender/neutralEnvironmentIsConstantSh") = []

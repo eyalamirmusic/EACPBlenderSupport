@@ -4,6 +4,7 @@
 #include "PbrEnvironment.h"
 #include "Shaders/ShaderFeatures.h"
 
+#include <BlenderSupport/Lighting/SpecularAntialiasing.h>
 #include <BlenderSupport/Scene/PunctualLights.h>
 #include <eacp/GPU/GPU.h>
 
@@ -23,10 +24,17 @@ PbrFeatures pbrFeaturesFor(const GpuModel& model,
                            GPU::PixelFormat colorFormat,
                            bool forceUnlit = false);
 
-void bindMaterial(PbrShader& shader,
-                  const GpuModel& model,
-                  const GpuMaterial& material,
-                  int morphTargetCount = 0);
+// specularAntialiasing widens the material's roughness (and its clearcoat's)
+// where the normal turns faster than a pixel can hold the highlight;
+// resolveWeight above 0 stores the output for a luma-weighted resolve
+// (compressForResolve), the scene colour transmission reads included.
+void bindMaterial(
+    PbrShader& shader,
+    const GpuModel& model,
+    const GpuMaterial& material,
+    int morphTargetCount = 0,
+    const SpecularAntialiasing& specularAntialiasing = SpecularAntialiasing::off(),
+    float resolveWeight = 0.f);
 
 // The joint palette a skinned draw reads; any other draw binds the model's
 // fallback buffer.

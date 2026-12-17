@@ -82,6 +82,22 @@ Float3 srgbEncode(const Float3& linear);
 Float3 khronosPbrNeutral(const Float3& linear);
 Float3 acesFitted(const Float3& linear);
 
+// BlenderSupport::antialiasedRoughness on the GPU: glTF's perceptual
+// roughness widened by how much the unit `normal` changes across the pixel,
+// from its screen-space derivatives, so the fragment stage only, in uniform
+// control flow. variance 0 (or threshold 0) returns the roughness unchanged.
+Float antialiasedRoughness(const Float& perceptualRoughness,
+                           const Float3& normal,
+                           const Float& variance,
+                           const Float& threshold);
+
+// BlenderSupport::compressForResolve and expandAfterResolve on the GPU: what
+// a pass writes into a multisampled HDR target so that its resolve averages
+// close to how the tonemap will show it, and how a pass reading the resolved
+// target gets the radiance back. weight 0 leaves the colour unchanged.
+Float3 compressForResolve(const Float3& radiance, const Float& weight);
+Float3 expandAfterResolve(const Float3& stored, const Float& weight);
+
 // Value noise in 0..1 on a unit lattice, smoothstep-blended. valueNoise hashes
 // with a sine; quickValueNoise with multiplies (a different pattern, cheaper
 // where sines are dear).

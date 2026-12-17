@@ -38,9 +38,9 @@ Graphics::Image renderWithShadows(LitSceneView& view, bool shadows)
 
 void showOverview(LitSceneView& view)
 {
-    view.flyingThrough = false;
-    view.orbit.frame(view.gpuModel.bounds,
-                     {.yaw = 0.35f, .pitch = 0.45f, .zoom = 0.8f});
+    view.camera.stopFollowing();
+    view.camera.orbit.frame(view.gpuModel.bounds,
+                            {.yaw = 0.35f, .pitch = 0.45f, .zoom = 0.8f});
 }
 
 // The centre of the first node named "LampPanel", the room's emissive panel.

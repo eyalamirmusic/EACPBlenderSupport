@@ -172,7 +172,9 @@ PbrFeatures pbrFeaturesFor(const GpuModel& model,
 void bindMaterial(PbrShader& shader,
                   const GpuModel& model,
                   const GpuMaterial& material,
-                  int morphTargetCount)
+                  int morphTargetCount,
+                  const SpecularAntialiasing& specularAntialiasing,
+                  float resolveWeight)
 {
     auto alphaCutoff =
         material.alphaMode == AlphaMode::Mask ? material.alphaCutoff : 0.f;
@@ -184,8 +186,14 @@ void bindMaterial(PbrShader& shader,
         {material.metallicFactor, material.roughnessFactor, material.normalScale},
         material.occlusionStrength);
     setColumn(parameters.data(), 2, material.emissiveFactor, alphaCutoff);
-    setColumn(
-        parameters.data(), 3, {static_cast<float>(morphTargetCount), 0.f, 0.f}, 0.f);
+    auto antialiasing = specularAntialiasing.isOn() ? specularAntialiasing
+                                                    : SpecularAntialiasing::off();
+    setColumn(parameters.data(),
+              3,
+              {static_cast<float>(morphTargetCount),
+               antialiasing.variance,
+               antialiasing.threshold},
+              std::max(resolveWeight, 0.f));
     shader.materialParameters = parameters;
 
     auto rows0 = Array<float, 16> {};

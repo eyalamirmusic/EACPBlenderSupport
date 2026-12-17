@@ -7,6 +7,7 @@ target_sources(blender-support-render PRIVATE
         Deformation.cpp
         Environment/EnvironmentLighting.cpp
         Environment/SkyRenderer.cpp
+        FlyThroughCamera.cpp
         GpuModel.cpp
         Input/OrbitControls.cpp
         Input/TouchNavigation.cpp

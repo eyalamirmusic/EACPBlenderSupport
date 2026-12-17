@@ -51,7 +51,9 @@ target_sources(blender-support PRIVATE
         LevelOfDetail/MeshSimplification.cpp
         Lighting/Directions.cpp
         Lighting/HdrImage.cpp
+        Lighting/LumaWeightedResolve.cpp
         Lighting/NeutralEnvironment.cpp
+        Lighting/SpecularAntialiasing.cpp
         Lighting/SpecularBrdf.cpp
         Lighting/SphericalHarmonics.cpp
         Live/LiveModel.cpp

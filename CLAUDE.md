@@ -22,7 +22,7 @@ dependency fetched through CPM, never vendored or edited here.
 - `Lib/BlenderSupportBlocks` — the `blender-support-blocks` static library,
   namespace `BlenderSupport::Blocks`: pieces a game builds its own renderer
   from (`Program`, `Mesh`, `Culling`, `Instances`, `Shadows`, `Shading`,
-  `Sky`, `Quality`). `Apps/BlocksScene` assembles them as a game would.
+  `Sky`, `Quality`, `Bloom`). `Apps/BlocksScene` assembles them as a game would.
 - `Apps/Viewer` — the `Viewer` demo: a `GPU::GPUView` in a window.
 - `Tests` — the `BlenderSupportTests` NanoTest suite (the framework eacp's own
   tests use).

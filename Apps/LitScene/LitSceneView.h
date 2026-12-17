@@ -61,14 +61,14 @@ struct LitSceneView final : TouchNavigable<GPU::GPUView>
     std::string sceneName;
     GpuModel gpuModel;
     std::optional<AnimationPlayer> player;
-    int cameraNode = -1;
-    bool flyingThrough = true;
-    OrbitCamera orbit;
+    FlyThroughCamera camera;
     RenderOptions options;
     Renderer renderer;
 
 private:
+    Vector<Mat4> posedWorlds() const;
     void useOrbitCamera();
+    void toggleFlyThrough();
     void updateTitle();
 
     std::string shownTitle;

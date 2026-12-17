@@ -4,6 +4,7 @@
 #include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Format.h>
 
+#include <algorithm>
 #include <cmath>
 #include <string_view>
 
@@ -282,6 +283,30 @@ auto tPrecompiled = test("BlocksRender/theBlocksOwnProgramsArePrecompiled") = []
               eacp::Strings::format("the sky under curve {}",
                                     static_cast<int>(curve)));
     }
+
+    auto bloomDescriptor = GPU::RenderPipelineDescriptor {};
+    bloomDescriptor.colorFormat = GPU::PixelFormat::RGBA16Float;
+    bloomDescriptor.depth = false;
+
+    auto downsample = Blocks::BloomDownsampleProgram {};
+    downsample.prepare(bloomDescriptor);
+    check(downsample.isPrecompiled(), "the bloom downsample");
+
+    auto upsample = Blocks::BloomUpsampleProgram {};
+    upsample.prepare(bloomDescriptor);
+    check(upsample.isPrecompiled(), "the bloom upsample");
+
+    auto composite = Blocks::BloomCompositeProgram {};
+    composite.prepare(descriptor);
+
+    for (auto curve: Blocks::listAllToneCurves())
+    {
+        auto values = GPU::OverrideValues {};
+        Blocks::setToneCurve(values, curve);
+        check(composite.isPrecompiled(values),
+              eacp::Strings::format("the bloom composite under curve {}",
+                                    static_cast<int>(curve)));
+    }
 };
 #endif
 
@@ -480,4 +505,407 @@ auto tCascadeSeam = test("BlocksRender/aShadowAcrossASplitShowsNoSeam") = []
                       eacp::Strings::format("{}: lit beside the shadow", name));
             }
     }
+};
+
+namespace BloomRenderTests
+{
+namespace
+{
+using BlenderSupport::makeOwned;
+using BlenderSupport::OwningPointer;
+using BlenderSupport::Vec2;
+
+constexpr auto bloomWidth = 320;
+constexpr auto bloomHeight = 200;
+
+struct BrightSpot final
+{
+    Vec2 centre;
+    float radius = 1.f;
+    Vec3 radiance;
+};
+
+const BrightSpot whiteSpot {{80.f, 100.f}, 4.f, {40.f, 40.f, 40.f}};
+const BrightSpot orangeSpot {{200.f, 64.f}, 3.f, {30.f, 12.f, 2.f}};
+const BrightSpot blueSpot {{250.f, 150.f}, 6.f, {2.f, 5.f, 16.f}};
+
+// Dim patches, every channel below the default threshold's knee.
+const BrightSpot dimGrey {{80.f, 100.f}, 30.f, {0.45f, 0.4f, 0.35f}};
+const BrightSpot dimRed {{200.f, 64.f}, 24.f, {0.4f, 0.1f, 0.05f}};
+const BrightSpot dimBlue {{250.f, 150.f}, 36.f, {0.1f, 0.2f, 0.45f}};
+
+// One 8-bit step and a little, for the read-back's rounding.
+constexpr auto pixelTolerance = 1.5f / 255.f;
+
+// A dark HDR scene with a few small, very bright discs: what bloom is for.
+struct BrightSpotsProgram final : Blocks::ComposedProgram
+{
+    BrightSpotsProgram()
+    {
+        compile();
+        setVertices(Blocks::bloomCorners);
+    }
+
+    EACP_SHADER(firstSpot,
+                firstRadiance,
+                secondSpot,
+                secondRadiance,
+                thirdSpot,
+                thirdRadiance)
+
+    void define() override
+    {
+        using namespace eacp::GPU;
+
+        auto corner = vertexInput(&Blocks::BloomCornerVertex::position);
+        setPosition(float4(corner, 0.f, 1.f));
+
+        auto pixel = fragmentCoordinate().xy();
+        auto lit = [&](const Float3& spot, const Float3& radiance)
+        {
+            auto inside = length(pixel - spot.xy()) < spot.z();
+            return radiance * select(inside, 1.f, 0.f);
+        };
+
+        auto background = float3(constant(0.012f), 0.014f, 0.02f);
+        auto colour = background + lit(firstSpot, firstRadiance)
+                      + lit(secondSpot, secondRadiance)
+                      + lit(thirdSpot, thirdRadiance);
+        setFragment(float4(colour, 1.f));
+    }
+
+    void setSpot(int index, const BrightSpot& spot)
+    {
+        auto placed = Vec3 {spot.centre.x, spot.centre.y, spot.radius};
+        auto& position = index == 0   ? firstSpot
+                         : index == 1 ? secondSpot
+                                      : thirdSpot;
+        auto& radiance = index == 0   ? firstRadiance
+                         : index == 1 ? secondRadiance
+                                      : thirdRadiance;
+        position = placed;
+        radiance = spot.radiance;
+    }
+
+    // xy the centre in pixels, z the radius.
+    GPU::Uniform<GPU::Float3> firstSpot;
+    GPU::Uniform<GPU::Float3> firstRadiance;
+    GPU::Uniform<GPU::Float3> secondSpot;
+    GPU::Uniform<GPU::Float3> secondRadiance;
+    GPU::Uniform<GPU::Float3> thirdSpot;
+    GPU::Uniform<GPU::Float3> thirdRadiance;
+};
+
+// The spots drawn into an HDR target, Bloom drawn from it, and the two
+// composed into the drawable as a game would: the scene alone with intensity
+// 0, which adds nothing.
+struct BloomSpotsView final : eacp::GPU::GPUView
+{
+    explicit BloomSpotsView(const Blocks::BloomSettings& settingsToUse)
+        : settings(settingsToUse)
+    {
+        setSampleCount(1);
+        spots.setSpot(0, whiteSpot);
+        spots.setSpot(1, orangeSpot);
+        spots.setSpot(2, blueSpot);
+    }
+
+    void render(eacp::GPU::Frame& frame) override
+    {
+        auto size = frame.pixelSize();
+        auto width = static_cast<int>(size.x);
+        auto height = static_cast<int>(size.y);
+
+        if (!sceneTarget || sceneTarget->width() != width
+            || sceneTarget->height() != height)
+            sceneTarget = makeSceneTarget(width, height);
+
+        if (!isPrepared)
+        {
+            auto descriptor = GPU::RenderPipelineDescriptor {};
+            descriptor.colorFormat =
+                GPU::pixelFormatFor(GPU::TextureFormat::RGBA16Float);
+            descriptor.depth = false;
+            spots.prepare(descriptor);
+
+            auto present = GPU::RenderPipelineDescriptor {};
+            present.colorFormat = GPU::pixelFormatFor(frame.drawableFormat());
+            present.depth = false;
+            auto values = GPU::OverrideValues {};
+            Blocks::setToneCurve(values, toneCurve);
+            composite.prepare(present, values);
+            isPrepared = true;
+        }
+
+        {
+            auto pass = frame.beginPass(*sceneTarget);
+            pass.draw(spots);
+        }
+
+        composite.sceneImage = *sceneTarget;
+
+        if (bloom.render(frame, *sceneTarget, settings))
+        {
+            bloom.setComposite(composite.bloom, settings.intensity);
+        }
+        else
+        {
+            composite.bloom.image = *sceneTarget;
+            composite.bloom.parameters = Vec4 {};
+        }
+
+        auto pass = frame.beginPass();
+        composite.draw(pass);
+    }
+
+    static OwningPointer<GPU::Texture> makeSceneTarget(int width, int height)
+    {
+        auto descriptor = GPU::TextureDescriptor {};
+        descriptor.width = width;
+        descriptor.height = height;
+        descriptor.format = GPU::TextureFormat::RGBA16Float;
+        descriptor.renderTarget = true;
+        return makeOwned<GPU::Texture>(
+            GPU::Device::shared().makeTexture(descriptor, nullptr));
+    }
+
+    Image renderImage()
+    {
+        setBounds({0.f,
+                   0.f,
+                   static_cast<float>(bloomWidth),
+                   static_cast<float>(bloomHeight)});
+        return renderToImage(1.f);
+    }
+
+    Blocks::BloomSettings settings;
+    Blocks::ToneCurve toneCurve = Blocks::ToneCurve::KhronosNeutral;
+    BrightSpotsProgram spots;
+    Blocks::Bloom bloom;
+    Blocks::BloomCompositeProgram composite;
+    OwningPointer<GPU::Texture> sceneTarget;
+    bool isPrepared = false;
+};
+
+Blocks::BloomSettings bloomWithIntensity(float intensity)
+{
+    auto settings = Blocks::BloomSettings {};
+    settings.enabled = true;
+    settings.intensity = intensity;
+    return settings;
+}
+
+Blocks::BloomSettings unthresholded(Blocks::BloomSettings settings)
+{
+    settings.threshold = 0.f;
+    return settings;
+}
+
+void showDimSpots(BloomSpotsView& view)
+{
+    view.spots.setSpot(0, dimGrey);
+    view.spots.setSpot(1, dimRed);
+    view.spots.setSpot(2, dimBlue);
+}
+
+float channelDrop(const Color& before, const Color& after)
+{
+    return std::max({before.r - after.r, before.g - after.g, before.b - after.b});
+}
+
+float channelChange(const Color& before, const Color& after)
+{
+    return std::max({std::abs(before.r - after.r),
+                     std::abs(before.g - after.g),
+                     std::abs(before.b - after.b)});
+}
+
+// The most any channel of any pixel lost from without to with.
+float largestDarkening(const Image& without, const Image& with)
+{
+    auto largest = 0.f;
+
+    for (int y = 0; y < without.height(); ++y)
+        for (int x = 0; x < without.width(); ++x)
+            largest =
+                std::max(largest, channelDrop(without.at(x, y), with.at(x, y)));
+
+    return largest;
+}
+
+float largestChange(const Image& without, const Image& with)
+{
+    auto largest = 0.f;
+
+    for (int y = 0; y < without.height(); ++y)
+        for (int x = 0; x < without.width(); ++x)
+            largest =
+                std::max(largest, channelChange(without.at(x, y), with.at(x, y)));
+
+    return largest;
+}
+
+float brightnessBeside(const Image& image, const BrightSpot& spot, float distance)
+{
+    auto x = static_cast<int>(spot.centre.x + spot.radius + distance);
+    auto y = static_cast<int>(spot.centre.y);
+    return brightnessOf(image.at(x, y));
+}
+
+float brightnessAtCentre(const Image& image, const BrightSpot& spot)
+{
+    return brightnessOf(
+        image.at(static_cast<int>(spot.centre.x), static_cast<int>(spot.centre.y)));
+}
+} // namespace
+} // namespace BloomRenderTests
+
+using namespace BloomRenderTests;
+
+auto tBloomGlows = test("BlocksBloom/brightSpotsGlowIntoTheDarkAroundThem") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto offView = BloomSpotsView {bloomWithIntensity(0.f)};
+    auto off = offView.renderImage();
+    auto onView = BloomSpotsView {Blocks::BloomSettings {.enabled = true}};
+    auto on = onView.renderImage();
+    check(off.isValid() && on.isValid());
+
+    if (!off.isValid() || !on.isValid())
+        return;
+
+    saveForInspection(off, "BloomOff");
+    saveForInspection(on, "BloomOn");
+
+    check(onView.bloom.getNumLevels() == 6);
+    check(onView.bloom.getLevelSizes()[0]
+          == Blocks::BloomLevelSize {bloomWidth / 2, bloomHeight / 2});
+
+    for (const auto& spot: {whiteSpot, orangeSpot, blueSpot})
+    {
+        auto near = brightnessBeside(on, spot, 6.f);
+        auto further = brightnessBeside(on, spot, 24.f);
+        auto dark = brightnessBeside(off, spot, 6.f);
+
+        check(brightnessAtCentre(on, spot) > 0.5f, "the spot stays bright");
+        check(near > dark + 0.03f,
+              eacp::Strings::format(
+                  "a glow beside the spot: {:.3f} over {:.3f}", near, dark));
+        check(near > further, "the glow fades with distance");
+    }
+
+    auto corner = brightnessOf(on.at(4, bloomHeight - 4));
+    auto darkCorner = brightnessOf(off.at(4, bloomHeight - 4));
+    check(std::abs(corner - darkCorner) < 0.05f,
+          eacp::Strings::format("far from every spot little changes: {:.3f} and "
+                                "{:.3f}",
+                                corner,
+                                darkCorner));
+};
+
+// Through the clamp alone, as a hue-preserving tone curve such as Khronos
+// Neutral may lower one channel of a pixel as light of another hue is added.
+auto tBloomAdds = test("BlocksBloom/neverDarkensAnyPixel") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto offView = BloomSpotsView {bloomWithIntensity(0.f)};
+    offView.toneCurve = Blocks::ToneCurve::None;
+    auto off = offView.renderImage();
+
+    for (auto settings: {bloomWithIntensity(0.5f),
+                         bloomWithIntensity(1.f),
+                         unthresholded(bloomWithIntensity(0.5f))})
+    {
+        auto onView = BloomSpotsView {settings};
+        onView.toneCurve = Blocks::ToneCurve::None;
+        auto on = onView.renderImage();
+        check(off.isValid() && on.isValid());
+
+        if (!off.isValid() || !on.isValid())
+            return;
+
+        auto darkened = largestDarkening(off, on);
+        check(darkened <= pixelTolerance,
+              eacp::Strings::format("threshold {} intensity {}: a pixel lost {:.4f}",
+                                    settings.threshold,
+                                    settings.intensity,
+                                    darkened));
+    }
+};
+
+auto tBloomThresholded = test("BlocksBloom/aThresholdLeavesTheDarkUntouched") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto offView = BloomSpotsView {bloomWithIntensity(0.f)};
+    showDimSpots(offView);
+    auto off = offView.renderImage();
+
+    auto thresholdedView = BloomSpotsView {bloomWithIntensity(1.f)};
+    showDimSpots(thresholdedView);
+    auto thresholded = thresholdedView.renderImage();
+
+    auto everythingView = BloomSpotsView {unthresholded(bloomWithIntensity(1.f))};
+    showDimSpots(everythingView);
+    auto everything = everythingView.renderImage();
+
+    check(off.isValid() && thresholded.isValid() && everything.isValid());
+
+    if (!off.isValid() || !thresholded.isValid() || !everything.isValid())
+        return;
+
+    saveForInspection(thresholded, "BloomThresholdedDim");
+    saveForInspection(everything, "BloomUnthresholdedDim");
+
+    check(thresholdedView.bloom.hasResult(), "bloom still drew its chain");
+
+    auto changed = largestChange(off, thresholded);
+    check(changed <= pixelTolerance,
+          eacp::Strings::format("below the threshold nothing changes: {:.4f}",
+                                changed));
+    check(largestDarkening(off, everything) <= pixelTolerance);
+    check(averageBrightness(everything) > averageBrightness(off) + 0.01f,
+          "without a threshold the same dim scene glows");
+};
+
+auto tBloomRadius = test("BlocksBloom/aWiderRadiusReachesFurther") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto narrowSettings = bloomWithIntensity(0.5f);
+    auto wideSettings = narrowSettings;
+    wideSettings.radius = 3.f;
+
+    auto narrowView = BloomSpotsView {narrowSettings};
+    auto narrow = narrowView.renderImage();
+    auto wideView = BloomSpotsView {wideSettings};
+    auto wide = wideView.renderImage();
+
+    saveForInspection(wide, "BloomWide");
+    check(brightnessBeside(wide, whiteSpot, 30.f)
+          > brightnessBeside(narrow, whiteSpot, 30.f));
+};
+
+auto tBloomDisabled = test("BlocksBloom/disabledDrawsNothing") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto settings = bloomWithIntensity(0.5f);
+    auto view = BloomSpotsView {settings};
+    view.renderImage();
+    check(view.bloom.hasResult());
+
+    settings.enabled = false;
+    view.settings = settings;
+    auto image = view.renderImage();
+    check(image.isValid());
+    check(!view.bloom.hasResult());
+    check(view.bloom.getNumLevels() == 0, "no targets kept while off");
 };

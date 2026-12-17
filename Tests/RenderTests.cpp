@@ -540,6 +540,149 @@ auto tMultisampledHdrTarget = test("Render/MultisampledHdrTargetResolves") = []
     check(isBackground(image.at(2, 2), options));
 };
 
+namespace
+{
+RenderOptions multisampledOptions(bool sampleShading, bool lumaWeightedResolve)
+{
+    auto options = RenderOptions {};
+    options.sampleCount = 4;
+    options.sampleShading = sampleShading;
+    options.lumaWeightedResolve = lumaWeightedResolve;
+    return options;
+}
+} // namespace
+
+// The weighted resolve stores and expands the scene around the resolve: where
+// a pixel's samples agree, which is nearly everywhere, it must come back as
+// it went in, the background included.
+auto tWeightedResolve =
+    test("Render/LumaWeightedResolveKeepsWhatSamplesAgreeOn") = []
+{
+    if (!Device::shared().isValid() || !Device::shared().supportsSampleCount(4))
+        return;
+
+    auto model = loadOwnAsset("CheckerCube.glb");
+    if (!model)
+        return;
+
+    auto camera = OrbitCamera {};
+    camera.frame(model->bounds);
+
+    auto plain = renderModel(*model, camera, multisampledOptions(false, false), 96);
+    auto weighted =
+        renderModel(*model, camera, multisampledOptions(false, true), 96);
+    check(plain.isValid() && weighted.isValid());
+    if (!plain.isValid() || !weighted.isValid())
+        return;
+
+    auto comparison = compareImages(weighted, plain, 24);
+    check(comparison.sizesMatch);
+    check(comparison.meanError < 0.5f, comparison.describe());
+    check(comparison.overThresholdFraction < 0.01f, comparison.describe());
+    check(isBackground(weighted.at(2, 2), multisampledOptions(false, true)));
+};
+
+// Bloom needs the light an edge pixel holds, which a weighted resolve does
+// not keep, so with bloom on the resolve is the plain one.
+auto tWeightedWithBloom = test("Render/LumaWeightedResolveStandsAsideForBloom") = []
+{
+    if (!Device::shared().isValid() || !Device::shared().supportsSampleCount(4))
+        return;
+
+    auto model = loadOwnAsset("CheckerCube.glb");
+    if (!model)
+        return;
+
+    auto camera = OrbitCamera {};
+    camera.frame(model->bounds);
+
+    auto plain = multisampledOptions(false, false);
+    plain.bloom.enabled = true;
+    auto weighted = multisampledOptions(false, true);
+    weighted.bloom.enabled = true;
+
+    auto withPlain = renderModel(*model, camera, plain, 64);
+    auto withWeighted = renderModel(*model, camera, weighted, 64);
+    check(compareImages(withWeighted, withPlain, 0).maxError == 0);
+};
+
+// Shading each sample changes only pixels whose shading varies within them -
+// the highlights and rims of the untextured spheres here - and leaves the
+// flat-lit rest as it was.
+auto tSampleShading = test("Render/SampleShadingChangesOnlyWhatVariesInAPixel") = []
+{
+    if (!Device::shared().isValid() || !Device::shared().supportsSampleCount(4))
+        return;
+
+    auto model = makeMaterialGrid();
+    auto camera = OrbitCamera {};
+    camera.frame(model.bounds);
+
+    auto perPixel = renderModel(model, camera, multisampledOptions(false, true), 96);
+    auto perSample = renderModel(model, camera, multisampledOptions(true, true), 96);
+    check(perPixel.isValid() && perSample.isValid());
+    if (!perPixel.isValid() || !perSample.isValid())
+        return;
+
+    auto comparison = compareImages(perSample, perPixel, 24);
+    check(comparison.meanError < 1.5f, comparison.describe());
+    check(comparison.overThresholdFraction < 0.02f, comparison.describe());
+
+    if (Device::shared().supportsSampleRateShading())
+        check(comparison.maxError > 0, comparison.describe());
+};
+
+// Neither multisampling option changes a single-sampled frame, which every
+// golden image is.
+auto tSingleSampled = test("Render/AntialiasingOptionsLeaveSingleSampledFrames") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto model = loadOwnAsset("CheckerCube.glb");
+    if (!model)
+        return;
+
+    auto camera = OrbitCamera {};
+    camera.frame(model->bounds);
+
+    auto withOptions = multisampledOptions(true, true);
+    withOptions.sampleCount = 1;
+    auto withoutOptions = multisampledOptions(false, false);
+    withoutOptions.sampleCount = 1;
+
+    auto with = renderModel(*model, camera, withOptions, 64);
+    auto without = renderModel(*model, camera, withoutOptions, 64);
+    check(compareImages(with, without, 0).maxError == 0);
+};
+
+// Specular antialiasing changes glossy curved surfaces and nothing while off,
+// which it is by default.
+auto tSpecularAntialiasing = test("Render/SpecularAntialiasingWidensOnlyWhenOn") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto model = makeMaterialGrid();
+    auto camera = OrbitCamera {};
+    camera.frame(model.bounds);
+
+    auto off = singleSampleOptions();
+    off.specularAntialiasing = SpecularAntialiasing::off();
+    auto on = singleSampleOptions();
+    on.specularAntialiasing = SpecularAntialiasing {};
+
+    auto byDefault = renderModel(model, camera, singleSampleOptions(), 96);
+    auto unwidened = renderModel(model, camera, off, 96);
+    auto widened = renderModel(model, camera, on, 96);
+
+    check(compareImages(byDefault, unwidened, 0).maxError == 0);
+
+    auto change = compareImages(widened, unwidened, 8);
+    check(change.maxError > 0, change.describe());
+    check(change.meanError < 4.f, change.describe());
+};
+
 auto tHdrTargetFollowsResize = test("Render/HdrTargetFollowsResize") = []
 {
     if (!Device::shared().isValid())

@@ -21,6 +21,10 @@ struct SkyOptions
     // 0 shows the environment sharp; up to 1 blurs it through the prefiltered
     // cube's roughness levels.
     float blur = 0.f;
+
+    // Above 0, the radiance is stored for a luma-weighted resolve, as the
+    // scene drawn into the same target is (compressForResolve).
+    float resolveWeight = 0.f;
 };
 
 // Draws EnvironmentLighting's environment behind a scene, in linear radiance.

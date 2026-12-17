@@ -35,6 +35,7 @@ endfunction()
 nano_add_executable(BlenderSupportTests
         SOURCES
             AnimationTests.cpp
+            AntialiasingTests.cpp
             BlenderTests.cpp
             Bounds.cpp
             BuildExportTests.cpp
@@ -305,6 +306,16 @@ if (TARGET BlocksScene AND NOT EMSCRIPTEN)
     add_test(NAME BlocksScene.check COMMAND BlocksScene --check)
 endif ()
 
+# The workshop Assets/src/Workshop.py generates: its committed export is
+# current, and the ClockworkWorkshop demo renders its loop headlessly.
+if (TARGET ClockworkWorkshop)
+    blender_add_export_freshness_tests(ClockworkWorkshop)
+
+    if (NOT EMSCRIPTEN)
+        add_test(NAME ClockworkWorkshop.check COMMAND ClockworkWorkshop --check)
+    endif ()
+endif ()
+
 # The web runs the suites under node on the host's file system, so the asset
 # paths above resolve, with one ctest entry per group, as eacp registers its
 # own; the render suite stands down there, node having no WebGPU device. The
@@ -326,7 +337,8 @@ if (EMSCRIPTEN)
     file(WRITE "${CMAKE_BINARY_DIR}/CTestCustom.cmake"
             "set(CTEST_CUSTOM_TESTS_IGNORE ${web_suites})\n")
 
-    foreach (app Viewer MaterialShowcase AnimatedCharacter LitScene BlocksScene)
+    foreach (app Viewer MaterialShowcase AnimatedCharacter LitScene BlocksScene
+            ClockworkWorkshop)
         if (TARGET ${app})
             eacp_web_add_app_tests(${app} RUN_FOR 3)
         endif ()
