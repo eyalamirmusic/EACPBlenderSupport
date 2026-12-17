@@ -23,6 +23,19 @@ bool hasDevice()
     return Device::shared().isValid();
 }
 
+// Metal and Vulkan build one blob per shader and specialise it with any
+// override values at load; D3D12, eacp's only backend on Windows, has a blob
+// per set of values a shader set lists, and compiles any other set from
+// source by design (everyListedVariantLoadsWithoutCompiling covers it there).
+constexpr bool doesOneBlobTakeAnyOverrides()
+{
+#if defined(_WIN32)
+    return false;
+#else
+    return true;
+#endif
+}
+
 struct PreparedShader
 {
     bool precompiled = false;
@@ -37,7 +50,7 @@ PreparedShader prepareShader(const OverrideValues& overrides = {})
     descriptor.colorFormat = PixelFormat::RGBA16Float;
     descriptor.depth = true;
     shader.prepare(descriptor, overrides);
-    return {shader.isPrecompiled(), shader.pipeline().isValid()};
+    return {shader.isPrecompiled(overrides), shader.pipeline().isValid()};
 }
 
 template <typename Shader>
@@ -135,7 +148,7 @@ auto tKernels = test("PrecompiledShaders/sceneColourKernelsArePrecompiled") = []
 
 auto tPbrVariants = test("PrecompiledShaders/pbrVariantsSpecialiseOneBlob") = []
 {
-    if (!hasDevice())
+    if (!hasDevice() || !doesOneBlobTakeAnyOverrides())
         return;
 
     for (const auto& features: {texturedLitFeatures(),
@@ -152,7 +165,7 @@ auto tPbrVariants = test("PrecompiledShaders/pbrVariantsSpecialiseOneBlob") = []
 auto tCasterVariants =
     test("PrecompiledShaders/shadowCasterVariantsSpecialiseOneBlob") = []
 {
-    if (!hasDevice())
+    if (!hasDevice() || !doesOneBlobTakeAnyOverrides())
         return;
 
     auto prepared = prepareShader<ShadowCasterShader>(everyCasterFeature());
