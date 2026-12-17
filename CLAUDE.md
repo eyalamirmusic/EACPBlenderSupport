@@ -104,7 +104,13 @@ which fetch eacp themselves share one copy.
   `BlenderSupport`'s `cascadeSplits` and `cascadeSliceSphere`, and its
   receiver reads the same `blocksShadowFilter` override, so it adds no
   variants; a game lists a cascaded program with the same
-  `makeBlockVariants`.
+  `makeBlockVariants`. Every map (`ShadowMap`, `CascadedShadowMap`,
+  `SpotShadowMaps`, `PointShadowMap`) is made of `ShadowTargets.h`'s target,
+  caster pipeline and caster pass; the receivers' lookups
+  (`sampleCascadedShadow`, `sampleSpotShadow`, `samplePointShadow`) take
+  what they read as expressions and their filter as a `ShadowFilterChoice`
+  (the override, or one fixed), so the uniform receivers and the PBR
+  renderer share them. Receiver sources join the shader tool's `SOURCES`.
   `BlenderSupportBlocksTests` (`Tests/BlocksTests.cpp`, CPU;
   `Tests/BlocksRenderTests.cpp`, GPU, skipped without a device) writes PNGs
   to `<build>/Tests/GoldenOutput/Blocks/`, and `BlocksScene --check` renders
@@ -120,7 +126,14 @@ which fetch eacp themselves share one copy.
   behind their `hasInstances` override), and `TonemapShader` maps through
   `Blocks::applyToneCurve`, one `blocksToneCurve` variant per `Tonemapper`
   (`precompiledTonemapVariants`, listed for D3D12 in `Shaders/ShaderSet.cpp`).
-  Its shader tool links the blocks too.
+  Its `ShadowRenderer` keeps its maps in the blocks' `CascadedShadowMap`
+  (fitted to the scene by `fitDirectionalCascades`, handed over with
+  `setCascades`), `SpotShadowMaps` and `PointShadowMap`, prepares
+  `ShadowCasterShader` (the deforming, alpha-tested caster, the renderer's
+  own) with `Blocks::makeShadowCasterPipeline`, and `PbrShader` reads its
+  `ShadowRecords` buffer through the blocks' lookups with `pbrShadowFilter`
+  (`Taps9`) fixed, so it adds no variants. Keep shadow maths and lookups in
+  the blocks, not here. Its shader tool links the blocks too.
 - New sources go in the module's `CMakeLists.txt` under `target_sources(...)`.
   Platform-specific ones carry the platform as a suffix, as in eacp:
   `Thing-Linux.cpp`, `-Windows`, `-macOS`, `-Apple` (`.mm` for Objective-C++).

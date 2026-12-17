@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ShadowFitting.h"
+#include "ShadowTargets.h"
 
 #include <optional>
 #include <string_view>

@@ -1,28 +1,11 @@
 #include "CascadedShadowMap.h"
 
 #include <algorithm>
-#include <span>
 
 namespace BlenderSupport::Blocks
 {
 namespace
 {
-constexpr auto targetColourFormat = GPU::TextureFormat::R8Unorm;
-
-GPU::Texture makeCascadeTarget(int size, int layers)
-{
-    auto descriptor = GPU::TextureDescriptor {};
-    descriptor.width = size;
-    descriptor.height = size;
-    descriptor.format = targetColourFormat;
-    descriptor.renderTarget = true;
-    descriptor.depth = true;
-    descriptor.sampleableDepth = true;
-    descriptor.kind = GPU::TextureType::TwoDArray;
-    descriptor.arrayLength = layers;
-    return GPU::Device::shared().makeTexture(descriptor, nullptr);
-}
-
 int clampedCascadeCount(int numCascades)
 {
     return std::clamp(numCascades, 1, maxCascades);
@@ -126,7 +109,14 @@ void CascadedShadowMap::fitAround(const SceneCamera& camera,
                                   float aspectRatio,
                                   const Vec3& towardLight)
 {
-    cascades = fitShadowCascades(camera, aspectRatio, towardLight, settings);
+    setCascades(fitShadowCascades(camera, aspectRatio, towardLight, settings),
+                camera);
+}
+
+void CascadedShadowMap::setCascades(const Vector<ShadowCascadeFit>& fits,
+                                    const SceneCamera& camera)
+{
+    cascades = fits;
 
     auto forward = camera.forward();
     viewDepthAxis = {
@@ -152,7 +142,9 @@ int CascadedShadowMap::targetLayers() const
 const GPU::Texture& CascadedShadowMap::getTarget()
 {
     if (!target.has_value())
-        target = makeCascadeTarget(targetSize(), targetLayers());
+        target = makeShadowTarget({.size = targetSize(),
+                                   .kind = GPU::TextureType::TwoDArray,
+                                   .layers = targetLayers()});
 
     return *target;
 }
@@ -161,28 +153,13 @@ GPU::RenderPass CascadedShadowMap::beginCasterPass(GPU::Frame& frame,
                                                    int cascade,
                                                    std::string_view label)
 {
-    auto layer = GPU::ColorTarget {&getTarget()};
-    layer.slice = std::clamp(cascade, 0, targetLayers() - 1);
-
-    auto descriptor = GPU::RenderPassDescriptor {};
-    descriptor.clearDepth = 1.f;
-    descriptor.depthAction = GPU::DepthAction::Keep;
-    descriptor.label = label;
-    return frame.beginMultiTargetPass(std::span<const GPU::ColorTarget> {&layer, 1},
-                                      descriptor);
+    return beginShadowCasterPass(
+        frame, getTarget(), std::clamp(cascade, 0, targetLayers() - 1), label);
 }
 
 GPU::RenderPipelineDescriptor CascadedShadowMap::makeCasterPipeline() const
 {
-    auto descriptor = GPU::RenderPipelineDescriptor {};
-    descriptor.colorFormat = GPU::pixelFormatFor(targetColourFormat);
-    descriptor.sampleCount = 1;
-    descriptor.cullMode = GPU::CullMode::None;
-    descriptor.depth = true;
-    descriptor.depthCompare = GPU::DepthCompare::LessEqual;
-    descriptor.depthWrite = true;
-    descriptor.depthBias = {.constant = settings.depthBiasConstant,
-                            .slopeScale = settings.depthBiasSlope};
-    return descriptor;
+    return makeShadowCasterPipeline(
+        {.constant = settings.depthBiasConstant, .slope = settings.depthBiasSlope});
 }
 } // namespace BlenderSupport::Blocks

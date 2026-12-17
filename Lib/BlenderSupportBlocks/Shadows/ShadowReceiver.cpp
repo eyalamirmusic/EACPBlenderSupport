@@ -17,15 +17,15 @@ constexpr auto fourTaps = std::to_array<Tap>({
 });
 
 constexpr auto nineTaps = std::to_array<Tap>({
-    {-0.66f, -0.66f},
-    {0.f, -0.66f},
-    {0.66f, -0.66f},
-    {-0.66f, 0.f},
+    {-nineTapSpacing, -nineTapSpacing},
+    {0.f, -nineTapSpacing},
+    {nineTapSpacing, -nineTapSpacing},
+    {-nineTapSpacing, 0.f},
     {0.f, 0.f},
-    {0.66f, 0.f},
-    {-0.66f, 0.66f},
-    {0.f, 0.66f},
-    {0.66f, 0.66f},
+    {nineTapSpacing, 0.f},
+    {-nineTapSpacing, nineTapSpacing},
+    {0.f, nineTapSpacing},
+    {nineTapSpacing, nineTapSpacing},
 });
 
 constexpr auto sixteenTaps = std::to_array<Tap>({
@@ -50,7 +50,7 @@ constexpr auto sixteenTaps = std::to_array<Tap>({
 
 GPU::Float averageShadowComparisons(
     ComposedProgram& program,
-    const GPU::Int& filter,
+    ShadowFilter filter,
     const GPU::Float2& uv,
     const GPU::Float& radius,
     const std::function<GPU::Float(const GPU::Float2&)>& compareAt)
@@ -73,18 +73,65 @@ GPU::Float averageShadowComparisons(
         return sum * (1.f / static_cast<float>(taps.size()));
     };
 
+    switch (filter)
+    {
+        case ShadowFilter::Single:
+            return compareAt(uv);
+        case ShadowFilter::Taps4:
+            return averageOf(fourTaps);
+        case ShadowFilter::Taps9:
+            return averageOf(nineTaps);
+        case ShadowFilter::Taps16:
+            return averageOf(sixteenTaps);
+        case ShadowFilter::Off:
+            break;
+    }
+
+    return program.constant(1.f);
+}
+
+GPU::Float averageShadowComparisons(
+    ComposedProgram& program,
+    const GPU::Int& filter,
+    const GPU::Float2& uv,
+    const GPU::Float& radius,
+    const std::function<GPU::Float(const GPU::Float2&)>& compareAt)
+{
     auto lit = program.var(1.f);
 
-    program.ifThen(filter == static_cast<int>(ShadowFilter::Single),
-                   [&] { lit = compareAt(uv); });
-    program.ifThen(filter == static_cast<int>(ShadowFilter::Taps4),
-                   [&] { lit = averageOf(fourTaps); });
-    program.ifThen(filter == static_cast<int>(ShadowFilter::Taps9),
-                   [&] { lit = averageOf(nineTaps); });
-    program.ifThen(filter == static_cast<int>(ShadowFilter::Taps16),
-                   [&] { lit = averageOf(sixteenTaps); });
+    for (auto choice: {ShadowFilter::Single,
+                       ShadowFilter::Taps4,
+                       ShadowFilter::Taps9,
+                       ShadowFilter::Taps16})
+        program.ifThen(filter == static_cast<int>(choice),
+                       [&]
+                       {
+                           lit = averageShadowComparisons(
+                               program, choice, uv, radius, compareAt);
+                       });
 
     return lit.get();
+}
+
+GPU::Bool ShadowFilterChoice::whereFiltered(const GPU::Bool& condition) const
+{
+    if (overrideValue.has_value())
+        return *overrideValue > 0 && condition;
+
+    return condition;
+}
+
+GPU::Float ShadowFilterChoice::average(
+    ComposedProgram& program,
+    const GPU::Float2& uv,
+    const GPU::Float& radius,
+    const std::function<GPU::Float(const GPU::Float2&)>& compareAt) const
+{
+    if (overrideValue.has_value())
+        return averageShadowComparisons(
+            program, *overrideValue, uv, radius, compareAt);
+
+    return averageShadowComparisons(program, fixed, uv, radius, compareAt);
 }
 
 GPU::Float sampleShadow(ComposedProgram& program,

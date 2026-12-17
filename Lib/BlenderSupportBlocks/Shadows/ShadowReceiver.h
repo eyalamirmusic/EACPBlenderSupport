@@ -4,6 +4,7 @@
 #include "ShadowMap.h"
 
 #include <functional>
+#include <optional>
 
 // Sampling a ShadowMap from a game's own fragment shader:
 //
@@ -85,6 +86,54 @@ GPU::Float averageShadowComparisons(
     const GPU::Float2& uv,
     const GPU::Float& radius,
     const std::function<GPU::Float(const GPU::Float2&)>& compareAt);
+
+// The same with the filter fixed as the program is written: only its taps
+// are emitted, and the program declares no override for it.
+GPU::Float averageShadowComparisons(
+    ComposedProgram& program,
+    ShadowFilter filter,
+    const GPU::Float2& uv,
+    const GPU::Float& radius,
+    const std::function<GPU::Float(const GPU::Float2&)>& compareAt);
+
+// Taps9's taps lie on a 3x3 grid this share of the radius apart, so a radius
+// of spacing / nineTapSpacing spaces them `spacing` apart.
+inline constexpr float nineTapSpacing = 0.66f;
+
+// The filter a receiver averages with: the blocksShadowFilter override a
+// program declared (declareShadowFilter), or one fixed as the program is
+// written, which adds no variants.
+class ShadowFilterChoice final
+{
+public:
+    ShadowFilterChoice(const GPU::Int& overrideToRead)
+        : overrideValue(overrideToRead)
+    {
+    }
+
+    ShadowFilterChoice(ShadowFilter fixedFilter)
+        : fixed(fixedFilter)
+    {
+    }
+
+    bool isFixedOff() const
+    {
+        return !overrideValue.has_value() && fixed == ShadowFilter::Off;
+    }
+
+    // `condition`, and with the override, the override not being Off.
+    GPU::Bool whereFiltered(const GPU::Bool& condition) const;
+
+    GPU::Float average(
+        ComposedProgram& program,
+        const GPU::Float2& uv,
+        const GPU::Float& radius,
+        const std::function<GPU::Float(const GPU::Float2&)>& compareAt) const;
+
+private:
+    std::optional<GPU::Int> overrideValue;
+    ShadowFilter fixed = ShadowFilter::Off;
+};
 
 // 1 where the key light reaches `world`, 0 in full shadow, 1 outside the map
 // and with the filter Off. `normal` is the surface's unit normal, which the

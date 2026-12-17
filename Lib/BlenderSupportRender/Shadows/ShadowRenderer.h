@@ -6,6 +6,9 @@
 
 #include <BlenderSupport/Scene/SceneCamera.h>
 #include <BlenderSupport/Shadows/ShadowMaths.h>
+#include <BlenderSupportBlocks/Shadows/CascadedShadowMap.h>
+#include <BlenderSupportBlocks/Shadows/PointShadowMap.h>
+#include <BlenderSupportBlocks/Shadows/SpotShadowMaps.h>
 #include <eacp/GPU/GPU.h>
 
 #include <optional>
@@ -44,10 +47,13 @@ struct ShadowFrame
     bool hasMaps() const { return mapPasses > 0; }
 };
 
-// Draws the shadow maps of a frame and hands them to the scene's draws: the
-// directional cascades into a depth TwoDArray, each spot light into a layer
-// of another and one point light into a depth Cube, every caster drawn with
-// the settings' polygon offset and no culling, so a single-sided plane casts.
+// Draws the shadow maps of a frame and hands them to the scene's draws, on
+// the blocks' maps: the directional cascades, fitted to the scene's bounds,
+// into a Blocks::CascadedShadowMap, each spot light into a layer of
+// Blocks::SpotShadowMaps and one point light into a Blocks::PointShadowMap,
+// every caster drawn through the blocks' caster pipeline (the settings'
+// polygon offset and no culling, so a single-sided plane casts) with the
+// deforming, alpha-tested ShadowCasterShader.
 class ShadowRenderer
 {
 public:
@@ -78,10 +84,8 @@ private:
     struct CasterKey
     {
         GPU::PrimitiveTopology topology = GPU::PrimitiveTopology::Triangles;
-        GPU::PixelFormat colorFormat = GPU::PixelFormat::R8Unorm;
         ShadowCasterFeatures features;
-        float biasConstant = 0.f;
-        float biasSlope = 0.f;
+        Blocks::ShadowCasterBias bias;
 
         bool operator==(const CasterKey&) const = default;
     };
@@ -92,23 +96,26 @@ private:
         OwningPointer<ShadowCasterShader> shader;
     };
 
-    struct TargetKey
-    {
-        int size = 0;
-        int layers = 0;
-
-        bool operator==(const TargetKey&) const = default;
-    };
-
     ShadowCasterShader& casterFor(const CasterKey& key);
     void ensureStandIns(GPU::Frame* frame);
-    const GPU::Texture& targetFor(std::optional<GPU::Texture>& texture,
-                                  TargetKey& current,
-                                  const TargetKey& wanted,
-                                  GPU::TextureType kind);
-    void drawCasters(GPU::Frame& frame,
-                     const GPU::Texture& target,
-                     int slice,
+    void drawCascades(GPU::Frame& frame,
+                      const PunctualLight& sun,
+                      const GpuModel& model,
+                      Span<const ShadowCaster> casters,
+                      const SceneCamera& camera,
+                      float aspectRatio,
+                      const ShadowSettings& settings);
+    void drawSpots(GPU::Frame& frame,
+                   int spotCount,
+                   const GpuModel& model,
+                   Span<const ShadowCaster> casters,
+                   const ShadowSettings& settings);
+    void drawPoint(GPU::Frame& frame,
+                   const PunctualLight& point,
+                   const GpuModel& model,
+                   Span<const ShadowCaster> casters,
+                   const ShadowSettings& settings);
+    void drawCasters(GPU::RenderPass& pass,
                      const Mat4& viewProjection,
                      const GpuModel& model,
                      Span<const ShadowCaster> casters,
@@ -119,16 +126,12 @@ private:
 
     ShadowFrame frameDrawn;
     Vector<CasterEntry> casterShaders;
-    std::optional<GPU::Texture> cascadeTexture;
-    std::optional<GPU::Texture> spotTexture;
-    std::optional<GPU::Texture> pointTexture;
-    TargetKey cascadeKey;
-    TargetKey spotKey;
-    TargetKey pointKey;
+    Blocks::CascadedShadowMap cascadeMaps;
+    Blocks::SpotShadowMaps spotMaps;
+    Blocks::PointShadowMap pointMap;
     std::optional<GPU::Texture> standInArray;
     std::optional<GPU::Texture> standInCube;
     bool standInsCleared = false;
-    GPU::TextureFormat colourFormat = GPU::TextureFormat::R8Unorm;
     OwningPointer<GPU::StreamingBuffers> recordBuffers;
     std::optional<GPU::BufferRange> records;
 };

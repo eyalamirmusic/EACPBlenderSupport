@@ -10,8 +10,8 @@ using namespace eacp::GPU;
 struct CascadeLookupInputs final
 {
     ComposedProgram& program;
-    const CascadedShadowReceiverUniforms& shadow;
-    const Int& filter;
+    const CascadedShadowLookup& lookup;
+    const ShadowFilterChoice& filter;
     const Float3& world;
     const Float3& normal;
 };
@@ -48,18 +48,6 @@ Float pickComponent(const Float4& values, const Float& cascade)
     return pickForCascade(cascade, values.x(), values.y(), values.z(), values.w());
 }
 
-Float4 clipInCascade(const CascadedShadowReceiverUniforms& shadow,
-                     const Float& cascade,
-                     const Float3& world)
-{
-    auto point = float4(world, 1.f);
-    return pickForCascade(cascade,
-                          shadow.viewProjections[0] * point,
-                          shadow.viewProjections[1] * point,
-                          shadow.viewProjections[2] * point,
-                          shadow.viewProjections[3] * point);
-}
-
 // The cascade's filtered comparison, or outsideValue where the receiver falls
 // outside the cascade's square: a slice's far band, read from the next
 // cascade, can reach past that cascade's corners.
@@ -67,11 +55,11 @@ Float filteredLookupInCascade(const CascadeLookupInputs& inputs,
                               const Float& cascade,
                               const Float& outsideValue)
 {
-    const auto& shadow = inputs.shadow;
-    auto texelWorldSize = pickComponent(shadow.texelWorldSizes, cascade);
+    const auto& lookup = inputs.lookup;
+    auto texelWorldSize = pickComponent(lookup.texelWorldSizes, cascade);
     auto lifted =
-        inputs.world + inputs.normal * (texelWorldSize * shadow.parameters.z());
-    auto clip = clipInCascade(shadow, cascade, lifted);
+        inputs.world + inputs.normal * (texelWorldSize * lookup.normalOffsetTexels);
+    auto clip = lookup.clipInCascade(cascade, lifted);
     auto uv = float2(clip.x() * 0.5f + 0.5f, 0.5f - clip.y() * 0.5f);
     auto reference = min(clip.z(), 1.f);
     auto layer = toInt(cascade);
@@ -80,10 +68,10 @@ Float filteredLookupInCascade(const CascadeLookupInputs& inputs,
                   * step(uv.y(), 1.f);
 
     auto compareAt = [&](const Float2& at)
-    { return sampleCompareLevel(shadow.maps, at, layer, reference); };
+    { return sampleCompareLevel(lookup.maps, at, layer, reference); };
 
-    auto filtered = averageShadowComparisons(
-        inputs.program, inputs.filter, uv, shadow.parameters.y(), compareAt);
+    auto filtered =
+        inputs.filter.average(inputs.program, uv, lookup.filterRadius, compareAt);
 
     return select(inside > 0.5f, filtered, outsideValue);
 }
@@ -99,7 +87,7 @@ void fadeIntoNextCascade(const CascadeLookupInputs& inputs,
     auto next = cascade + 1.f;
     auto nextLit = program.var(1.f);
 
-    program.ifThen(next < inputs.shadow.parameters.w(),
+    program.ifThen(next < inputs.lookup.numCascades,
                    [&]
                    { nextLit = filteredLookupInCascade(inputs, next, lit.get()); });
 
@@ -113,29 +101,37 @@ GPU::Float cascadeIndexAt(const CascadedShadowReceiverUniforms& shadow,
     return countSplitsPassed(shadow.farDistances, viewDepthOf(shadow, world));
 }
 
-GPU::Float sampleShadow(ComposedProgram& program,
-                        const CascadedShadowReceiverUniforms& shadow,
-                        const GPU::Int& filter,
-                        const GPU::Float3& world,
-                        const GPU::Float3& normal)
+GPU::Float sampleCascadedShadow(ComposedProgram& program,
+                                const CascadedShadowLookup& lookup,
+                                const ShadowFilterChoice& filter,
+                                const GPU::Float3& world,
+                                const GPU::Float3& normal)
 {
-    auto inputs = CascadeLookupInputs {program, shadow, filter, world, normal};
-    auto viewDepth = viewDepthOf(shadow, world);
-    auto cascade = countSplitsPassed(shadow.farDistances, viewDepth);
-    auto numCascades = shadow.parameters.w();
+    using namespace eacp::GPU;
+
+    if (filter.isFixedOff())
+        return program.constant(1.f);
+
+    auto inputs = CascadeLookupInputs {program, lookup, filter, world, normal};
+    auto cascade = countSplitsPassed(lookup.farDistances, lookup.viewDepth);
 
     auto lit = program.var(1.f);
 
     program.ifThen(
-        filter > 0 && cascade < numCascades,
+        filter.whereFiltered(cascade < lookup.numCascades),
         [&]
         {
             lit = filteredLookupInCascade(inputs, cascade, program.constant(1.f));
 
-            auto blendStart = pickComponent(shadow.blendStartDistances, cascade);
-            auto end = pickComponent(shadow.farDistances, cascade);
-            auto towardNext = clamp(
-                (viewDepth - blendStart) / max(end - blendStart, 1e-4f), 0.f, 1.f);
+            if (!lookup.fadesIntoNextCascade)
+                return;
+
+            auto blendStart = pickComponent(lookup.blendStartDistances, cascade);
+            auto end = pickComponent(lookup.farDistances, cascade);
+            auto towardNext =
+                clamp((lookup.viewDepth - blendStart) / max(end - blendStart, 1e-4f),
+                      0.f,
+                      1.f);
 
             program.ifThen(
                 towardNext > 0.f,
@@ -143,5 +139,38 @@ GPU::Float sampleShadow(ComposedProgram& program,
         });
 
     return lit.get();
+}
+
+GPU::Float sampleShadow(ComposedProgram& program,
+                        const CascadedShadowReceiverUniforms& shadow,
+                        const GPU::Int& filter,
+                        const GPU::Float3& world,
+                        const GPU::Float3& normal)
+{
+    using namespace eacp::GPU;
+
+    auto clipInCascade = [&](const Float& cascade, const Float3& point)
+    {
+        auto homogeneous = float4(point, 1.f);
+        return pickForCascade(cascade,
+                              shadow.viewProjections[0] * homogeneous,
+                              shadow.viewProjections[1] * homogeneous,
+                              shadow.viewProjections[2] * homogeneous,
+                              shadow.viewProjections[3] * homogeneous);
+    };
+
+    auto lookup = CascadedShadowLookup {
+        .maps = shadow.maps,
+        .clipInCascade = clipInCascade,
+        .viewDepth = viewDepthOf(shadow, world),
+        .farDistances = shadow.farDistances,
+        .blendStartDistances = shadow.blendStartDistances,
+        .texelWorldSizes = shadow.texelWorldSizes,
+        .numCascades = shadow.parameters.w(),
+        .filterRadius = shadow.parameters.y(),
+        .normalOffsetTexels = shadow.parameters.z(),
+    };
+
+    return sampleCascadedShadow(program, lookup, filter, world, normal);
 }
 } // namespace BlenderSupport::Blocks

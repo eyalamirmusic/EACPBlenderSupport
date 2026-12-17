@@ -15,12 +15,13 @@ Three static libraries and five demo apps:
   WebGPU: metallic-roughness PBR with image-based lighting from an `.hdr`,
   punctual lights with shadow maps, GPU skinning and morphs, instancing,
   alpha mask and blend, and a tonemapping pass. It is built on
-  `blender-support-blocks`: its instances are the blocks' `InstanceTransform`
-  and its tonemappers the blocks' tone curves.
+  `blender-support-blocks`: its instances are the blocks' `InstanceTransform`,
+  its tonemappers the blocks' tone curves, and its shadow maps and lookups
+  the blocks' cascaded, spot and point shadows.
 - `blender-support-blocks` (`<BlenderSupportBlocks/BlenderSupportBlocks.h>`)
   is the pieces a game assembles its own renderer from, around its own
-  shaders: vertex layouts, instancing, culling, a shadow map, stylised
-  shading, a sky and a quality governor. See
+  shaders: vertex layouts, instancing, culling, shadow maps (directional,
+  cascaded, spot and point), stylised shading, a sky and a quality governor. See
   [Building blocks for a game's own shaders](#building-blocks-for-a-games-own-shaders).
 
 ```cpp
@@ -114,7 +115,7 @@ into a pass the caller opened.
 | `Mesh/` | Vertex layouts from 20 to 32 bytes (`PositionNormalVertex`, `PackedPositionNormalVertex`, `PositionNormalColourVertex`, `PositionNormalUvVertex`), or a game's own; `GpuMesh` and `uploadMesh` from an `ExtractedMesh` |
 | `Culling/` | `Frustum`, `BoundingSphere` |
 | `Instances/` | `InstanceLists` (each mesh's instances this frame), `InstanceStreams` (one pass's instances on the GPU), `drawInstances` |
-| `Shadows/` | `ShadowMap`, `fitOrthographicShadow`, `ShadowCasters`, and `ShadowReceiverUniforms` with `sampleShadow` for a game's fragment shader; `CascadedShadowMap`, `fitShadowCascades` and `CascadedShadowReceiverUniforms` for a view that reaches further than one map covers |
+| `Shadows/` | `ShadowMap`, `fitOrthographicShadow`, `ShadowCasters`, and `ShadowReceiverUniforms` with `sampleShadow` for a game's fragment shader; `CascadedShadowMap`, `fitShadowCascades` and `CascadedShadowReceiverUniforms` for a view that reaches further than one map covers; `SpotShadowMaps` and `PointShadowMap` for local lights, read with `sampleSpotShadow` and `samplePointShadow`; `ShadowTargets.h`, the target, caster pipeline and caster pass every map is made of |
 | `Shading/` | `Shading::` functions (lambert, wrapped diffuse, specular, rim, hemisphere ambient, haze, value noise, `shadeStylised`), `ToneCurve`, and the uniform groups in `SceneUniforms.h` |
 | `Sky/` | `GradientSkyProgram`: a gradient and a sun glow behind everything |
 | `Quality/` | `QualityGovernor`, a level picked from the GPU's frame times |
@@ -146,6 +147,24 @@ into a pass the caller opened.
   `blendBand` of each slice fades into the next cascade (past the last, into
   full light). It reads the same `blocksShadowFilter` override, so it adds
   no variants of its own.
+- **Spot and point lights.** `SpotShadowMaps` keeps several spot lights'
+  perspective maps as layers of one depth 2D array (`fitSpot` from the
+  light and its `localShadowRange`), and `PointShadowMap` a point light's
+  depth cube, one caster pass per face. Both draw through `ShadowCasters`.
+- **Lookups over your own data.** `sampleCascadedShadow`,
+  `sampleSpotShadow` and `samplePointShadow` take what they read as
+  expressions (`CascadedShadowLookup`, `SpotShadowLookup`,
+  `PointShadowLookup`), so a program that keeps its lights' shadows in a
+  storage buffer, as the PBR renderer does, reads them with the same code.
+  Their filter is a `ShadowFilterChoice`: the `blocksShadowFilter` override,
+  or a `ShadowFilter` fixed in the program, which adds no variants.
+- **The PBR renderer on the blocks.** `blender-support-render`'s
+  `ShadowRenderer` keeps its cascades in a `CascadedShadowMap` (fitted to the
+  scene's bounds and handed over with `setCascades`), its spot lights in
+  `SpotShadowMaps` and its point light in a `PointShadowMap`, draws its
+  skinned, morphed and alpha-tested casters through the blocks' caster
+  pipeline, and reads them in `PbrShader` through the blocks' lookups with
+  `ShadowFilter::Taps9` fixed.
 
 `Apps/BlocksScene` is the worked example a game would follow: its view
 assembles every block in passes it opens, with one shadow map or, with
