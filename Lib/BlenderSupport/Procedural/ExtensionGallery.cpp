@@ -5,19 +5,13 @@
 #include <algorithm>
 #include <cmath>
 
-namespace MaterialShowcaseDemo
+namespace BlenderSupport
 {
 namespace
 {
 float mix(float from, float to, float t)
 {
     return from + (to - from) * t;
-}
-
-float centredOffset(int index, int steps, float spacing)
-{
-    return (static_cast<float>(index) - static_cast<float>(steps - 1) * 0.5f)
-           * spacing;
 }
 
 Material dielectric(const Vec3& colour, float roughness)
@@ -61,21 +55,23 @@ Material ior(float t)
 Material specular(float t)
 {
     auto material = darkGloss();
-    material.specular = SpecularLayer {.factor = t};
+    material.specular.emplace().factor = t;
     return material;
 }
 
 Material clearcoat(float t)
 {
     auto material = dielectric({0.6f, 0.05f, 0.03f}, 0.6f);
-    material.clearcoat = ClearcoatLayer {.factor = t, .roughnessFactor = 0.04f};
+    auto& layer = material.clearcoat.emplace();
+    layer.factor = t;
+    layer.roughnessFactor = 0.04f;
     return material;
 }
 
 Material transmission(float t)
 {
     auto material = dielectric({0.75f, 0.9f, 1.f}, 0.05f);
-    material.transmission = TransmissionLayer {.factor = t};
+    material.transmission.emplace().factor = t;
     return material;
 }
 
@@ -84,11 +80,12 @@ Material transmission(float t)
 Material volume(float t, float diameter)
 {
     auto material = dielectric({1.f, 1.f, 1.f}, 0.05f);
-    material.transmission = TransmissionLayer {.factor = 1.f};
-    material.volume =
-        VolumeLayer {.thicknessFactor = diameter,
-                     .attenuationDistance = 4.f * std::pow(1.f / 16.f, t),
-                     .attenuationColour = {1.f, 0.4f, 0.15f}};
+    material.transmission.emplace().factor = 1.f;
+
+    auto& layer = material.volume.emplace();
+    layer.thicknessFactor = diameter;
+    layer.attenuationDistance = 4.f * std::pow(1.f / 16.f, t);
+    layer.attenuationColour = {1.f, 0.4f, 0.15f};
     return material;
 }
 } // namespace
@@ -215,4 +212,4 @@ Model makeExtensionGallery(const ExtensionGallerySettings& settings)
     model.defaultScene = 0;
     return model;
 }
-} // namespace MaterialShowcaseDemo
+} // namespace BlenderSupport

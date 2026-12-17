@@ -76,9 +76,9 @@ bool isNewerVersion(const FilePath& a, const FilePath& b)
 
 // Every entry of a folder whose name matches the pattern, then the executable
 // at `inside` beneath each, newest version first.
-Vector<FilePath> versionedInstalls(const FilePath& folder,
-                                   std::string_view pattern,
-                                   std::string_view inside)
+[[maybe_unused]] Vector<FilePath> versionedInstalls(const FilePath& folder,
+                                                    std::string_view pattern,
+                                                    std::string_view inside)
 {
     auto installs = Vector<FilePath> {};
 
@@ -126,7 +126,7 @@ Vector<FilePath> standardBlenderLocations()
         FilePath {programFiles} / "Blender Foundation", "Blender*", "blender.exe"));
     locations.add(FilePath {"C:/Program Files (x86)/Steam/steamapps/common/Blender"}
                   / "blender.exe");
-#else
+#elif !defined(__ANDROID__)
     locations.add("/usr/bin/blender");
     locations.add("/usr/local/bin/blender");
     locations.add("/snap/bin/blender");

@@ -14,6 +14,10 @@ struct MaterialGridSettings
     SphereSettings sphere {.radius = 0.42f, .segments = 48, .rings = 24};
 };
 
+// Where step `index` of `steps` sits along an axis when the steps are
+// `spacing` apart and centred on the origin.
+float centredOffset(int index, int steps, float spacing);
+
 // index / (steps - 1): 0 for the first step, 1 for the last.
 float gridFactor(int index, int steps);
 

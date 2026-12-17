@@ -52,4 +52,8 @@ void bindEnvironment(PbrShader& shader,
 
 GPU::Buffer makeLightBuffer(GPU::Device& device,
                             const Vector<PunctualLight>& lights);
+
+// Lights the model with these lights in place of its own (or the default
+// rig), uploading them to the shared device.
+void replaceLights(GpuModel& model, const Vector<PunctualLight>& lights);
 } // namespace BlenderSupport::Render

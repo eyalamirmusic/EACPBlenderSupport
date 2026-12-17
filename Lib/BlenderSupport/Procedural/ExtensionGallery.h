@@ -1,13 +1,11 @@
 #pragma once
 
-#include <BlenderSupport/BlenderSupport.h>
+#include "MaterialGrid.h"
 
 #include <string_view>
 
-namespace MaterialShowcaseDemo
+namespace BlenderSupport
 {
-using namespace BlenderSupport;
-
 // One column per implemented KHR_materials_* extension, left to right.
 enum class GalleryColumn
 {
@@ -41,4 +39,4 @@ struct ExtensionGallerySettings
 // makeMaterialGrid lays its own: the extension changes along X, the sweep
 // rises along Y, the node index being step * galleryColumnCount + column.
 Model makeExtensionGallery(const ExtensionGallerySettings& settings = {});
-} // namespace MaterialShowcaseDemo
+} // namespace BlenderSupport

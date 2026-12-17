@@ -27,6 +27,8 @@ target_sources(blender-support PRIVATE
         Animation/SkinPalette.cpp
         Blender/BlendImport.cpp
         Blender/BlenderLocator.cpp
+        Files/AssetFiles.cpp
+        Files/BundledAssets.cpp
         Import/GltfAnimations.cpp
         Import/GltfImporter.cpp
         Import/GltfMaterials.cpp
@@ -43,9 +45,15 @@ target_sources(blender-support PRIVATE
         Lighting/SphericalHarmonics.cpp
         Live/LiveModel.cpp
         ModelFormat.cpp
+        Procedural/ColouredCube.cpp
+        Procedural/ExtensionGallery.cpp
+        Procedural/GroundAndCube.cpp
         Procedural/MaterialGrid.cpp
+        Procedural/Quads.cpp
+        Procedural/SkinnedStrip.cpp
         Procedural/Sphere.cpp
         Scene/PunctualLights.cpp
+        Scene/SceneBuilding.cpp
         Scene/SceneCamera.cpp
         Shadows/ShadowMaths.cpp)
 
@@ -73,7 +81,12 @@ inline constexpr std::string_view exportScript = R"blenderscript(@export_script_
         @ONLY)
 target_include_directories(blender-support PRIVATE "${generated_directory}")
 
-target_link_libraries(blender-support PUBLIC eacp-core PRIVATE blender-import-dependencies)
+target_link_libraries(blender-support
+        PUBLIC eacp-core
+        PRIVATE blender-import-dependencies ResEmbed)
 
 set_default_target_setting(blender-support)
 add_ide_sources(blender-support)
+
+# blender_bundle_assets, for this project's apps and any that add the library.
+include("${PROJECT_SOURCE_DIR}/CMake/BundleAssets.cmake")

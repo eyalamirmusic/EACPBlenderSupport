@@ -21,7 +21,20 @@ Vec3 worldDirection(const Mat4& world)
     return normalizedOr({travel.x, travel.y, travel.z}, {0.f, 0.f, -1.f});
 }
 
-PunctualLight placedLight(const Light& source, const Mat4& world)
+PunctualLight
+    directional(const Vec3& travel, const Vec3& colour, float lux, bool castsShadows)
+{
+    auto light = PunctualLight {};
+    light.type = LightType::Directional;
+    light.direction = normalize(travel);
+    light.colour = colour;
+    light.intensity = lux;
+    light.castsShadows = castsShadows;
+    return light;
+}
+} // namespace
+
+PunctualLight placeLight(const Light& source, const Mat4& world)
 {
     auto light = PunctualLight {};
     light.type = source.type;
@@ -35,18 +48,39 @@ PunctualLight placedLight(const Light& source, const Mat4& world)
     return light;
 }
 
-PunctualLight
-    directional(const Vec3& travel, const Vec3& colour, float lux, bool castsShadows)
+PunctualLight makeSunLight(const Vec3& travel, float lux)
 {
     auto light = PunctualLight {};
     light.type = LightType::Directional;
     light.direction = normalize(travel);
-    light.colour = colour;
     light.intensity = lux;
-    light.castsShadows = castsShadows;
     return light;
 }
-} // namespace
+
+PunctualLight makePointLight(const Vec3& position, float candela)
+{
+    auto light = PunctualLight {};
+    light.type = LightType::Point;
+    light.position = position;
+    light.intensity = candela;
+    return light;
+}
+
+PunctualLight makeSpotLight(const Vec3& position,
+                            const Vec3& target,
+                            float candela,
+                            float innerConeAngle,
+                            float outerConeAngle)
+{
+    auto light = PunctualLight {};
+    light.type = LightType::Spot;
+    light.position = position;
+    light.direction = normalize(target - position);
+    light.intensity = candela;
+    light.innerConeAngle = innerConeAngle;
+    light.outerConeAngle = outerConeAngle;
+    return light;
+}
 
 SpotConeFactors spotConeFactors(const PunctualLight& light)
 {
@@ -68,7 +102,7 @@ Vector<PunctualLight> gatherSceneLights(const Model& model)
         auto lightIndex = model.nodes[nodeIndex].lightIndex;
 
         if (lightIndex >= 0 && lightIndex < model.lights.size())
-            lights.add(placedLight(model.lights[lightIndex], world));
+            lights.add(placeLight(model.lights[lightIndex], world));
     };
 
     visitSceneNodes(model, collect);

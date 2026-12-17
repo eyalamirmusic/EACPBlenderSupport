@@ -1,5 +1,3 @@
-#include "ExtensionGallery.h"
-
 #include <BlenderSupport/BlenderSupport.h>
 #include <BlenderSupportRender/BlenderSupportRender.h>
 
@@ -24,27 +22,7 @@ using namespace BlenderSupport::Render;
 
 namespace
 {
-struct EnvironmentSource
-{
-    std::string name;
-    HdrImage image;
-};
-
-Vector<EnvironmentSource> builtInEnvironments()
-{
-    auto sources = Vector<EnvironmentSource> {};
-    sources.add(EnvironmentSource {"Studio", makeNeutralEnvironment()});
-    sources.add(EnvironmentSource {"White furnace",
-                                   HdrImage::filled(64, 32, {1.f, 1.f, 1.f})});
-    return sources;
-}
-
-// A .gltf's buffers and images are picked with it, since a page reads only the
-// files it is handed, each pick copied into a folder of its own.
-Vector<std::string> pickableExtensions()
-{
-    return {"hdr", "glb", "gltf", "bin", "png", "jpg", "jpeg"};
-}
+using EnvironmentSource = NamedEnvironment;
 
 struct ShowcaseInputs
 {
@@ -53,53 +31,21 @@ struct ShowcaseInputs
     bool startWithExtensions = false;
 };
 
-ShowcaseInputs sortFiles(const Vector<FilePath>& files)
+template <typename Paths>
+ShowcaseInputs sortFiles(const Paths& files)
 {
-    auto sorted = ShowcaseInputs {};
-
-    for (const auto& path: files)
-    {
-        if (path.hasExtension("hdr"))
-            sorted.environments.add(path);
-        else if (formatFromPath(path) != ModelFormat::Unknown)
-            sorted.models.add(path);
-    }
-
-    return sorted;
+    auto sorted = sortAssetFiles(files);
+    return {.models = sorted.models, .environments = sorted.environments};
 }
 
-ShowcaseInputs sortFiles(const Vector<std::string>& files)
+PickableFiles showcasePickable()
 {
-    auto paths = Vector<FilePath> {};
-
-    for (const auto& entry: files)
-        paths.add(FilePath {entry});
-
-    return sortFiles(paths);
-}
-
-bool isNearColor(const Graphics::Color& actual,
-                 const Graphics::Color& expected,
-                 float tolerance)
-{
-    return std::abs(actual.r - expected.r) <= tolerance
-           && std::abs(actual.g - expected.g) <= tolerance
-           && std::abs(actual.b - expected.b) <= tolerance;
-}
-
-float colourDistance(const Graphics::Color& a, const Graphics::Color& b)
-{
-    return std::abs(a.r - b.r) + std::abs(a.g - b.g) + std::abs(a.b - b.b);
+    return {.obj = false, .blend = false};
 }
 
 float luminance(const Graphics::Color& colour)
 {
-    return 0.2126f * colour.r + 0.7152f * colour.g + 0.0722f * colour.b;
-}
-
-int wrapIndex(int index, int count)
-{
-    return (index % count + count) % count;
+    return colour.luminance();
 }
 
 void printGalleryLegend()
@@ -122,7 +68,7 @@ constexpr auto gridScene = 0;
 constexpr auto extensionScene = 1;
 constexpr auto firstModelScene = 2;
 
-struct ShowcaseView final : GPU::GPUView
+struct ShowcaseView final : TouchNavigable<GPU::GPUView>
 {
     explicit ShowcaseView(const ShowcaseInputs& inputs = {}, int samples = 4)
         : environments(builtInEnvironments())
@@ -174,14 +120,10 @@ struct ShowcaseView final : GPU::GPUView
     // sphere framing, which leaves room to orbit a model.
     void frameCamera()
     {
-        camera.frame(gpuModel.bounds);
-
         if (showsSphereSweep())
-        {
-            camera.yaw = 0.f;
-            camera.pitch = 0.f;
-            camera.distance *= 0.6f;
-        }
+            camera.frame(gpuModel.bounds, {.yaw = 0.f, .pitch = 0.f, .zoom = 0.6f});
+        else
+            camera.frame(gpuModel.bounds);
     }
 
     // A model that no longer loads leaves the list.
@@ -277,7 +219,7 @@ struct ShowcaseView final : GPU::GPUView
     void openFilePicker()
     {
         auto pickerOptions = Apps::FilePickerOptions {};
-        pickerOptions.allowedExtensions = pickableExtensions();
+        pickerOptions.allowedExtensions = pickerExtensions(showcasePickable());
         pickerOptions.title = "Open HDR Environments or glTF Models";
         pickerOptions.allowMultiple = true;
 
@@ -288,47 +230,26 @@ struct ShowcaseView final : GPU::GPUView
 
     void mouseDown(const Graphics::MouseEvent& event) override
     {
-        if (event.button == Graphics::MouseButton::Left && event.clickCount >= 2)
+        if (isReframeClick(event))
             reframe();
     }
 
     void mouseDragged(const Graphics::MouseEvent& event) override
     {
-        auto isPan = event.button == Graphics::MouseButton::Middle
-                     || event.button == Graphics::MouseButton::Right
-                     || (event.button == Graphics::MouseButton::Left
-                         && event.modifiers.shift);
-
-        if (isPan)
-        {
-            auto height = std::max(1.f, getLocalBounds().h);
-            camera.pan(event.delta.x, event.delta.y, height);
+        if (dragOrbitCamera(camera, event, getLocalBounds().h))
             repaint();
-            return;
-        }
-
-        if (event.button == Graphics::MouseButton::Left)
-        {
-            camera.orbit(event.delta.x, event.delta.y);
-            repaint();
-        }
     }
 
     void mouseWheel(const Graphics::MouseEvent& event) override
     {
-        auto step =
-            event.preciseScrolling ? event.delta.y * 0.01f : event.delta.y * 0.1f;
-        camera.dolly(std::exp(-step));
-        repaint();
+        if (wheelOrbitCamera(camera, event))
+            repaint();
     }
 
     void mouseMagnify(const Graphics::MouseEvent& event) override
     {
-        if (event.magnifyScale > 0.f)
-        {
-            camera.dolly(1.f / event.magnifyScale);
+        if (magnifyOrbitCamera(camera, event))
             repaint();
-        }
     }
 
     void keyDown(const Graphics::KeyEvent& event) override
@@ -412,8 +333,7 @@ struct ShowcaseView final : GPU::GPUView
 
     void changeExposure(float stops)
     {
-        options.exposure =
-            std::clamp(options.exposure * std::exp2(stops), 1.f / 256.f, 256.f);
+        options.exposure = stepExposure(options.exposure, stops);
         Console::print(
             Strings::format("MaterialShowcase: exposure {:.3f}", options.exposure));
         repaint();
@@ -463,13 +383,9 @@ Graphics::Color sphereCentrePixel(const Graphics::Image& image,
                                   const ShowcaseView& view,
                                   const Vec3& centre)
 {
-    auto width = static_cast<float>(image.width());
-    auto height = static_cast<float>(image.height());
-    auto clip =
-        transformPoint(view.camera.viewProjectionMatrix(width / height), centre);
-    auto x = static_cast<int>((clip.x * 0.5f + 0.5f) * width);
-    auto y = static_cast<int>((0.5f - clip.y * 0.5f) * height);
-    return image.at(x, y);
+    auto aspect =
+        static_cast<float>(image.width()) / static_cast<float>(image.height());
+    return pixelAt(image, view.camera.viewProjectionMatrix(aspect), centre);
 }
 
 struct SphereSweepImage
@@ -504,14 +420,12 @@ SphereSweepImage renderSphereSweep(ShowcaseView& view,
     }
 
     result.background = displayedBackground(view.options);
-    result.cornerClear =
-        isNearColor(result.image.at(2, 2), result.background, 0.03f);
+    result.cornerClear = isNearRgb(result.image.at(2, 2), result.background, 0.03f);
 
     for (const auto& node: model.nodes)
-        if (!isNearColor(
-                sphereCentrePixel(result.image, view, node.local.translation),
-                result.background,
-                0.03f))
+        if (!isNearRgb(sphereCentrePixel(result.image, view, node.local.translation),
+                       result.background,
+                       0.03f))
             ++result.litSpheres;
 
     return result;
@@ -542,8 +456,8 @@ bool checkGrid(const ShowcaseInputs& inputs,
             sweep.image, view, grid.nodes[index].local.translation);
     };
 
-    auto metalVersusPlastic = colourDistance(at(columns - 1), at(last));
-    auto shinyVersusRough = colourDistance(at(last - columns + 1), at(last));
+    auto metalVersusPlastic = rgbDistance(at(columns - 1), at(last));
+    auto shinyVersusRough = rgbDistance(at(last - columns + 1), at(last));
     auto passed = sweep.cornerClear && sweep.litSpheres == grid.nodes.size()
                   && metalVersusPlastic > 0.05f && shinyVersusRough > 0.02f;
 
@@ -603,7 +517,7 @@ bool checkExtensionGallery(const ShowcaseInputs& inputs,
     {
         auto bottom = at(index);
         auto topColour = at(top + index);
-        auto change = colourDistance(bottom, topColour);
+        auto change = rgbDistance(bottom, topColour);
         auto columnPassed = change > 0.03f;
         auto detail = std::string {};
 

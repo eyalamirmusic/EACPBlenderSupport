@@ -2,6 +2,8 @@
 
 #include "Sampler.h"
 
+#include <eacp/Core/Utils/Format.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -52,6 +54,11 @@ void AnimationPlayer::resume()
 bool AnimationPlayer::isPlaying() const
 {
     return playing;
+}
+
+void AnimationPlayer::togglePlaying()
+{
+    playing = !playing;
 }
 
 void AnimationPlayer::setSpeed(float newSpeed)
@@ -158,5 +165,14 @@ Pose AnimationPlayer::clipPose(const Model& model, const ClipState& state) const
         return restPose(model);
 
     return animatedPose(model, model.animations[state.clip], state.time);
+}
+
+std::string clipDisplayName(const Model& model, int clip)
+{
+    if (clip < 0 || clip >= model.animations.size())
+        return "(none)";
+
+    const auto& name = model.animations[clip].name;
+    return name.empty() ? eacp::Strings::format("Clip {}", clip + 1) : name;
 }
 } // namespace BlenderSupport

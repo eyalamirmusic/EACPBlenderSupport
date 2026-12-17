@@ -3,13 +3,10 @@
 #include <eacp/Core/Utils/Environment.h>
 #include <eacp/Core/Utils/Format.h>
 
-#include <cstdint>
 #include <functional>
 
 namespace GoldenScenes
 {
-using eacp::GPU::Device;
-using eacp::GPU::Frame;
 using eacp::Graphics::Image;
 
 namespace
@@ -65,16 +62,13 @@ SceneResult turnedOwnAsset(std::string_view fileName)
 
 SceneResult shadowedCube()
 {
-    auto lights =
-        Vector<PunctualLight> {sunLight({1.f, -1.2f, 0.3f}),
-                               pointLightAt({-1.f, 2.5f, -0.6f}),
-                               spotLightAt({0.8f, 2.2f, 1.2f}, {0.f, 0.f, 0.f})};
-    lights[0].intensity = 1.2f;
-    lights[1].intensity = 3.f;
-    lights[2].intensity = 6.f;
+    auto lights = Vector<PunctualLight> {
+        makeSunLight({1.f, -1.2f, 0.3f}, 1.2f),
+        makePointLight({-1.f, 2.5f, -0.6f}, 3.f),
+        makeSpotLight({0.8f, 2.2f, 1.2f}, {0.f, 0.f, 0.f}, 6.f)};
 
     auto scene = Scene {};
-    scene.model = groundAndCube();
+    scene.model = makeGroundAndCube();
     scene.camera = overheadCamera();
     scene.lights = lights;
     scene.options = shadowOptions(true);
@@ -97,9 +91,8 @@ SceneResult litRoom()
     if (nodes.size() != 1)
         return {.scene = std::nullopt, .error = "LitRoom.glb: not one camera"};
 
-    auto& node = scene.model.nodes[nodes[0]];
-    scene.camera = cameraFromNode(scene.model.cameras[node.cameraIndex],
-                                  worldMatrices(scene.model)[nodes[0]]);
+    auto worlds = worldMatrices(scene.model);
+    scene.camera = *cameraAtNode(scene.model, nodes[0], worlds);
     scene.lights = sceneLightsOrDefaultRig(scene.model);
     scene.options = shadowOptions(true);
     scene.options.environmentIntensity = 0.15f;
@@ -169,13 +162,7 @@ SceneCamera cameraFor(const Scene& scene, const Bounds& bounds)
     if (auto* fixed = std::get_if<SceneCamera>(&scene.camera))
         return *fixed;
 
-    auto& framed = std::get<FramedOrbit>(scene.camera);
-    auto orbit = OrbitCamera {};
-    orbit.frame(bounds);
-    orbit.yaw = framed.yaw;
-    orbit.pitch = framed.pitch;
-    orbit.distance *= framed.zoom;
-    return orbit.sceneCamera();
+    return framedCamera(bounds, std::get<FramedOrbit>(scene.camera));
 }
 } // namespace
 
@@ -200,17 +187,12 @@ SceneResult makeScene(std::string_view name)
 }
 
 SceneView::SceneView(const Scene& scene)
-    : gpuModel(GpuModel::upload(scene.model))
-    , camera(cameraFor(scene, gpuModel.bounds))
-    , options(scene.options)
+    : ModelImageView(GpuModel::upload(scene.model), {}, scene.options)
 {
-    setSampleCount(1);
+    camera = cameraFor(scene, gpuModel.bounds);
 
     if (scene.lights)
-    {
-        gpuModel.lights = *scene.lights;
-        gpuModel.lightBuffer = makeLightBuffer(Device::shared(), *scene.lights);
-    }
+        replaceLights(gpuModel, *scene.lights);
 
     auto environment = EnvironmentSettings {};
     environment.useGpuMipGeneration =
@@ -218,123 +200,10 @@ SceneView::SceneView(const Scene& scene)
     renderer.setEnvironment(EnvironmentLighting::neutral(environment));
 }
 
-void SceneView::render(Frame& frame)
-{
-    renderer.render(frame, gpuModel, camera, options);
-}
-
 Image renderScene(const Scene& scene)
 {
     auto view = SceneView {scene};
-    view.setBounds({0.f,
-                    0.f,
-                    static_cast<float>(scene.width),
-                    static_cast<float>(scene.height)});
-    return view.renderToImage(1.f);
-}
-
-Model groundAndCube(bool withCube)
-{
-    auto model = Model {};
-    auto material = Material {};
-    material.baseColourFactor = {0.8f, 0.8f, 0.8f, 1.f};
-    material.metallicFactor = 0.f;
-    material.roughnessFactor = 0.9f;
-    model.materials.add(material);
-
-    auto addQuad = [](Primitive& primitive,
-                      const Vec3& origin,
-                      const Vec3& across,
-                      const Vec3& up)
-    {
-        auto normal = normalize(cross(across, up));
-        auto base = static_cast<std::uint32_t>(primitive.vertices.size());
-        auto corners = Array<Vec3, 4> {
-            origin, origin + across, origin + across + up, origin + up};
-        auto uvs = Array<Vec2, 4> {
-            Vec2 {0.f, 0.f}, Vec2 {1.f, 0.f}, Vec2 {1.f, 1.f}, Vec2 {0.f, 1.f}};
-
-        for (int i = 0; i < 4; ++i)
-        {
-            auto vertex = Vertex {};
-            vertex.position = corners[i];
-            vertex.normal = normal;
-            vertex.tangent = {
-                normalize(across).x, normalize(across).y, normalize(across).z, 1.f};
-            vertex.uv0 = uvs[i];
-            primitive.vertices.add(vertex);
-            primitive.bounds.include(corners[i]);
-        }
-
-        for (auto index: {0u, 1u, 2u, 0u, 2u, 3u})
-            primitive.indices.add(base + index);
-    };
-
-    auto addMesh = [&](const Primitive& primitive)
-    {
-        auto mesh = Mesh {};
-        mesh.bounds = primitive.bounds;
-        mesh.primitives.add(primitive);
-        model.meshes.add(mesh);
-        model.bounds.include(mesh.bounds);
-
-        auto node = Node {};
-        node.meshIndex = model.meshes.size() - 1;
-        model.nodes.add(node);
-    };
-
-    auto ground = Primitive {};
-    ground.materialIndex = 0;
-    addQuad(ground, {-2.f, 0.f, 2.f}, {4.f, 0.f, 0.f}, {0.f, 0.f, -4.f});
-    addMesh(ground);
-
-    if (withCube)
-    {
-        constexpr auto h = 0.3f;
-        auto c = Vec3 {0.f, 0.8f, 0.f};
-        auto cube = Primitive {};
-        cube.materialIndex = 0;
-        auto at = [&](float x, float y, float z) { return c + Vec3 {x, y, z} * h; };
-        addQuad(cube, at(-1, -1, 1), {2 * h, 0, 0}, {0, 2 * h, 0});
-        addQuad(cube, at(1, -1, -1), {-2 * h, 0, 0}, {0, 2 * h, 0});
-        addQuad(cube, at(1, -1, 1), {0, 0, -2 * h}, {0, 2 * h, 0});
-        addQuad(cube, at(-1, -1, -1), {0, 0, 2 * h}, {0, 2 * h, 0});
-        addQuad(cube, at(-1, 1, 1), {2 * h, 0, 0}, {0, 0, -2 * h});
-        addQuad(cube, at(-1, -1, -1), {2 * h, 0, 0}, {0, 0, 2 * h});
-        addMesh(cube);
-    }
-
-    return model;
-}
-
-PunctualLight sunLight(const Vec3& direction)
-{
-    auto light = PunctualLight {};
-    light.type = LightType::Directional;
-    light.direction = normalize(direction);
-    light.intensity = 3.f;
-    return light;
-}
-
-PunctualLight pointLightAt(const Vec3& position)
-{
-    auto light = PunctualLight {};
-    light.type = LightType::Point;
-    light.position = position;
-    light.intensity = 12.f;
-    return light;
-}
-
-PunctualLight spotLightAt(const Vec3& position, const Vec3& target)
-{
-    auto light = PunctualLight {};
-    light.type = LightType::Spot;
-    light.position = position;
-    light.direction = normalize(target - position);
-    light.intensity = 20.f;
-    light.innerConeAngle = 0.5f;
-    light.outerConeAngle = 0.8f;
-    return light;
+    return view.renderImage(scene.width, scene.height);
 }
 
 SceneCamera overheadCamera()

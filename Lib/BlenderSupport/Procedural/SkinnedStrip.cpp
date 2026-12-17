@@ -1,4 +1,4 @@
-#include "FallbackCharacter.h"
+#include "SkinnedStrip.h"
 
 #include <algorithm>
 #include <cmath>
@@ -6,10 +6,8 @@
 #include <string>
 #include <utility>
 
-namespace AnimatedCharacterDemo
+namespace BlenderSupport
 {
-using namespace BlenderSupport;
-
 namespace
 {
 constexpr auto stripHeight = 1.5f;
@@ -144,7 +142,7 @@ void addJointChain(Model& model)
 }
 } // namespace
 
-Model makeFallbackCharacter()
+Model makeSkinnedStrip()
 {
     auto model = Model {};
     model.materials.add(stripMaterial());
@@ -176,4 +174,4 @@ Model makeFallbackCharacter()
                                   {0.f, 0.9f, 0.f, -0.9f, 0.f}));
     return model;
 }
-} // namespace AnimatedCharacterDemo
+} // namespace BlenderSupport

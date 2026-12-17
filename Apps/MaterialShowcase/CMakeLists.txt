@@ -1,6 +1,5 @@
 eacp_add_app(MaterialShowcase
         Main.cpp
-        ExtensionGallery.cpp
         BUNDLE_ID com.eacpblendersupport.materialshowcase
         DISPLAY_NAME "Material Showcase"
         DESCRIPTION "Spheres sweeping metallic, roughness and the KHR_materials_* extensions under image-based lighting.")

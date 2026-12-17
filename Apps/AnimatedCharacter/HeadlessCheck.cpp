@@ -7,8 +7,6 @@
 #include <eacp/Core/Utils/Format.h>
 
 #include <algorithm>
-#include <climits>
-#include <cmath>
 
 namespace AnimatedCharacterDemo
 {
@@ -20,38 +18,6 @@ constexpr auto changeThreshold = 0.1f;
 constexpr auto boundsMarginPixels = 3;
 constexpr auto minimumCoverage = 0.01f;
 constexpr auto minimumAnimatedChange = 0.002f;
-
-struct PixelBox
-{
-    int minX = INT_MAX;
-    int minY = INT_MAX;
-    int maxX = INT_MIN;
-    int maxY = INT_MIN;
-
-    bool empty() const { return minX > maxX || minY > maxY; }
-
-    void include(int x, int y)
-    {
-        minX = std::min(minX, x);
-        minY = std::min(minY, y);
-        maxX = std::max(maxX, x);
-        maxY = std::max(maxY, y);
-    }
-
-    bool contains(const PixelBox& other, int margin) const
-    {
-        return other.minX >= minX - margin && other.minY >= minY - margin
-               && other.maxX <= maxX + margin && other.maxY <= maxY + margin;
-    }
-
-    std::string describe() const
-    {
-        if (empty())
-            return "empty";
-
-        return Strings::format("[{},{}..{},{}]", minX, minY, maxX, maxY);
-    }
-};
 
 struct FrameResult
 {
@@ -74,61 +40,6 @@ struct FrameResult
     }
 };
 
-bool isNearColor(const Graphics::Color& actual,
-                 const Graphics::Color& expected,
-                 float tolerance)
-{
-    return std::abs(actual.r - expected.r) <= tolerance
-           && std::abs(actual.g - expected.g) <= tolerance
-           && std::abs(actual.b - expected.b) <= tolerance;
-}
-
-PixelBox projectedBox(const Bounds& bounds, const Mat4& viewProjection, int size)
-{
-    auto box = PixelBox {};
-    auto extent = static_cast<float>(size);
-
-    for (int corner = 0; corner < 8; ++corner)
-    {
-        auto point = Vec4 {corner & 1 ? bounds.maximum.x : bounds.minimum.x,
-                           corner & 2 ? bounds.maximum.y : bounds.minimum.y,
-                           corner & 4 ? bounds.maximum.z : bounds.minimum.z,
-                           1.f};
-        auto clip = viewProjection * point;
-
-        if (clip.w <= 1e-4f)
-        {
-            box.include(0, 0);
-            box.include(size - 1, size - 1);
-            continue;
-        }
-
-        auto x = (clip.x / clip.w * 0.5f + 0.5f) * extent;
-        auto y = (0.5f - clip.y / clip.w * 0.5f) * extent;
-        box.include(static_cast<int>(std::floor(x)),
-                    static_cast<int>(std::floor(y)));
-        box.include(static_cast<int>(std::ceil(x)), static_cast<int>(std::ceil(y)));
-    }
-
-    return box;
-}
-
-float changedFraction(const Graphics::Image& a, const Graphics::Image& b)
-{
-    if (!a.isValid() || !b.isValid() || a.width() != b.width()
-        || a.height() != b.height())
-        return 0.f;
-
-    auto changed = 0;
-
-    for (int y = 0; y < a.height(); ++y)
-        for (int x = 0; x < a.width(); ++x)
-            if (!isNearColor(a.at(x, y), b.at(x, y), changeThreshold))
-                ++changed;
-
-    return static_cast<float>(changed) / static_cast<float>(a.width() * a.height());
-}
-
 FrameResult measureFrame(CharacterView& view,
                          const std::string& label,
                          const Bounds& expectedBounds)
@@ -141,35 +52,14 @@ FrameResult measureFrame(CharacterView& view,
         return result;
 
     auto background = displayedBackground(view.options);
-    auto lit = 0;
-
-    for (int y = 0; y < result.image.height(); ++y)
-    {
-        for (int x = 0; x < result.image.width(); ++x)
-        {
-            if (isNearColor(result.image.at(x, y), background, backgroundTolerance))
-                continue;
-
-            ++lit;
-            result.lit.include(x, y);
-        }
-    }
-
-    auto total = std::max(result.image.width() * result.image.height(), 1);
-    result.coverage = static_cast<float>(lit) / static_cast<float>(total);
+    auto coverage = measureCoverage(result.image, background, backgroundTolerance);
+    result.coverage = coverage.fraction;
+    result.lit = coverage.box;
     result.cornerClear =
-        isNearColor(result.image.at(1, 1), background, backgroundTolerance);
+        isNearRgb(result.image.at(1, 1), background, backgroundTolerance);
     result.expected = projectedBox(
-        expectedBounds, view.camera.viewProjectionMatrix(1.f), imageSize);
+        expectedBounds, view.camera.viewProjectionMatrix(1.f), imageSize, imageSize);
     return result;
-}
-
-Bounds currentBounds(const CharacterView& view)
-{
-    if (view.clipCount() == 0)
-        return posedBounds(view.model, restPose(view.model));
-
-    return posedBounds(view.model, view.player->evaluate(view.model));
 }
 
 void printFrame(const FrameResult& frame, float changeFromRest)
@@ -229,16 +119,17 @@ int runCheck(const std::optional<FilePath>& file,
         return 1;
     }
 
+    auto& player = view.player();
     auto stem = fileStem(view.modelName);
-    auto clip = view.player->getClip();
+    auto clip = player.getClip();
     auto clipLabel = Strings::format("clip{}", clip + 1);
-    auto duration = view.player->getClipDuration(clip);
+    auto duration = player.getClipDuration(clip);
     Console::print(Strings::format(
         "AnimatedCharacter --check: {} clip '{}' {:.2f} s, {} joint(s), {} clip(s)",
         view.modelName,
         view.clipName(clip),
         duration,
-        jointPositions(view.model, view.pose.nodeWorlds()).size(),
+        jointPositions(view.model(), view.character.nodeWorlds()).size(),
         view.clipCount()));
 
     view.showPoseAt(clip, 0.f);
@@ -249,9 +140,9 @@ int runCheck(const std::optional<FilePath>& file,
     auto passed = true;
     auto largestChange = 0.f;
 
-    auto restModelPose = restPose(view.model);
-    view.pose.update(view.model, restModelPose);
-    auto rest = measureFrame(view, "rest", posedBounds(view.model, restModelPose));
+    auto restModelPose = restPose(view.model());
+    view.character.showPose(restModelPose);
+    auto rest = measureFrame(view, "rest", posedBounds(view.model(), restModelPose));
     printFrame(rest, 0.f);
     saveFrame(rest.image, saveDirectory, stem, rest.label);
     passed = passed && rest.passes();
@@ -265,8 +156,8 @@ int runCheck(const std::optional<FilePath>& file,
 
         auto frame = measureFrame(view,
                                   Strings::format("{}-t{:.2f}", clipLabel, time),
-                                  currentBounds(view));
-        auto change = changedFraction(rest.image, frame.image);
+                                  view.character.currentBounds());
+        auto change = changedFraction(rest.image, frame.image, changeThreshold);
         largestChange = std::max(largestChange, change);
         printFrame(frame, change);
         saveFrame(frame.image, saveDirectory, stem, frame.label);
@@ -280,29 +171,30 @@ int runCheck(const std::optional<FilePath>& file,
     {
         auto nextClip = (clip + 1) % view.clipCount();
         view.showPoseAt(clip, duration * 0.5f);
-        view.player->crossfadeTo(nextClip, 1.f);
-        view.player->update(0.5f);
-        view.player->pause();
-        view.refreshPose();
+        player.crossfadeTo(nextClip, 1.f);
+        player.update(0.5f);
+        player.pause();
+        view.character.refreshPose();
 
         auto frame =
             measureFrame(view,
                          Strings::format("crossfade-{}-{}", clip + 1, nextClip + 1),
-                         currentBounds(view));
-        auto change = changedFraction(midClip.image, frame.image);
+                         view.character.currentBounds());
+        auto change = changedFraction(midClip.image, frame.image, changeThreshold);
         printFrame(frame, change);
         saveFrame(frame.image, saveDirectory, stem, frame.label);
-        passed = passed && frame.passes() && view.player->isCrossfading();
+        passed = passed && frame.passes() && player.isCrossfading();
     }
 
-    if (!view.model.skins.empty())
+    if (!view.model().skins.empty())
     {
         view.showPoseAt(clip, duration * 0.5f);
         view.showSkeleton = true;
         auto overlaid = view.renderToImage(1.f);
         view.showSkeleton = false;
 
-        auto overlayChange = changedFraction(midClip.image, overlaid);
+        auto overlayChange =
+            changedFraction(midClip.image, overlaid, changeThreshold);
         auto drawn = overlayChange > 0.f;
         Console::print(Strings::format("  skeleton overlay   changed={:5.2f}% [{}]",
                                        overlayChange * 100.f,

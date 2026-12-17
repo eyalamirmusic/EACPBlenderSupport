@@ -2,6 +2,8 @@
 
 #include "Pose.h"
 
+#include <string>
+
 namespace BlenderSupport
 {
 class AnimationPlayer
@@ -14,6 +16,7 @@ public:
 
     void pause();
     void resume();
+    void togglePlaying();
     bool isPlaying() const;
 
     void setSpeed(float newSpeed);
@@ -54,4 +57,8 @@ private:
     bool looping = true;
     bool playing = false;
 };
+
+// The clip's name, "Clip <n>" (counted from 1) for an unnamed one, or "(none)"
+// when the index is out of range.
+std::string clipDisplayName(const Model& model, int clip);
 } // namespace BlenderSupport

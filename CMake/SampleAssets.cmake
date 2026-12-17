@@ -171,4 +171,4 @@ fetch_sample(IORTestGrid "© 2023 Public (CC0), by Eric Chadwick"
         8ae5db0d4a8b0ad0348bd8e45653246e141c1f6692027beea050d92ad362fe9b)
 
 target_compile_definitions(BlenderSupportTests PRIVATE
-        BLENDER_SAMPLE_DIRECTORY="${sample_directory}")
+        BLENDER_SAMPLE_DIRECTORY="${test_sample_directory}")

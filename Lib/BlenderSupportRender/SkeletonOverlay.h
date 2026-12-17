@@ -1,6 +1,7 @@
 #pragma once
 
 #include <BlenderSupport/Animation/Skeleton.h>
+#include <BlenderSupport/Scene/SceneCamera.h>
 #include <eacp/GPU/GPU.h>
 
 namespace BlenderSupport::Render
@@ -42,6 +43,18 @@ public:
               Span<const Vec3> joints,
               const Mat4& viewProjection,
               const SkeletonOverlayOptions& options = {});
+
+    // Draws every skin of the model, posed by nodeWorlds (a PoseDeformation's
+    // nodeWorlds()), over what the frame already holds: a pass of its own
+    // that keeps the picture, in the drawable's format. targetSampleCount is
+    // the view's GPUView::sampleCount(). Does nothing for a model without
+    // skins.
+    void drawOver(GPU::Frame& frame,
+                  const Model& model,
+                  Span<const Mat4> nodeWorlds,
+                  const SceneCamera& camera,
+                  int targetSampleCount,
+                  const SkeletonOverlayOptions& options = {});
 
 private:
     struct PipelineKey

@@ -1,3 +1,4 @@
+#include "../Scene/SceneBuilding.h"
 #include "../Scene/SceneTraversal.h"
 #include "AccessorReading.h"
 
@@ -98,43 +99,6 @@ TRS localTransform(const cgltf_node& node)
         vector3(node.translation), {q[0], q[1], q[2], q[3]}, vector3(node.scale)};
 }
 
-void calculateBounds(Model& model)
-{
-    struct Visit
-    {
-        int index;
-        Mat4 parent;
-    };
-    auto stack = Vector<Visit> {};
-    if (model.defaultScene >= 0)
-    {
-        for (auto root: model.scenes[model.defaultScene].roots)
-            stack.add(Visit {root, {}});
-    }
-    else
-    {
-        for (int i = 0; i < model.nodes.size(); ++i)
-            if (model.nodes[i].parent < 0)
-                stack.add(Visit {i, {}});
-        if (model.nodes.empty())
-            for (const auto& mesh: model.meshes)
-                model.bounds.include(mesh.bounds);
-    }
-    while (!stack.empty())
-    {
-        auto [index, parent] = stack.back();
-        stack.pop_back();
-        const auto& node = model.nodes[index];
-        const auto& t = node.local;
-        auto world = parent * Mat4::fromTRS(t.translation, t.rotation, t.scale);
-        if (node.meshIndex >= 0)
-            for (const auto& instance: instanceMatrices(node))
-                model.bounds.include(model.meshes[node.meshIndex].bounds.transformed(
-                    world * instance));
-        for (auto child: node.children)
-            stack.add(Visit {child, world});
-    }
-}
 } // namespace
 
 std::string importScene(const cgltf_data& data, Model& model)
@@ -214,7 +178,7 @@ std::string importScene(const cgltf_data& data, Model& model)
     model.defaultScene = indexOf(data.scene, data.scenes);
     if (model.defaultScene < 0 && !model.scenes.empty())
         model.defaultScene = 0;
-    calculateBounds(model);
+    model.bounds.include(sceneBounds(model));
     for (const auto& source: Span(data.skins, data.skins_count))
     {
         auto& skin = model.skins.emplace_back();

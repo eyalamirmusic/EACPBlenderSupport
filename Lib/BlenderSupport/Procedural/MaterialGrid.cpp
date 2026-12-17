@@ -8,12 +8,6 @@ namespace BlenderSupport
 {
 namespace
 {
-float centredOffset(int index, int steps, float spacing)
-{
-    return (static_cast<float>(index) - static_cast<float>(steps - 1) * 0.5f)
-           * spacing;
-}
-
 Material gridMaterial(const Vec4& baseColour, float metallic, float roughness)
 {
     auto material = Material {};
@@ -25,6 +19,12 @@ Material gridMaterial(const Vec4& baseColour, float metallic, float roughness)
     return material;
 }
 } // namespace
+
+float centredOffset(int index, int steps, float spacing)
+{
+    return (static_cast<float>(index) - static_cast<float>(steps - 1) * 0.5f)
+           * spacing;
+}
 
 float gridFactor(int index, int steps)
 {

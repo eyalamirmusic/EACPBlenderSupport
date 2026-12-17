@@ -347,4 +347,10 @@ GPU::Buffer makeLightBuffer(GPU::Device& device, const Vector<PunctualLight>& li
                              static_cast<std::int64_t>(bytes.size()),
                              GPU::BufferUsage::Storage);
 }
+
+void replaceLights(GpuModel& model, const Vector<PunctualLight>& lights)
+{
+    model.lights = lights;
+    model.lightBuffer = makeLightBuffer(GPU::Device::shared(), lights);
+}
 } // namespace BlenderSupport::Render

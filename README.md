@@ -104,7 +104,24 @@ frames headlessly and verifies them, with no window.
   environment light, `Space` play or pause.
 
 The apps also build for the web (Emscripten and WebGPU), where files come in
-through the browser's chooser and drops on the canvas.
+through the browser's chooser and drops on the canvas, and for iOS and
+Android, where each carries its default model inside the app (the Viewer
+`Assets/MultiMaterial.glb`, LitScene the room, AnimatedCharacter
+`Assets/TwoBoneRig.glb`). On a touch screen one finger orbits, a double tap
+frames the model, and two fingers pinch to zoom and drag to pan.
+
+Both come from the libraries, for apps of your own:
+`BlenderSupport::Render::TouchNavigable<View>` (`Input/TouchNavigation.h`)
+gives a view those touch gestures wherever touch is the primary pointer, and
+`BlenderSupport::bundledAssetFile(name)` (`Files/BundledAssets.h`) returns a
+path to a file the app carries. Adding the library defines the CMake function
+that bundles such files:
+
+```cmake
+# Only on iOS and Android, unless ALL_PLATFORMS is given.
+blender_bundle_assets(MyApp DIRECTORY "${PROJECT_SOURCE_DIR}/Assets"
+        FILES Scene.glb)
+```
 
 ## Building
 
@@ -123,6 +140,48 @@ default. CMake verifies their hashes and writes the credits and licenses to
 `-DBLENDER_SUPPORT_FETCH_SAMPLE_ASSETS=OFF` to skip these downloads and tests.
 Render tests compare against golden images per backend in `Tests/Goldens/`.
 Run them with `BLENDER_SUPPORT_UPDATE_GOLDENS=1` to rewrite the goldens.
+
+### iOS
+
+```bash
+cmake -G Xcode -B build-ios -DCMAKE_SYSTEM_NAME=iOS \
+      -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=arm64 \
+      -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO -DEACP_UNITY_BUILD=OFF
+cmake --build build-ios --config Debug -- -sdk iphonesimulator
+```
+
+Leave out `CMAKE_OSX_SYSROOT` and pass `-sdk iphoneos` for a device. The test
+suites are apps too, which the simulator runs, reading the assets from the
+source and build trees:
+
+```bash
+xcrun simctl install booted build-ios/Tests/Debug-iphonesimulator/BlenderSupportTests.app
+xcrun simctl launch --console-pty booted com.eacpblendersupport.tests
+```
+
+`BlenderSupportRenderTests` is `com.eacpblendersupport.rendertests`.
+
+### Android
+
+```bash
+cmake -G Ninja -B build-android -DCMAKE_SYSTEM_NAME=Android \
+      -DCMAKE_BUILD_TYPE=Debug -DEACP_UNITY_BUILD=OFF
+cmake --build build-android
+```
+
+With no toolchain file given, `CMake/AndroidToolchain.cmake` takes the NDK
+`EACP_ANDROID_NDK_VERSION` names, else `$ANDROID_NDK_HOME`, else the newest in
+the SDK (`$ANDROID_HOME`, else Android Studio's). The configure writes an
+Android Studio project, one module per app, into
+`build-android/AndroidStudio`; open it in Studio, or build the APKs with
+`./gradlew assembleDebug` there (`-DEACP_ANDROID_ABIS=arm64-v8a` builds one
+ABI rather than two). `RunBlenderSupportTestsOnAndroid` and
+`RunBlenderSupportRenderTestsOnAndroid` push a suite and the files it reads
+to the device or emulator `adb` reaches and run it there:
+
+```bash
+cmake --build build-android --target RunBlenderSupportTestsOnAndroid
+```
 
 ## Import dependencies
 
