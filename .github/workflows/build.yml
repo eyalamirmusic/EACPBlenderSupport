@@ -289,6 +289,17 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      # The first simctl call starts CoreSimulator, which took anywhere from
+      # 5 s to two and a half minutes on the runner. It starts here, beside
+      # the cache restores, the configure and the build, and boots nothing.
+      - name: Start CoreSimulator in the background
+        run: |
+          (
+            echo "[$(date -u +%T)] starting"
+            xcrun simctl list devices available > /dev/null
+            echo "[$(date -u +%T)] ready"
+          ) > "$RUNNER_TEMP/coresimulator-start.log" 2>&1 < /dev/null &
+
       - name: Set up the compiler cache
         uses: hendrikmuhs/ccache-action@f09c25b45002a07be2955cbe52e8cee55643f89d # v1.2.24
         with:
@@ -349,6 +360,7 @@ jobs:
         timeout-minutes: 15
         run: |
           stamp() { echo "[$(date -u +%T)] $*"; }
+          cat "$RUNNER_TEMP/coresimulator-start.log"
           stamp "finding a simulator"
           SIMULATOR_UDID=$(xcrun simctl list devices available --json | jq -r \
             '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
