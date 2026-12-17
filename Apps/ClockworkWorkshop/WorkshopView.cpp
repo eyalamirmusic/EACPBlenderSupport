@@ -2,6 +2,7 @@
 
 #include <eacp/Core/Utils/Console.h>
 #include <eacp/Core/Utils/Format.h>
+#include <eacp/Core/Utils/Strings.h>
 
 #include <array>
 #include <cmath>
@@ -58,6 +59,22 @@ float candleFlicker(float loopFraction, int candle)
     return amount;
 }
 
+// A CPU rasterizer: SwiftShader (headless Chrome's WebGPU, and Vulkan's),
+// Mesa's llvmpipe / lavapipe and D3D12's WARP. Shading every sample of the
+// workshop's 4x target there quadruples the cost of its many lights and
+// shadow lookups, so a first frame takes tens of seconds.
+bool isSoftwareRasterizer(const GPU::Device& device)
+{
+    auto name = Strings::toLower(device.name());
+
+    for (auto software:
+         {"swiftshader", "llvmpipe", "lavapipe", "basic render driver"})
+        if (Strings::contains(name, software))
+            return true;
+
+    return false;
+}
+
 Vec3 towardsMoon(const Vector<PunctualLight>& lights)
 {
     for (const auto& light: lights)
@@ -80,7 +97,7 @@ WorkshopView::WorkshopView(const std::optional<FilePath>& file)
     setGrabsFocusOnMouseDown(true);
 
     options.shadows.enabled = true;
-    options.sampleShading = true;
+    options.sampleShading = !isSoftwareRasterizer(GPU::Device::shared());
     options.exposure = workshopExposure;
     options.tonemapper = workshopTonemapper;
     options.showSky = true;

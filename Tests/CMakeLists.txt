@@ -344,6 +344,13 @@ if (EMSCRIPTEN)
         endif ()
     endforeach ()
 
+    # The workshop's first frame is the heaviest of the demos' on SwiftShader,
+    # where the smoke run waits for it: about twice the others', so it gets
+    # twice their 60 s.
+    if (TEST ClockworkWorkshopHeadless)
+        set_tests_properties(ClockworkWorkshopHeadless PROPERTIES TIMEOUT 120)
+    endif ()
+
     if (TARGET MaterialShowcase)
         eacp_web_add_app_tests(MaterialShowcase NAME MaterialShowcaseExtensions
                 RUN_FOR 3 ARGUMENTS --extensions)
