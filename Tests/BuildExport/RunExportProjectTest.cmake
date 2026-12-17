@@ -6,7 +6,9 @@
 # SCRATCH, and checks what it did. Modes:
 #
 # - committedWithoutBlender: no Blender, a committed Box.glb: the build uses
-#   it and leaves it alone.
+#   it and leaves it alone, and its freshness test, registered by the export
+#   call's FRESHNESS_TEST or by blender_add_export_freshness_tests in another
+#   directory, passes.
 # - missingWithoutBlender: no Blender, nothing committed: configuring fails
 #   and says why.
 # - exportWithBlender: exports Box.py and BLEND_SOURCE with BLENDER, writes
@@ -123,6 +125,21 @@ if (MODE STREQUAL "committedWithoutBlender")
     expect_used_assets("${committed}/Box.glb")
     build_project_or_fail(output)
     expect_same_file("${FIXTURES}/Box.glb" "${committed}/Box.glb")
+
+    # The committed Box.glb is current, so its freshness test passes, whether
+    # the export call registers it or a separate call in Tests/ does.
+    foreach (way keyword separate)
+        configure_project_or_fail(-DBLENDER_SUPPORT_EXPORT_ASSETS=OFF
+                -DFRESHNESS_TESTS=${way})
+        run(ctest "${CMAKE_CTEST_COMMAND}" --test-dir "${build}"
+                --output-on-failure)
+
+        if (NOT ctest_result EQUAL 0
+            OR NOT ctest_output MATCHES "BlenderAssetFreshness\\.Assets\\.Box")
+            fail("the freshness test registered the ${way} way did not "
+                    "pass:\n${ctest_output}")
+        endif ()
+    endforeach ()
 elseif (MODE STREQUAL "missingWithoutBlender")
     configure_project(-DBLENDER_SUPPORT_EXPORT_ASSETS=OFF)
 

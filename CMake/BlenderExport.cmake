@@ -24,9 +24,20 @@
 # written back over the committed one, ready to commit.
 #
 # EMBED embeds the .glb files in <target> on every platform, read back with
-# BlenderSupport::bundledAssetFile(<name>.glb). FRESHNESS_TEST registers
-# blender_add_asset_freshness_test for each committed .glb. OUTPUT_VARIABLE
-# receives the paths of the .glb files the build uses.
+# BlenderSupport::bundledAssetBytes(<name>.glb) or bundledAssetFile.
+# OUTPUT_VARIABLE receives the paths of the .glb files the build uses. Each
+# committed .glb (one with an OUTPUT_DIR) is recorded on <target> for
+# blender_add_export_freshness_tests. FRESHNESS_TEST, kept for existing
+# callers, registers those tests at once, in the calling directory.
+#
+# blender_add_export_freshness_tests(<target> [CHECK_EXPORTER])
+#
+# Registers, in the calling directory, blender_add_asset_freshness_test's
+# BlenderAssetFreshness.<target>.<name> for each committed .glb that
+# blender_export_assets(<target> ...) calls so far have recorded and not yet
+# registered. Call it where the project defines its tests (after
+# enable_testing(), under its own tests option), so a library that exports
+# its assets in its own CMakeLists adds no tests to the projects using it.
 #
 # Blender is found as BlenderSupport::findBlender finds it: the
 # BLENDER_EXECUTABLE cache variable, else the BLENDER_SUPPORT_BLENDER
@@ -203,6 +214,80 @@ function(blender_add_asset_freshness_test)
                 -P "${tools}/CheckAssetFreshness.cmake")
 endfunction()
 
+function(_blender_record_freshness_entry target stem asset source depends options)
+    get_property(stems TARGET ${target} PROPERTY _BLENDER_FRESHNESS_STEMS)
+
+    if (stem IN_LIST stems)
+        message(FATAL_ERROR "blender_export_assets(${target}): two calls export "
+                "to ${stem}.glb")
+    endif ()
+
+    string(MAKE_C_IDENTIFIER "${stem}" key)
+    set_property(TARGET ${target} APPEND PROPERTY _BLENDER_FRESHNESS_STEMS "${stem}")
+    set_property(TARGET ${target} PROPERTY _BLENDER_FRESHNESS_${key}_ASSET "${asset}")
+    set_property(TARGET ${target} PROPERTY _BLENDER_FRESHNESS_${key}_SOURCE "${source}")
+    set_property(TARGET ${target} PROPERTY _BLENDER_FRESHNESS_${key}_DEPENDS "${depends}")
+    set_property(TARGET ${target} PROPERTY _BLENDER_FRESHNESS_${key}_OPTIONS "${options}")
+endfunction()
+
+function(_blender_register_freshness_entries target stems check_exporter)
+    set(exporter_check "")
+
+    if (check_exporter)
+        set(exporter_check CHECK_EXPORTER)
+    endif ()
+
+    foreach (stem IN LISTS stems)
+        string(MAKE_C_IDENTIFIER "${stem}" key)
+        get_property(registered TARGET ${target}
+                PROPERTY _BLENDER_FRESHNESS_${key}_REGISTERED)
+
+        if (registered)
+            continue()
+        endif ()
+
+        get_property(asset TARGET ${target} PROPERTY _BLENDER_FRESHNESS_${key}_ASSET)
+        get_property(source TARGET ${target} PROPERTY _BLENDER_FRESHNESS_${key}_SOURCE)
+        get_property(depends TARGET ${target}
+                PROPERTY _BLENDER_FRESHNESS_${key}_DEPENDS)
+        get_property(options TARGET ${target}
+                PROPERTY _BLENDER_FRESHNESS_${key}_OPTIONS)
+
+        blender_add_asset_freshness_test(
+                NAME BlenderAssetFreshness.${target}.${stem}
+                ASSET "${asset}"
+                SOURCE "${source}"
+                DEPENDS ${depends}
+                OPTIONS ${options}
+                ${exporter_check})
+        set_property(TARGET ${target} PROPERTY _BLENDER_FRESHNESS_${key}_REGISTERED TRUE)
+    endforeach ()
+endfunction()
+
+function(blender_add_export_freshness_tests target)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "CHECK_EXPORTER" "" "")
+
+    if (ARG_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "blender_add_export_freshness_tests(${target}): "
+                "unknown arguments ${ARG_UNPARSED_ARGUMENTS}")
+    endif ()
+
+    if (NOT TARGET ${target})
+        message(FATAL_ERROR
+                "blender_add_export_freshness_tests: no target named ${target}")
+    endif ()
+
+    get_property(stems TARGET ${target} PROPERTY _BLENDER_FRESHNESS_STEMS)
+
+    if (NOT stems)
+        message(FATAL_ERROR "blender_add_export_freshness_tests(${target}): no "
+                "blender_export_assets(${target} ...) call with an OUTPUT_DIR "
+                "comes before it")
+    endif ()
+
+    _blender_register_freshness_entries(${target} "${stems}" "${ARG_CHECK_EXPORTER}")
+endfunction()
+
 function(blender_export_assets target)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "EMBED;FRESHNESS_TEST"
             "DIRECTORY;OUTPUT_DIR;OUTPUT_VARIABLE" "SOURCES;DEPENDS;OPTIONS")
@@ -310,15 +395,15 @@ function(blender_export_assets target)
                     "BLENDER_EXECUTABLE.")
         endif ()
 
-        if (ARG_FRESHNESS_TEST)
-            blender_add_asset_freshness_test(
-                    NAME BlenderAssetFreshness.${target}.${stem}
-                    ASSET "${ASSET_COMMITTED}"
-                    SOURCE "${ASSET_SOURCE}"
-                    DEPENDS ${ASSET_DEPENDS}
-                    OPTIONS ${ASSET_OPTIONS})
+        if (ASSET_COMMITTED)
+            _blender_record_freshness_entry(${target} "${stem}" "${ASSET_COMMITTED}"
+                    "${ASSET_SOURCE}" "${ASSET_DEPENDS}" "${ASSET_OPTIONS}")
         endif ()
     endforeach ()
+
+    if (ARG_FRESHNESS_TEST)
+        _blender_register_freshness_entries(${target} "${names}" FALSE)
+    endif ()
 
     if (exported_files)
         set(export_target ${target}_BlenderExports${call})

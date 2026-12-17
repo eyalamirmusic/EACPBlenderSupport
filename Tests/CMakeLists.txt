@@ -82,14 +82,14 @@ endif ()
 
 # blender_export_assets on the generator Tests/BuildExport/Box.py: exported
 # where Blender is found and otherwise the committed Box.glb, embedded for
-# BuildExportTests.cpp, with the freshness test it registers.
+# BuildExportTests.cpp, with its freshness test.
 set(build_export_directory "${CMAKE_CURRENT_SOURCE_DIR}/BuildExport")
 blender_export_assets(BlenderSupportTests
         DIRECTORY "${build_export_directory}"
         SOURCES Box.py
         OUTPUT_DIR "${build_export_directory}"
-        EMBED
-        FRESHNESS_TEST)
+        EMBED)
+blender_add_export_freshness_tests(BlenderSupportTests)
 
 include("${PROJECT_SOURCE_DIR}/CMake/BlenderExport/AssetProvenance.cmake")
 blender_hash_asset_source(box_source_hash "${build_export_directory}/Box.py")
@@ -169,7 +169,7 @@ if (BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS)
     include(SampleAssets)
 endif ()
 
-if (EACP_HAS_GPU)
+if (TARGET blender-support-render)
     nano_add_executable(BlenderSupportRenderTests
             SOURCES
                 AnimatedRenderTests.cpp
