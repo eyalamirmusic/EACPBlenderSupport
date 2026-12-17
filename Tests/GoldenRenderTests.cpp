@@ -101,3 +101,22 @@ auto tGoldenCompare = test("Golden/compareCountsPixelsOverTheThreshold") = []
 
     check(!GoldenImages::compareImages(actual, Image {2, 2}, 24).sizesMatch);
 };
+
+auto tSoftwareRasterisers = test("Golden/softwareRasterisersAreKnownByName") = []
+{
+    check(GoldenImages::isSoftwareRasteriser("llvmpipe (LLVM 23.1.2, 128 bits)"));
+    check(GoldenImages::isSoftwareRasteriser("Microsoft Basic Render Driver"));
+    check(GoldenImages::isSoftwareRasteriser("google swiftshader"));
+    check(!GoldenImages::isSoftwareRasteriser("Apple M4 Max"));
+    check(!GoldenImages::isSoftwareRasteriser("NVIDIA GeForce RTX 5080"));
+};
+
+auto tDeviceTolerance = test("Golden/toleranceHoldsTheMeanOnEveryDevice") = []
+{
+    auto tolerance = GoldenImages::toleranceOnThisDevice();
+    check(tolerance.meanError == GoldenImages::Tolerance {}.meanError);
+    check(tolerance.pixelThreshold == GoldenImages::Tolerance {}.pixelThreshold);
+
+    if (!GoldenImages::drawsOnSoftwareRasteriser())
+        check(tolerance.maxError == GoldenImages::Tolerance {}.maxError);
+};

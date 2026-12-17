@@ -61,7 +61,7 @@ Image captured(int width, int height)
 // one asked for matched.
 bool compareWithGoldens(const Image& image, const Settings& settings)
 {
-    auto tolerance = GoldenImages::Tolerance {};
+    auto tolerance = GoldenImages::toleranceOnThisDevice();
     auto matched = false;
 
     for (auto family: families)
@@ -191,6 +191,11 @@ int main(int argc, char** argv)
         eacp::Console::print("GoldenPage: no WebGPU device");
         return 1;
     }
+
+    eacp::Console::print(eacp::Strings::format(
+        "GoldenPage: adapter {}{}",
+        eacp::GPU::Device::shared().name(),
+        GoldenImages::drawsOnSoftwareRasteriser() ? " (software rasteriser)" : ""));
 
     auto result = GoldenScenes::makeScene(settings.scene);
 

@@ -49,6 +49,20 @@ Graphics::Image loadRawImage(const FilePath& path);
 // the folder its goldens live in.
 std::string_view backendFamily();
 
+// Whether a GPU of this name is a CPU rasteriser: Mesa's llvmpipe (lavapipe),
+// D3D12's WARP (the Microsoft Basic Render Driver) or Chrome's SwiftShader.
+bool isSoftwareRasteriser(std::string_view deviceName);
+
+// Whether GPU::Device::shared() is one.
+bool drawsOnSoftwareRasteriser();
+
+// The tolerance to compare this device's render with a golden drawn on a
+// hardware GPU. A software rasteriser lands a few isolated pixels of a thin
+// highlight or a texel edge far from where a GPU does, so there no single
+// pixel's error is limited and a few more pixels may pass the threshold; the
+// mean is held as it is.
+ImageTolerance toleranceOnThisDevice(const ImageTolerance& tolerance = {});
+
 // BLENDER_SUPPORT_UPDATE_GOLDENS is set: matches() writes goldens.
 bool updatingGoldens();
 
@@ -64,8 +78,9 @@ struct GoldenStore
     // Invalid when there is none.
     Graphics::Image load(std::string_view family, std::string_view name) const;
 
-    // Compares the image, made opaque, with this backend's golden, printing
-    // the result and writing the images when they differ. With
+    // Compares the image, made opaque, with this backend's golden by
+    // toleranceOnThisDevice(tolerance), printing the result and writing the
+    // images when they differ. With
     // updatingGoldens() it writes the golden instead and passes.
     bool matches(const Graphics::Image& actual,
                  std::string_view name,
