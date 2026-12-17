@@ -108,6 +108,13 @@ eacp_enable_unity_build(blender-support)
 set_source_files_properties(Import/ImageDecode.cpp Lighting/HdrImage.cpp
         PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 
+# GCC 15's jump threading miscompiles stb's Radiance reader at -O2 (x86_64):
+# every scanline after the first is left unread.
+if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties(Import/ImageDecode.cpp Lighting/HdrImage.cpp
+            PROPERTIES COMPILE_OPTIONS -fno-thread-jumps)
+endif ()
+
 # blender_bundle_assets and blender_export_assets, for this project's apps and
 # any that add the library.
 include("${PROJECT_SOURCE_DIR}/CMake/BundleAssets.cmake")
