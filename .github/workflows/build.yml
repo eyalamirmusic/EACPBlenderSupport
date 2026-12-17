@@ -371,12 +371,13 @@ jobs:
 
       # A shutdown in the middle of the first boot's data migration can take
       # minutes, and the runner is discarded anyway, so the lane gives it 15
-      # seconds and leaves the rest to the job's cleanup.
+      # seconds and leaves the rest to the job's cleanup. Its output goes
+      # nowhere: a step waits for every process holding its log open.
       - name: Shut the simulator down
         if: always()
         run: |
           echo "[$(date -u +%T)] shutting down"
-          xcrun simctl shutdown all &
+          xcrun simctl shutdown all > /dev/null 2>&1 < /dev/null &
           pid=$!
           for _ in $(seq 15); do
             kill -0 "$pid" 2> /dev/null || break
@@ -550,7 +551,8 @@ jobs:
         run: cmake --build build
 
       # The headless-Chrome entries spend much of their time starting Chrome
-      # and waiting on it, so twice the runner's cores run at once. Three
-      # times as many starve SwiftShader and time the headless entries out.
+      # and waiting on it, so half as many again as the runner's cores run at
+      # once. Twice as many starve SwiftShader now and then, and a golden page
+      # misses its 30-second deadline for a first frame.
       - name: Test
-        run: ctest --test-dir build --output-on-failure -j 8 --timeout 300
+        run: ctest --test-dir build --output-on-failure -j 6 --timeout 300
