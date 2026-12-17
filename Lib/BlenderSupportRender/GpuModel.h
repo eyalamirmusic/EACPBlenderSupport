@@ -5,6 +5,7 @@
 #include <BlenderSupport/Maths/UvTransform.h>
 #include <BlenderSupport/Model/Model.h>
 #include <BlenderSupport/Scene/PunctualLights.h>
+#include <BlenderSupportBlocks/Instances/InstanceTransform.h>
 #include <eacp/GPU/GPU.h>
 
 #include <optional>
@@ -124,31 +125,17 @@ struct GpuMaterial
     GpuMaterialExtensions extensions;
 };
 
-// One EXT_mesh_gpu_instancing instance as the shaders read it per instance:
-// the columns of its matrix relative to the node, and of that matrix's
-// inverse transpose in xyz. The node's own matrices stay uniforms, so a node
-// that animates moves its instances without touching their buffer.
-struct GpuInstanceTransform
-{
-    Vec4 model0;
-    Vec4 model1;
-    Vec4 model2;
-    Vec4 model3;
-    Vec4 normal0;
-    Vec4 normal1;
-    Vec4 normal2;
-
-    static GpuInstanceTransform of(const Mat4& instanceMatrix);
-};
-
-// The per-instance vertex buffer slot of PbrShader and ShadowCasterShader.
-constexpr auto instanceBufferSlot = 1;
+// An EXT_mesh_gpu_instancing instance reaches the shaders as the blocks'
+// Blocks::InstanceTransform, at Blocks::instanceTransformSlot: its matrix
+// relative to the node, and that matrix's normal matrix. The node's own
+// matrices stay uniforms, so a node that animates moves its instances without
+// touching their buffer.
 
 // Instances of one node that share a handedness, so one instanced draw with
 // one front face draws them all.
 struct InstanceBatch
 {
-    // The batch's GpuInstanceTransforms: an index into
+    // The batch's Blocks::InstanceTransforms: an index into
     // GpuModel::instanceBuffers.
     int transforms = -1;
     Vector<Mat4> matrices;
@@ -202,7 +189,7 @@ struct GpuModel
     // Bound to the joint and morph buffers of draws that read neither.
     std::optional<GPU::Buffer> fallbackStorageBuffer;
 
-    // Every InstanceBatch's transforms, and one identity GpuInstanceTransform
+    // Every InstanceBatch's transforms, and one identity InstanceTransform
     // bound to the instance slot of draws that are not instanced.
     Vector<GPU::Buffer> instanceBuffers;
     std::optional<GPU::Buffer> identityInstanceBuffer;

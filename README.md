@@ -14,7 +14,9 @@ Three static libraries and five demo apps:
   draws a loaded model with eacp's GPU layer on Metal, Vulkan, D3D12 and
   WebGPU: metallic-roughness PBR with image-based lighting from an `.hdr`,
   punctual lights with shadow maps, GPU skinning and morphs, instancing,
-  alpha mask and blend, and a tonemapping pass.
+  alpha mask and blend, and a tonemapping pass. It is built on
+  `blender-support-blocks`: its instances are the blocks' `InstanceTransform`
+  and its tonemappers the blocks' tone curves.
 - `blender-support-blocks` (`<BlenderSupportBlocks/BlenderSupportBlocks.h>`)
   is the pieces a game assembles its own renderer from, around its own
   shaders: vertex layouts, instancing, culling, a shadow map, stylised
@@ -100,7 +102,8 @@ renderer's `PoseDeformation` and `AnimatedModel` are built on the same
 
 `blender-support-blocks` (namespace `BlenderSupport::Blocks`) links only
 `blender-support` and `eacp-gpu`, not `blender-support-render`, so a game
-can use it without the PBR renderer. It is built where eacp reports
+can use it without the PBR renderer; the renderer links the blocks, not the
+other way round. It is built where eacp reports
 `EACP_HAS_GPU`, and its own shaders are precompiled
 (`eacp_add_precompiled_shaders`). Nothing opens a pass: every block draws
 into a pass the caller opened.

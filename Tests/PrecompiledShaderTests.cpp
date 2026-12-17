@@ -194,6 +194,26 @@ auto tListedVariants =
     check(countPrecompiledVariants<ShadowCasterShader>(casters) == casters.size());
 };
 
+auto tTonemapCurves =
+    test("PrecompiledShaders/everyTonemapperLoadsWithoutCompiling") = []
+{
+    if (!hasDevice())
+        return;
+
+    for (auto tonemapper: listAllTonemappers())
+    {
+        auto overrides = makeTonemapOverrides(tonemapper);
+        auto shader = TonemapShader {};
+        auto descriptor = RenderPipelineDescriptor {};
+        descriptor.colorFormat = PixelFormat::BGRA8Unorm;
+        descriptor.depth = false;
+        shader.prepare(descriptor, overrides);
+
+        check(shader.pipeline().isValid(), tonemapperName(tonemapper));
+        check(shader.isPrecompiled(overrides), tonemapperName(tonemapper));
+    }
+};
+
 auto tListedOnce = test("PrecompiledShaders/eachVariantIsListedOnce") = []
 {
     const auto pbr = precompiledPbrVariants();

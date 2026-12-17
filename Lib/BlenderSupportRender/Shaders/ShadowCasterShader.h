@@ -16,7 +16,7 @@ namespace BlenderSupport::Render
 // parameters: [0] base colour factor, [1] the base colour UvTransform row 0
 // in xyz with the texCoord set in w, [2] row 1 in xyz, [3].x the alpha cutoff
 // (0 when not masked), [3].y the morph target count.
-struct ShadowCasterShader final : GPU::ShaderProgram
+struct ShadowCasterShader final : Blocks::ComposedProgram
 {
     GPU::Uniform<GPU::SamplerBinding> baseColourSampler;
     GPU::Uniform<GPU::Texture2D> baseColourTexture;
@@ -62,9 +62,7 @@ struct ShadowCasterShader final : GPU::ShaderProgram
         auto colour = vertexInput(&GpuVertex::colour);
         auto joints = vertexInput(&GpuVertex::joints);
         auto jointWeights = vertexInput(&GpuVertex::weights);
-        auto instance = pullInstanceTransform(
-            overrideConstant<Bool>("hasInstances", false),
-            [this](auto field) { return instanceInput(field, instanceBufferSlot); });
+        auto instance = pullSwitchableInstanceTransform(*this, false);
 
         auto morphTargetCount = toUInt(parameters[3].y());
         auto morphDelta = [&](int slot)

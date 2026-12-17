@@ -109,6 +109,15 @@ which fetch eacp themselves share one copy.
   `Tests/BlocksRenderTests.cpp`, GPU, skipped without a device) writes PNGs
   to `<build>/Tests/GoldenOutput/Blocks/`, and `BlocksScene --check` renders
   headlessly.
+- `blender-support-render` links `blender-support-blocks` and builds on it
+  (the blocks are added first, and are built whether or not
+  `BLENDER_SUPPORT_BUILD_RENDER` is on): its instance buffers hold
+  `Blocks::InstanceTransform` at `Blocks::instanceTransformSlot` (`PbrShader`
+  and `ShadowCasterShader` derive from `Blocks::ComposedProgram` and pull it
+  behind their `hasInstances` override), and `TonemapShader` maps through
+  `Blocks::applyToneCurve`, one `blocksToneCurve` variant per `Tonemapper`
+  (`precompiledTonemapVariants`, listed for D3D12 in `Shaders/ShaderSet.cpp`).
+  Its shader tool links the blocks too.
 - New sources go in the module's `CMakeLists.txt` under `target_sources(...)`.
   Platform-specific ones carry the platform as a suffix, as in eacp:
   `Thing-Linux.cpp`, `-Windows`, `-macOS`, `-Apple` (`.mm` for Objective-C++).

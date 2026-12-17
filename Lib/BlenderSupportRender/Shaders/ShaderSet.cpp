@@ -22,7 +22,8 @@ EACP_SHADER_SET()
     visitWithOverrides<PbrShader>(overridesOf(precompiledPbrVariants()));
     visitWithOverrides<ShadowCasterShader>(
         overridesOf(precompiledShadowCasterVariants()));
-    visit<TonemapShader, SkyShader>();
+    visitWithOverrides<TonemapShader>(precompiledTonemapVariants());
+    visit<SkyShader>();
     visit<EquirectToCubeShader,
           CubeDownsampleShader,
           PrefilterShader,

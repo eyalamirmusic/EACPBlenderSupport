@@ -7,6 +7,7 @@
 #include "../Transmission/SceneColourSampling.h"
 #include "InstanceTransform.h"
 
+#include <BlenderSupportBlocks/Shading/Shading.h>
 #include <eacp/GPU/GPU.h>
 
 #include <numbers>
@@ -69,7 +70,7 @@ struct LightRecord
 // gives a per-bind sampler (0 to 7); the cube and the table sample through
 // their declared TextureSampling (linear, clamped, linear mips), which every
 // backend serves from its fixed samplers, so they need no sampler slot.
-struct PbrShader final : GPU::ShaderProgram
+struct PbrShader final : Blocks::ComposedProgram
 {
     GPU::Uniform<GPU::SamplerBinding> baseColourSampler;
     GPU::Uniform<GPU::SamplerBinding> metallicRoughnessSampler;
@@ -283,9 +284,7 @@ struct PbrShader final : GPU::ShaderProgram
         auto colour = vertexInput(&GpuVertex::colour);
         auto joints = vertexInput(&GpuVertex::joints);
         auto jointWeights = vertexInput(&GpuVertex::weights);
-        auto instance = pullInstanceTransform(
-            overrideConstant<Bool>("hasInstances", false),
-            [this](auto field) { return instanceInput(field, instanceBufferSlot); });
+        auto instance = pullSwitchableInstanceTransform(*this);
 
         auto morphTargetCount = toUInt(materialParameters[3].x());
         auto morphDelta = [&](int slot, unsigned attribute)
@@ -927,7 +926,7 @@ struct PbrShader final : GPU::ShaderProgram
         auto shaded = select(hasClearcoat, coated, withTransmission);
 
         auto linear = select(isUnlit, baseRgb, shaded);
-        auto displayed = pow(clamp(linear, 0.f, 1.f), 1.f / 2.2f);
+        auto displayed = Blocks::Shading::gammaEncode(clamp(linear, 0.f, 1.f), 2.2f);
         auto output = select(encodeForDisplay, displayed, linear);
 
         setFragment(float4(output, alpha));
