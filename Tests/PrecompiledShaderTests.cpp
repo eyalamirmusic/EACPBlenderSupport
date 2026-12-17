@@ -102,6 +102,7 @@ auto tEveryShader = test("PrecompiledShaders/everyRendererShaderIsPrecompiled") 
     check(isPreparedPrecompiled<TonemapShader>());
     check(isPreparedPrecompiled<SkyShader>());
     check(isPreparedPrecompiled<EquirectToCubeShader>());
+    check(isPreparedPrecompiled<CubeDownsampleShader>());
     check(isPreparedPrecompiled<PrefilterShader>());
     check(isPreparedPrecompiled<BrdfLutShader>());
     check(isPreparedPrecompiled<OverlayShader>());

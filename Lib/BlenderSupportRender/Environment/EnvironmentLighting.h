@@ -17,8 +17,9 @@ struct EnvironmentSettings
     int brdfLutSize = 128;
     int brdfLutSampleCount = 512;
 
-    // False draws every environment cube level from the equirect, the path a
-    // device without GPU mip generation (the web) always takes.
+    // False box-filters the environment cube's levels with the renderer's own
+    // passes (CubeDownsampleShader) instead of generateMipmaps, the path a
+    // device without GPU mip generation for RGBA16Float (the web) always takes.
     bool useGpuMipGeneration = true;
 };
 
@@ -36,9 +37,9 @@ struct EnvironmentSettings
 //                   divided by pi (evaluateIrradianceSH in ShIrradiance.h), so
 //                   diffuse = albedo * that.
 //   environmentCube()  the unfiltered RGBA16Float cube with a full mip chain,
-//                   generated on the GPU where the device can, else drawn
-//                   level by level from the equirect's CPU-built chain: the
-//                   sky, and mirror reflections.
+//                   generated on the GPU where the device can, else
+//                   box-filtered level by level in render passes: the sky,
+//                   and mirror reflections.
 //
 // Every cube is in glTF's frame (Y up), faces +X, -X, +Y, -Y, +Z, -Z; the
 // equirect mapping is Directions.h's, the one Blender's world texture uses.

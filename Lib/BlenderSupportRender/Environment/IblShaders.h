@@ -96,6 +96,46 @@ struct EquirectToCubeShader final : eacp::GPU::ShaderProgram
     }
 };
 
+// One level of one face of a cube, box-filtered from the level above in
+// another cube with the same chain: each texel's centre is the corner of the
+// four source texels it covers, so one linear sample there averages them, as
+// generateMipmaps does. Where the device cannot generate a cube's mips (the
+// web), the environment cube is built level by level this way.
+struct CubeDownsampleShader final : eacp::GPU::ShaderProgram
+{
+    eacp::GPU::Uniform<eacp::GPU::TextureCube> source;
+    eacp::GPU::Uniform<eacp::GPU::SamplerBinding> sourceSampler;
+    eacp::GPU::Uniform<eacp::GPU::Float3> faceForward;
+    eacp::GPU::Uniform<eacp::GPU::Float3> faceRight;
+    eacp::GPU::Uniform<eacp::GPU::Float3> faceDown;
+    eacp::GPU::Uniform<eacp::GPU::Float> faceSize;
+    eacp::GPU::Uniform<eacp::GPU::Float> sourceLevel;
+
+    EACP_SHADER(source,
+                sourceSampler,
+                faceForward,
+                faceRight,
+                faceDown,
+                faceSize,
+                sourceLevel)
+
+    CubeDownsampleShader() { compile(); }
+
+    void define() override
+    {
+        using namespace IblMaths;
+
+        auto position = vertexInput(&FullscreenVertex::position);
+        setPosition(float4(position, 0.f, 1.f));
+
+        auto direction = faceDirection(
+            fragmentCoordinate(), faceSize, faceForward, faceRight, faceDown);
+        auto radiance = sampleLevel(source, sourceSampler, direction, sourceLevel);
+
+        setFragment(float4(radiance.xyz(), 1.f));
+    }
+};
+
 // One level of one face of the GGX-prefiltered specular cube, importance
 // sampled from the environment cube's mip chain (filtered importance sampling).
 struct PrefilterShader final : eacp::GPU::ShaderProgram
