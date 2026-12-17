@@ -4,6 +4,7 @@
 #include "../Environment/ShIrradiance.h"
 #include "../GpuModel.h"
 #include "../Shadows/ShadowLayout.h"
+#include "../Transmission/SceneColourSampling.h"
 #include "InstanceTransform.h"
 
 #include <eacp/GPU/GPU.h>
@@ -62,7 +63,9 @@ struct LightRecord
 //
 // Texture slots: 0-4 the samplers and 5-9 the textures of base colour,
 // metallic-roughness, normal, occlusion and emissive, 10 the specular cube,
-// 11 the BRDF table. The samplers come first so they stay in the slots D3D12
+// 11 the BRDF table, 12-14 the shadow maps and 15 the material maps: all 16,
+// so the scene colour transmission reads is a buffer. The samplers come
+// first so they stay in the slots D3D12
 // gives a per-bind sampler (0 to 7); the cube and the table sample through
 // their declared TextureSampling (linear, clamped, linear mips), which every
 // backend serves from its fixed samplers, so they need no sampler slot.
@@ -146,9 +149,17 @@ struct PbrShader final : GPU::ShaderProgram
     GPU::Uniform<GPU::Float4x4> materialMapUvs2;
     GPU::Uniform<GPU::Float4x4> materialMapUvs3;
 
+    // Transmission through the scene (the hasTransmission variant): the
+    // frame's SceneColourPyramid, a storage buffer because no texture slot is
+    // left, and sceneColourInfo (1 with a pyramid bound or 0 for the
+    // environment instead, its level count, log2 of level 0's width, unused).
+    GPU::Uniform<GPU::InputBuffer> sceneColour;
+    GPU::Uniform<GPU::Float4> sceneColourInfo;
+
     // EACP_SHADER's list stops at 27 members, so the reflection is written
-    // out as lists, the shadow members after the rest and the material
-    // extensions last, so every slot the others had stays where it was.
+    // out as lists, the shadow members after the rest, then the material
+    // extensions and the scene colour, so every slot the others had stays
+    // where it was.
     void reflectMembers(eacp::GPU::ShaderVisitor& visitor) override
     {
         reflectSurfaceMembers(visitor);
@@ -161,6 +172,7 @@ struct PbrShader final : GPU::ShaderProgram
                         materialMapUvs1,
                         materialMapUvs2,
                         materialMapUvs3)
+        EACP_GPU_FIELDS(visitor, sceneColour, sceneColourInfo)
     }
 
     void reflectSurfaceMembers(eacp::GPU::ShaderVisitor& visitor) {
@@ -226,6 +238,7 @@ struct PbrShader final : GPU::ShaderProgram
         using eacp::GPU::float3;
         using eacp::GPU::Float4;
         using eacp::GPU::float4;
+        using eacp::GPU::length;
         using eacp::GPU::max;
         using eacp::GPU::min;
         using eacp::GPU::normalize;
@@ -531,7 +544,8 @@ struct PbrShader final : GPU::ShaderProgram
         auto coatF0 = splat(iorF0);
 
         // Thin-walled transmission sees straight through; with a volume the
-        // view ray refracts into it and travels the thickness inside.
+        // view ray refracts into it and travels the thickness inside, which
+        // is in the mesh's units and so scaled by the node's scale.
         auto transmissionFactor =
             extensionFactors[2].x() * mapSample(MaterialMap::transmission).x();
         auto iorRoughnessScale = clamp(ior * 2.f - 2.f, 0.f, 1.f);
@@ -540,11 +554,14 @@ struct PbrShader final : GPU::ShaderProgram
         auto transmissionAlphaSquared = transmissionAlpha * transmissionAlpha;
         auto thickness =
             extensionFactors[2].y() * mapSample(MaterialMap::thickness).y();
+        auto modelScale = float3(length(modelMatrix[0].xyz()),
+                                 length(modelMatrix[1].xyz()),
+                                 length(modelMatrix[2].xyz()));
         auto refracted = normalize(refract(-v, n, 1.f / ior));
         auto throughDirection = select(hasVolume, refracted, -v);
-        auto volumeRay =
-            select(hasVolume, refracted * thickness, splat(constant(0.f)));
-        auto pathLength = select(hasVolume, thickness, constant(0.f));
+        auto volumeRay = select(
+            hasVolume, refracted * thickness * modelScale, splat(constant(0.f)));
+        auto pathLength = length(volumeRay);
         auto attenuationDistance = extensionFactors[2].z();
         auto attenuationColour = max(extensionFactors[3].xyz(), 1e-4f);
         auto attenuated = [&](const Float3& radiance)
@@ -850,19 +867,39 @@ struct PbrShader final : GPU::ShaderProgram
 
         auto lit = direct.get() + ambient + emissive;
 
-        // glTF-Sample-Viewer samples a copy of the opaque scene behind the
-        // surface. PbrShader has no texture slot left for one, so the light
-        // through the surface is the environment's, blurred by the roughness.
+        // As glTF-Sample-Viewer does, the light through the surface is the
+        // opaque scene where the view ray leaves the volume, projected to the
+        // screen, blurred by the roughness through the pyramid's levels: level
+        // 0's log2 width + 10 (r - 1) gives a texel 2^(10 r) / 1024 of the
+        // screen wide, as its 1024-texel framebuffer at lod 10 r does. Without
+        // a scene copy (drawScene into a caller's pass) it is the
+        // environment's light in the direction the ray leaves.
         auto throughLevel = transmissionRoughness * specularMaxLevel;
         auto environmentThrough = select(
             hasSpecularIbl,
             sampleLevel(specularEnvironment, throughDirection, throughLevel).xyz()
                 * environmentIntensity,
             ambientRadiance(throughDirection));
+        auto lightThrough = var(environmentThrough);
+
+        ifThen(hasTransmission && sceneColourInfo.x() > 0.5f,
+               [&]
+               {
+                   auto exitClip =
+                       viewProjection * float4(fragPosition + volumeRay, 1.f);
+                   auto exitNdc = exitClip.xy() / max(exitClip.w(), 1e-6f);
+                   auto exitUv =
+                       float2(exitNdc.x() * 0.5f + 0.5f, 0.5f - exitNdc.y() * 0.5f);
+                   auto level =
+                       sceneColourInfo.z() + (transmissionRoughness - 1.f) * 10.f;
+                   lightThrough = SceneColourSampling::trilinear(
+                       sceneColour, exitUv, level, sceneColourInfo.y());
+               });
+
         auto viewTable = brdfTable(nDotV, roughness);
         auto reflectedShare = f0 * viewTable.x() + f90 * viewTable.y();
         auto ambientTransmission =
-            (1.f - reflectedShare) * attenuated(environmentThrough) * diffuseColour;
+            (1.f - reflectedShare) * attenuated(lightThrough.get()) * diffuseColour;
         auto transmitted = directTransmission.get() + ambientTransmission
                            - (directDiffuse.get() + ambientDiffuse * occlusion);
         auto withTransmission =

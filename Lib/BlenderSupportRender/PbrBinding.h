@@ -9,6 +9,7 @@
 namespace BlenderSupport::Render
 {
 struct PbrShader;
+class SceneColourPyramid;
 
 // The PbrShader variant a draw needs: each flag is one of the shader's
 // overrideConstant<Bool>s, so a pipeline is keyed by these plus its state.
@@ -64,6 +65,12 @@ void bindMorphTargets(PbrShader& shader,
                       const GpuPrimitive& primitive,
                       Span<const float> weights);
 void bindLights(PbrShader& shader, const GpuModel& model);
+
+// The copy of the opaque scene transmissive draws see through; without one
+// (null, or a pyramid not built) they see the environment instead.
+void bindSceneColour(PbrShader& shader,
+                     const GpuModel& model,
+                     const SceneColourPyramid* scene);
 void bindEnvironment(PbrShader& shader,
                      const GpuModel& model,
                      const PbrEnvironment& environment);

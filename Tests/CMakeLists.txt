@@ -57,6 +57,7 @@ if (EACP_HAS_GPU)
                 RenderTests.cpp
                 ShadowRenderTests.cpp
                 SkinningRenderTests.cpp
+                TransmissionRenderTests.cpp
             TARGETS blender-support-render eacp-test-support)
 
     if (BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS)

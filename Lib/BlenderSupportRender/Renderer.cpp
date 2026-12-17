@@ -86,11 +86,25 @@ Span<const float> morphWeightsFor(const DrawInstance& instance,
     return animated.empty() ? Span<const float> {instance.morphWeights} : animated;
 }
 
+// transmissive holds the opaque and masked draws with transmission when they
+// are kept apart to see a copy of the rest; otherwise they are in opaque.
 struct DrawLists
 {
     Vector<DrawItem> opaque;
+    Vector<DrawItem> transmissive;
     Vector<DrawItem> blended;
 };
+
+bool isTransmissive(const GpuMaterial& material, bool forceUnlit)
+{
+    return !forceUnlit && !material.unlit && material.extensions.hasTransmission();
+}
+
+bool drawsBehindTransmission(const GpuMaterial& material, bool forceUnlit)
+{
+    return material.alphaMode != AlphaMode::Blend
+           && isTransmissive(material, forceUnlit);
+}
 
 bool isDrawable(const GpuPrimitive& primitive)
 {
@@ -151,10 +165,42 @@ void addPerInstanceDraws(const DrawInstance& instance,
             add(poseAt(nodePose.worldMatrix * local), nullptr);
 }
 
+template <typename Visit>
+void forEachDrawable(const GpuModel& model,
+                     const GpuMaterial& fallbackMaterial,
+                     Visit&& visit)
+{
+    for (const auto& instance: model.instances)
+    {
+        if (instance.meshIndex < 0 || instance.meshIndex >= model.meshes.size())
+            continue;
+
+        for (const auto& primitive: model.meshes[instance.meshIndex].primitives)
+            if (isDrawable(primitive))
+                visit(materialFor(model, primitive, fallbackMaterial));
+    }
+}
+
+bool hasTransmissiveDraws(const GpuModel& model, bool forceUnlit)
+{
+    if (forceUnlit || !model.isValid())
+        return false;
+
+    const auto fallbackMaterial = GpuMaterial {};
+    auto found = false;
+    forEachDrawable(model,
+                    fallbackMaterial,
+                    [&](const GpuMaterial& material)
+                    { found = found || isTransmissive(material, forceUnlit); });
+    return found;
+}
+
 DrawLists collectDrawLists(const GpuModel& model,
                            const Mat4& viewMatrix,
                            const GpuMaterial& fallbackMaterial,
-                           const ModelDeformation& deformation)
+                           const ModelDeformation& deformation,
+                           bool separateTransmissive,
+                           bool forceUnlit)
 {
     auto lists = DrawLists {};
 
@@ -179,19 +225,23 @@ DrawLists collectDrawLists(const GpuModel& model,
             auto palette = skinned ? deformation.skinPalette(instance.nodeIndex)
                                    : Span<const Mat4> {};
             auto blended = material.alphaMode == AlphaMode::Blend;
+            auto& list = blended ? lists.blended
+                         : separateTransmissive
+                                 && drawsBehindTransmission(material, forceUnlit)
+                             ? lists.transmissive
+                             : lists.opaque;
 
             auto add = [&](const InstancePose& pose, const InstanceBatch* batch)
             {
                 auto distance = viewDistanceOf(
                     pose.worldMatrix, mesh, primitive, palette, viewMatrix);
-                auto item = DrawItem {&instance,
-                                      &primitive,
-                                      &material,
-                                      pose,
-                                      skinned,
-                                      distance,
-                                      batch};
-                (blended ? lists.blended : lists.opaque).add(item);
+                list.add(DrawItem {&instance,
+                                   &primitive,
+                                   &material,
+                                   pose,
+                                   skinned,
+                                   distance,
+                                   batch});
             };
 
             if (!instance.isInstanced())
@@ -204,10 +254,11 @@ DrawLists collectDrawLists(const GpuModel& model,
         }
     }
 
-    std::stable_sort(lists.opaque.begin(),
-                     lists.opaque.end(),
-                     [](const DrawItem& a, const DrawItem& b)
-                     { return a.viewDistance < b.viewDistance; });
+    auto frontToBack = [](const DrawItem& a, const DrawItem& b)
+    { return a.viewDistance < b.viewDistance; };
+    std::stable_sort(lists.opaque.begin(), lists.opaque.end(), frontToBack);
+    std::stable_sort(
+        lists.transmissive.begin(), lists.transmissive.end(), frontToBack);
 
     std::stable_sort(lists.blended.begin(),
                      lists.blended.end(),
@@ -484,17 +535,42 @@ void Renderer::render(GPU::Frame& frame,
                       static_cast<float>(width) / static_cast<float>(height),
                       options.shadows);
 
+    auto drawPart = [&](const GPU::RenderPassDescriptor& descriptor,
+                        ScenePart part,
+                        const SceneColourPyramid* scene)
     {
-        auto scenePass = GPU::RenderPassDescriptor {};
-        scenePass.clearColor = options.clearColor;
-        auto pass = frame.beginPass(target, scenePass);
-        drawScene(pass,
-                  model,
-                  camera,
-                  GPU::pixelFormatFor(hdrFormat),
-                  target.sampleCount(),
-                  options,
-                  deformation);
+        auto pass = frame.beginPass(target, descriptor);
+        drawScenePart(pass,
+                      model,
+                      camera,
+                      GPU::pixelFormatFor(hdrFormat),
+                      target.sampleCount(),
+                      options,
+                      deformation,
+                      part,
+                      scene);
+    };
+
+    auto scenePass = GPU::RenderPassDescriptor {};
+    scenePass.clearColor = options.clearColor;
+
+    if (!hasTransmissiveDraws(model, options.unlit))
+    {
+        drawPart(scenePass, ScenePart::everything, nullptr);
+    }
+    else
+    {
+        scenePass.depthAction = GPU::DepthAction::Keep;
+        drawPart(scenePass, ScenePart::beforeCopy, nullptr);
+
+        auto copied = sceneColourPyramid.build(frame, target);
+
+        auto behindPass = GPU::RenderPassDescriptor {};
+        behindPass.clear = false;
+        behindPass.depthAction = GPU::DepthAction::Resume;
+        drawPart(behindPass,
+                 ScenePart::afterCopy,
+                 copied ? &sceneColourPyramid : nullptr);
     }
 
     auto& tonemap = tonemapShaderFor({GPU::pixelFormatFor(frame.drawableFormat()),
@@ -534,6 +610,27 @@ void Renderer::drawScene(GPU::RenderPass& pass,
                          const RenderOptions& options,
                          const ModelDeformation& deformation)
 {
+    drawScenePart(pass,
+                  model,
+                  camera,
+                  colorFormat,
+                  sampleCount,
+                  options,
+                  deformation,
+                  ScenePart::everything,
+                  nullptr);
+}
+
+void Renderer::drawScenePart(GPU::RenderPass& pass,
+                             const GpuModel& model,
+                             const SceneCamera& camera,
+                             GPU::PixelFormat colorFormat,
+                             int sampleCount,
+                             const RenderOptions& options,
+                             const ModelDeformation& deformation,
+                             ScenePart part,
+                             const SceneColourPyramid* scene)
+{
     auto aspect = pass.targetHeight() > 0
                       ? static_cast<float>(pass.targetWidth())
                             / static_cast<float>(pass.targetHeight())
@@ -546,8 +643,19 @@ void Renderer::drawScene(GPU::RenderPass& pass,
     auto environmentForDraws = pbrEnvironment(options);
 
     const auto fallbackMaterial = GpuMaterial {};
-    auto lists = collectDrawLists(model, viewMatrix, fallbackMaterial, deformation);
-    sceneDraws = {};
+    auto lists = collectDrawLists(model,
+                                  viewMatrix,
+                                  fallbackMaterial,
+                                  deformation,
+                                  part != ScenePart::everything,
+                                  options.unlit);
+
+    if (part != ScenePart::afterCopy)
+        sceneDraws = {};
+
+    if (part == ScenePart::afterCopy)
+        sceneDraws.sceneColourCopied =
+            scene != nullptr && scene->buffer() != nullptr;
 
     auto palettes = Vector<StreamedPalette> {};
     palettes.resize(model.instances.size(), StreamedPalette {});
@@ -616,6 +724,7 @@ void Renderer::drawScene(GPU::RenderPass& pass,
 
             bindLights(shader, model);
             bindEnvironment(shader, model, environmentForDraws);
+            bindSceneColour(shader, model, scene);
             shadowMaps.bind(shader, model);
             setInstanceTransforms(shader, model, item.batch);
 
@@ -623,11 +732,27 @@ void Renderer::drawScene(GPU::RenderPass& pass,
             drawPrimitive(pass, shader, primitive, item.batch);
             ++sceneDraws.draws;
             sceneDraws.instances += item.batch != nullptr ? item.batch->count() : 1;
+
+            if (drawsBehindTransmission(material, options.unlit))
+                ++sceneDraws.transmissiveDraws;
         }
     };
 
-    drawList(lists.opaque);
-    drawSky(pass, viewMatrix, projection, colorFormat, sampleCount, options);
-    drawList(lists.blended);
+    if (part != ScenePart::afterCopy)
+    {
+        drawList(lists.opaque);
+        drawSky(pass, viewMatrix, projection, colorFormat, sampleCount, options);
+    }
+
+    if (part != ScenePart::beforeCopy)
+    {
+        drawList(lists.transmissive);
+        drawList(lists.blended);
+    }
+}
+
+const SceneColourPyramid& Renderer::sceneColour() const
+{
+    return sceneColourPyramid;
 }
 } // namespace BlenderSupport::Render

@@ -6,6 +6,7 @@
 #include <BlenderSupportRender/Shaders/PbrShader.h>
 #include <BlenderSupportRender/Shaders/ShadowCasterShader.h>
 #include <BlenderSupportRender/Shaders/TonemapShader.h>
+#include <BlenderSupportRender/Transmission/SceneColourKernels.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/GPU/GPU.h>
@@ -103,6 +104,20 @@ auto tEveryShader = test("PrecompiledShaders/everyRendererShaderIsPrecompiled") 
     check(isPreparedPrecompiled<PrefilterShader>());
     check(isPreparedPrecompiled<BrdfLutShader>());
     check(isPreparedPrecompiled<OverlayShader>());
+};
+
+template <typename Kernel>
+bool isKernelPrecompiled()
+{
+    auto kernel = Kernel {};
+    kernel.prepare();
+    return kernel.isPrecompiled() && kernel.pipeline().isValid();
+}
+
+auto tKernels = test("PrecompiledShaders/sceneColourKernelsArePrecompiled") = []
+{
+    check(isKernelPrecompiled<SceneColourBaseKernel>());
+    check(isKernelPrecompiled<SceneColourReduceKernel>());
 };
 
 auto tPbrVariants = test("PrecompiledShaders/pbrVariantsSpecialiseOneBlob") = []
