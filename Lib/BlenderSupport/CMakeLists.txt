@@ -52,6 +52,7 @@ target_sources(blender-support PRIVATE
         Lighting/SpecularBrdf.cpp
         Lighting/SphericalHarmonics.cpp
         Live/LiveModel.cpp
+        Model/Extras.cpp
         ModelFormat.cpp
         Procedural/ColouredCube.cpp
         Procedural/ExtensionGallery.cpp
@@ -60,6 +61,8 @@ target_sources(blender-support PRIVATE
         Procedural/Quads.cpp
         Procedural/SkinnedStrip.cpp
         Procedural/Sphere.cpp
+        Scene/CollisionVolumes.cpp
+        Scene/Markers.cpp
         Scene/PunctualLights.cpp
         Scene/SceneBuilding.cpp
         Scene/SceneCamera.cpp

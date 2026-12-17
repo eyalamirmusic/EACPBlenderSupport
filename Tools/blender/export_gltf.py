@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import json
 import re
 import struct
@@ -6,6 +7,10 @@ import sys
 from pathlib import Path
 
 import bpy
+
+COLLISION_COLLECTION = "collision"
+COLLISION_PROPERTY = "collision"
+COLLISION_COLLECTION_DEFAULT = "mesh"
 
 # Levels of detail. An object named <Name>_LOD1, <Name>_LOD2, ... is a coarser
 # stand-in for the object <Name> (or <Name>_LOD0): the .glb keeps it out of the
@@ -58,8 +63,48 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(script_args)
 
 
+def objects_in_collision_collections() -> list:
+    found = []
+
+    for collection in bpy.data.collections:
+        if collection.name.lower() == COLLISION_COLLECTION:
+            found.extend(obj for obj in collection.all_objects if obj not in found)
+
+    return found
+
+
+@contextlib.contextmanager
+def collision_collection_properties():
+    # Objects in a collection named "Collision" export with collision =
+    # "mesh" unless they say otherwise. The property is only there while the
+    # export runs, so a live-link export never changes the user's file.
+    marked = []
+
+    for obj in objects_in_collision_collections():
+        if COLLISION_PROPERTY not in obj.keys() and obj.library is None:
+            obj[COLLISION_PROPERTY] = COLLISION_COLLECTION_DEFAULT
+            marked.append(obj)
+
+    try:
+        yield
+    finally:
+        for obj in marked:
+            del obj[COLLISION_PROPERTY]
+
+
+def is_collision_object(obj: bpy.types.Object) -> bool:
+    return COLLISION_PROPERTY in obj.keys()
+
+
 def export_glb(
     output_path: Path, selected_only: bool, lod_ratios: list[float] | None = None
+) -> None:
+    with collision_collection_properties():
+        export_glb_with_pinned_settings(output_path, selected_only, lod_ratios)
+
+
+def export_glb_with_pinned_settings(
+    output_path: Path, selected_only: bool, lod_ratios: list[float] | None
 ) -> None:
     resolved = output_path.resolve()
     resolved.parent.mkdir(parents=True, exist_ok=True)
@@ -90,6 +135,8 @@ def export_scene(resolved: Path, selected_only: bool) -> None:
         export_cameras=True,
         export_animations=True,
         export_morph=True,
+        # Custom properties as glTF extras: game data, markers and collision.
+        export_extras=True,
         use_selection=selected_only,
     )
 
@@ -159,6 +206,10 @@ def add_generated_levels(default_ratios: list[float]) -> list[bpy.types.Object]:
 
     for obj in objects:
         if level_of(obj.name) or obj.name in authored_bases or not can_decimate(obj):
+            continue
+
+        # Collision needs its one exact shape, never coarser stand-ins.
+        if is_collision_object(obj):
             continue
 
         for number, ratio in enumerate(object_lod_ratios(obj, default_ratios), 1):

@@ -21,6 +21,7 @@ SOURCE_BUILDERS = {
     "TwoBoneRig": "make_two_bone_rig.py",
     "LitRoom": "make_lit_room.py",
     "LevelsOfDetail": "make_levels_of_detail.py",
+    "GameMarkers": "make_game_markers.py",
 }
 
 

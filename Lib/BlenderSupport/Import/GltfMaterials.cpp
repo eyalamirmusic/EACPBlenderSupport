@@ -193,6 +193,7 @@ Material material(const cgltf_data& data, const cgltf_material& source)
     auto result = Material {};
     if (source.name)
         result.name = source.name;
+    result.extras = readExtras(data, source.extras);
 
     const auto& pbr = source.pbr_metallic_roughness;
     const auto& colour = pbr.base_color_factor;

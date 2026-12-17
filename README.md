@@ -190,6 +190,61 @@ auto shares = std::array {0.75f, 0.5f};
 BlenderSupport::generateLevelsOfDetail(model, shares);
 ```
 
+## Game data from Blender
+
+A game can author its markers, collision and tuning values in Blender and
+read them from the file, rather than copying numbers into code.
+`Tools/blender/export_gltf.py` exports custom properties as glTF `extras`.
+
+**Extras.** Every `Node`, `Mesh`, `Material` and `Scene` has `extras`, from
+the custom properties of the Blender object, mesh data, material and scene,
+and `Model::extras` is the asset's (`blenderVersion`). `Extras::json` is the
+whole value, a `Miro::Json::Value`; `getString`, `getNumber`, `getBool` (a
+number counts, nonzero being true), `getNumbers` and `getVec3` read one key
+and are empty when it is missing or of another type.
+
+**Markers.** Empties come through as nodes with nothing attached.
+`findMarkers(model)` lists the default scene's (not cameras, lights, meshes,
+skeletons or collision volumes), each a `Marker` with its name, node index,
+world matrix, position, rotation, scale and extras, in file order.
+`findMarkersWithPrefix(model, "Spot.")` keeps those whose names start with
+the prefix, `findMarker(model, name)` places any scene node by name, and
+`findNode(model, name)` returns a node's index (or -1). Positions are in glTF's Y-up
+axes: Blender's (x, y, z) is (x, z, -y).
+
+**Collision.** An object is a collision volume when it has a string custom
+property `collision` naming its kind, or sits in a collection named
+`Collision` (any case, nested collections included), which exports it with
+`collision = "mesh"` unless it says otherwise; the export script adds that
+property only while it exports, so the `.blend` is left as it was.
+
+| `collision` | `CollisionShape` | Meant as |
+| --- | --- | --- |
+| `box` | `Box` | `box`: a cube, scaled and turned as needed |
+| `sphere` | `Sphere` | `radius`, the box's largest half extent |
+| `convex`, `convexHull`, `hull` | `ConvexHull` | a hull of `points` |
+| `mesh`, `triangleMesh`, `trimesh` | `TriangleMesh` | `points` and `indices` |
+| anything else (`ramp`, `trigger`) | `Custom` | the game's own; `kind` keeps the name |
+
+The importer moves them into `Model::collisionVolumes`, in node order, in
+world space at the scene's rest pose. Each `CollisionVolume` has every form,
+whatever its kind: `box`, an `OrientedBox` (centre, half extents and rotation:
+the mesh's bounds placed by the node, exact for a scaled and turned cube,
+with `isAxisAligned()`, `axisAlignedBounds()` and `corner(i)`), `radius`,
+the welded triangle mesh as `points` and `indices`, the node's `world`
+matrix, `nodeIndex`, `name`, `kind` and the object's `extras` for flags of
+the game's own (`floating`, `walkable`). An empty with a `collision`
+property is the cube from -1 to 1 it draws at display size 1, placed by its
+transform. A volume's mesh is not drawn and not in `Model::bounds`, and a
+mesh no drawn node uses leaves `Model::meshes`, unless the object's
+`collisionDrawn` property is true. The export script never generates levels
+of detail for a collision object, and a collision-only node's `MSFT_lod`
+levels go with its mesh. The `Collision` collection may be hidden
+or excluded from the view layer; it exports all the same (Blender 5.3).
+
+`Tools/blender/make_game_markers.py` builds `Assets/src/GameMarkers.blend`,
+a small example of all three.
+
 ## Demo apps
 
 Each app opens models given on the command line, picked with `O` or dropped

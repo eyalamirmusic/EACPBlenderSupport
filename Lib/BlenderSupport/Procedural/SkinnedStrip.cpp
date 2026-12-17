@@ -154,7 +154,7 @@ Model makeSkinnedStrip()
     model.bounds = mesh.bounds;
     model.meshes.add(std::move(mesh));
 
-    model.scenes.add(Scene {"Default", {}});
+    model.scenes.add(Scene {"Default", {}, {}});
     model.defaultScene = 0;
 
     auto meshNode = Node {};

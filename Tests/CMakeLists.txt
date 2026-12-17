@@ -40,6 +40,7 @@ nano_add_executable(BlenderSupportTests
             BundledAssetsTests.cpp
             EnvironmentTests.cpp
             ExtensionTests.cpp
+            GameMetadataTests.cpp
             GltfImporter.cpp
             ImageDecode.cpp
             KhronosMaterials.cpp

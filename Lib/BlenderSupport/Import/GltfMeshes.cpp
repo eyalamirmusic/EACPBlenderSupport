@@ -352,6 +352,7 @@ std::string importMeshes(const cgltf_data& data, Model& model)
         auto& mesh = model.meshes.emplace_back();
         if (source.name)
             mesh.name = source.name;
+        mesh.extras = readExtras(data, source.extras);
         if (source.weights_count)
             mesh.weights.assign(source.weights,
                                 source.weights + source.weights_count);

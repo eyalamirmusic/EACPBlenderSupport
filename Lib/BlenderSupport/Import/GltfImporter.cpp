@@ -1,6 +1,9 @@
 #include "GltfInternal.h"
 #include "OwnedResource.h"
 
+#include "../Scene/CollisionVolumes.h"
+#include "../Scene/SceneBuilding.h"
+
 #include <eacp/Core/Utils/MemoryMappedFile.h>
 
 #include <limits>
@@ -139,6 +142,7 @@ ImportResult importGltf(Span<const std::uint8_t> bytes, const FilePath& director
         return failure("Expected glTF 2.0");
 
     auto model = Model {};
+    model.extras = Detail::readExtras(data, data.asset.extras);
     for (auto name: Span(data.extensions_required, data.extensions_required_count))
         if (!supported(name))
             return failure(unsupportedRequired(name));
@@ -185,6 +189,8 @@ ImportResult importGltf(Span<const std::uint8_t> bytes, const FilePath& director
         return failure(error);
     if (auto error = Detail::importLevelsOfDetail(data, model); !error.empty())
         return failure(error);
+    separateCollisionVolumes(model);
+    model.bounds = sceneBounds(model);
     return {std::move(model), {}};
 }
 } // namespace BlenderSupport

@@ -2,6 +2,7 @@
 
 #include "Animation.h"
 #include "Camera.h"
+#include "Collision.h"
 #include "LevelOfDetail.h"
 #include "Light.h"
 #include "Material.h"
@@ -29,5 +30,10 @@ struct Model
     Vector<LevelOfDetailChain> levelOfDetailChains;
     Bounds bounds;
     Vector<std::string> warnings;
+
+    // The asset's extras (blenderVersion, from export_gltf.py), and the
+    // nodes whose `collision` extra made them collision volumes.
+    Extras extras;
+    Vector<CollisionVolume> collisionVolumes;
 };
 } // namespace BlenderSupport

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Common.h"
+#include "Extras.h"
 
 #include "../Maths/Bounds.h"
 
@@ -47,5 +47,6 @@ struct Mesh
     Vector<Primitive> primitives;
     Vector<float> weights;
     Bounds bounds;
+    Extras extras;
 };
 } // namespace BlenderSupport

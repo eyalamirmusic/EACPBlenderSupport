@@ -147,6 +147,7 @@ std::string importScene(const cgltf_data& data, Model& model)
         auto& node = model.nodes.emplace_back();
         if (source.name)
             node.name = source.name;
+        node.extras = readExtras(data, source.extras);
         node.local = localTransform(source);
         node.parent = indexOf(source.parent, data.nodes);
         node.meshIndex = indexOf(source.mesh, data.meshes);
@@ -166,6 +167,7 @@ std::string importScene(const cgltf_data& data, Model& model)
         auto& scene = model.scenes.emplace_back();
         if (source.name)
             scene.name = source.name;
+        scene.extras = readExtras(data, source.extras);
         for (auto root: Span(source.nodes, source.nodes_count))
             scene.roots.add(indexOf(root, data.nodes));
     }
