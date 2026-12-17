@@ -41,6 +41,13 @@ public:
     // Draws this pose instead, until the next refreshPose() or update().
     void showPose(const Pose& pose);
 
+    // Draws a pose evaluated for this model, overrides and all (see
+    // PoseEvaluator), until the next refreshPose() or update().
+    void showPose(EvaluatedPose evaluatedPose);
+
+    // What is drawn: the matrices, palettes and weights of the shown pose.
+    const EvaluatedPose& getEvaluatedPose() const;
+
     // Advances the player and refreshes the pose; nothing without clips.
     void update(float deltaSeconds);
 

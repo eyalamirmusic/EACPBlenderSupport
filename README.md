@@ -63,6 +63,34 @@ const auto* hay = BlenderSupport::findExtractedMesh(meshes, "Hay");
 `Extraction/MaterialColours.h` has the sRGB conversions, each material's base
 colour in linear and sRGB (`listMaterialColours`), and `findMaterialIndex`.
 
+## Posing a model without the renderer
+
+A game that draws a character its own way poses it on the CPU with
+`PoseEvaluator` (`Animation/PoseEvaluation.h`), from a clip at a time, a
+crossfade between two clips, an `AnimationPlayer` or any `Pose`:
+
+```cpp
+auto evaluator = BlenderSupport::PoseEvaluator {model};
+evaluator.setOverride("Head", turnTowardsTarget); // (local, parentWorld) -> local
+
+const auto& pose = evaluator.evaluate(player);
+
+for (const auto& part: evaluator.getRigidParts()) // mesh nodes without a skin
+{
+    auto world = pose.worldMatrixOf(part.nodeIndex, placement);
+    auto normals = pose.normalMatrixOf(part.nodeIndex, placement);
+    // part.boneNodeIndex: the joint the part hangs from, or -1
+}
+```
+
+The `EvaluatedPose` also holds each skinned mesh node's joint palette
+(`skinPaletteOf`), each mesh node's morph weights, every node's matrix
+relative to another (`matrixRelativeTo`), and gives the posed bounds
+(`posedBounds(model, pose)`). An override replaces a node's local transform
+as the hierarchy is composed, parents first, so its children follow it. The
+renderer's `PoseDeformation` and `AnimatedModel` are built on the same
+`EvaluatedPose`, and `AnimatedModel::showPose` draws one.
+
 ## glTF extensions
 
 | Extension | Support |

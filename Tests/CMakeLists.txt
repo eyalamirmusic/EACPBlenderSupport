@@ -52,6 +52,7 @@ nano_add_executable(BlenderSupportTests
             ModelFormatTests.cpp
             ObjImporterTests.cpp
             OwnAssets.cpp
+            PoseEvaluationTests.cpp
             ProceduralTests.cpp
             ShadowMathsTests.cpp
         TARGETS blender-support)

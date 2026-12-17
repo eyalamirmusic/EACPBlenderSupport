@@ -3,6 +3,8 @@
 #include "Shaders/PbrShader.h"
 #include "Shaders/TonemapShader.h"
 
+#include <BlenderSupport/Maths/NormalMatrix.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -48,10 +50,7 @@ InstancePose restPoseOf(const DrawInstance& instance)
 
 InstancePose poseAt(const Mat4& world)
 {
-    auto det = world.linearDeterminant();
-    auto normalMatrix =
-        std::abs(det) < 1e-8f ? Mat4 {} : world.inverted().transposed();
-    return {world, normalMatrix, det < 0.f};
+    return {world, normalMatrixFor(world), isMirroring(world)};
 }
 
 InstancePose poseOf(const DrawInstance& instance,

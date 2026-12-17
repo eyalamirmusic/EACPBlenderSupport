@@ -69,6 +69,16 @@ void AnimatedModel::showPose(const Pose& poseToShow)
     pose.update(model, poseToShow);
 }
 
+void AnimatedModel::showPose(EvaluatedPose evaluatedPose)
+{
+    pose.update(std::move(evaluatedPose));
+}
+
+const EvaluatedPose& AnimatedModel::getEvaluatedPose() const
+{
+    return pose.getEvaluatedPose();
+}
+
 void AnimatedModel::update(float deltaSeconds)
 {
     if (!hasAnimations())
