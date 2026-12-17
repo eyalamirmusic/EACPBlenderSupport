@@ -4,9 +4,11 @@
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Maths/Maths.h>
+#include <eacp/Core/Utils/Format.h>
 #include <eacp/GPU/GPU.h>
 #include <eacp/TestSupport/Pixels.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -48,6 +50,36 @@ HdrImage directionalEquirect()
         }
 
     return image;
+}
+
+// A dim sky with small, very bright patches, as a studio's lights are: a
+// cube's coarse levels average the patches in, which any other filter shows.
+HdrImage contrastEquirect()
+{
+    auto image = HdrImage::filled(256, 128, {0.05f, 0.05f, 0.05f});
+
+    for (int patch = 0; patch < 7; ++patch)
+    {
+        auto left = 17 + 37 * patch;
+        auto top = 20 + 13 * patch;
+        auto brightness = 10.f + 10.f * static_cast<float>(patch);
+
+        for (int y = top; y < top + 3; ++y)
+            for (int x = left; x < left + 5; ++x)
+                image.set(
+                    x, y, Vec3 {brightness, brightness * 0.8f, brightness * 0.6f});
+    }
+
+    return image;
+}
+
+bool nearRelative(const Vec3& actual, const Vec3& expected, float tolerance)
+{
+    auto within = [&](float a, float e)
+    { return std::abs(a - e) <= tolerance * std::max(1.f, std::abs(e)); };
+
+    return within(actual.x, expected.x) && within(actual.y, expected.y)
+           && within(actual.z, expected.z);
 }
 
 struct SkyCamera
@@ -173,8 +205,8 @@ auto tDrawnMipsMatchGenerated =
     drawnSettings.useGpuMipGeneration = false;
 
     auto generated =
-        EnvironmentLighting::fromHdr(directionalEquirect(), smallSettings());
-    auto drawn = EnvironmentLighting::fromHdr(directionalEquirect(), drawnSettings);
+        EnvironmentLighting::fromHdr(contrastEquirect(), smallSettings());
+    auto drawn = EnvironmentLighting::fromHdr(contrastEquirect(), drawnSettings);
     check(generated.isValid() && drawn.isValid());
     if (!generated.isValid() || !drawn.isValid())
         return;
@@ -183,18 +215,29 @@ auto tDrawnMipsMatchGenerated =
     check(bakeAndDrawSky(drawn).isValid());
     check(drawn.environmentMaxLevel() == generated.environmentMaxLevel());
 
-    constexpr auto level = 2;
-    auto size = mipExtent(drawn.environmentCube().width(), level);
+    auto& cube = drawn.environmentCube();
 
-    for (int face = 0; face < cubeFaceCount; ++face)
+    for (int level = 0; level < cube.mipLevels(); ++level)
     {
-        auto expected = readHalfLevel(generated.environmentCube(), level, face);
-        auto actual = readHalfLevel(drawn.environmentCube(), level, face);
+        auto size = mipExtent(cube.width(), level);
+        auto mismatches = 0;
 
-        for (int y = 0; y < size; ++y)
-            for (int x = 0; x < size; ++x)
-                check(near(
-                    rgbAt(actual, size, x, y), rgbAt(expected, size, x, y), 0.05f));
+        for (int face = 0; face < cubeFaceCount; ++face)
+        {
+            auto expected = readHalfLevel(generated.environmentCube(), level, face);
+            auto actual = readHalfLevel(cube, level, face);
+
+            for (int y = 0; y < size; ++y)
+                for (int x = 0; x < size; ++x)
+                    if (!nearRelative(rgbAt(actual, size, x, y),
+                                      rgbAt(expected, size, x, y),
+                                      0.01f))
+                        ++mismatches;
+        }
+
+        check(
+            mismatches == 0,
+            eacp::Strings::format("level {}: {} texels differ", level, mismatches));
     }
 };
 

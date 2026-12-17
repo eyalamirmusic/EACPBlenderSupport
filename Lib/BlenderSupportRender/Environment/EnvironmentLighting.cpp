@@ -100,12 +100,19 @@ struct EnvironmentLighting::State
     std::optional<GPU::Texture> specular;
     std::optional<GPU::Texture> lut;
 
+    // Without GPU mip generation: a second cube with the environment's chain,
+    // built beside it, so each level is downsampled from a level of the other
+    // cube rather than of the one it is drawn into.
+    std::optional<GPU::Texture> mipPartner;
+
     GPU::Sampler equirectSampler;
     GPU::Sampler cubeSampler;
     GPU::Sampler lutSampler;
 
     // Kept with the textures: the GPU runs the bake after bake() returns.
     OwningPointer<EquirectToCubeShader> cubeShader;
+    OwningPointer<CubeDownsampleShader> downsampleFromPartner;
+    OwningPointer<CubeDownsampleShader> downsampleFromEnvironment;
     OwningPointer<PrefilterShader> prefilterShader;
     OwningPointer<BrdfLutShader> lutShader;
 
@@ -148,8 +155,12 @@ struct EnvironmentLighting::State
         generatesEnvironmentMips =
             settings.useGpuMipGeneration
             && device.supportsMipGeneration(GPU::TextureFormat::RGBA16Float);
-        environment.emplace(device.makeTexture(
-            cubeTarget(cubeSize, GPU::mipLevelCount(cubeSize, cubeSize)), nullptr));
+        auto environmentTarget =
+            cubeTarget(cubeSize, GPU::mipLevelCount(cubeSize, cubeSize));
+        environment.emplace(device.makeTexture(environmentTarget, nullptr));
+
+        if (!generatesEnvironmentMips && environment->mipLevels() > 1)
+            mipPartner.emplace(device.makeTexture(environmentTarget, nullptr));
 
         auto specularLevels =
             std::clamp(settings.specularLevels,
@@ -179,27 +190,66 @@ struct EnvironmentLighting::State
         auto& shader = *cubeShader;
         shader.equirect = *equirect;
         shader.equirectSampler = equirectSampler;
+        shader.faceSize = static_cast<float>(environment->width());
+        shader.sourceLevel = equirectLevel;
 
-        // Without GPU mip generation (the web) each level is drawn from the
-        // equirect's CPU-built mip chain, one source level coarser per level.
-        auto levelsToDraw = generatesEnvironmentMips ? 1 : environment->mipLevels();
-
-        for (int level = 0; level < levelsToDraw; ++level)
-        {
-            shader.faceSize =
-                static_cast<float>(GPU::mipExtent(environment->width(), level));
-            shader.sourceLevel = equirectLevel + static_cast<float>(level);
-
-            for (int face = 0; face < cubeFaceCount; ++face)
-            {
-                setFace(shader, face);
-                auto pass = beginFacePass(frame, *environment, level, face);
-                pass.draw(shader);
-            }
-        }
+        drawEveryFace(frame, shader, *environment, 0);
 
         if (generatesEnvironmentMips && environment->mipLevels() > 1)
             frame.generateMipmaps(*environment);
+
+        if (mipPartner)
+        {
+            drawEveryFace(frame, shader, *mipPartner, 0);
+            downsampleLevels(frame);
+        }
+    }
+
+    template <typename Shader>
+    static void drawEveryFace(GPU::Frame& frame,
+                              Shader& shader,
+                              const GPU::Texture& cube,
+                              int level)
+    {
+        for (int face = 0; face < cubeFaceCount; ++face)
+        {
+            setFace(shader, face);
+            auto pass = beginFacePass(frame, cube, level, face);
+            pass.draw(shader);
+        }
+    }
+
+    // Without GPU mip generation (the web) the two cubes build their chains
+    // together, each level box-filtered from the other cube's level above,
+    // since a pass cannot sample the texture it renders into. The result is
+    // the chain generateMipmaps makes.
+    void downsampleLevels(GPU::Frame& frame)
+    {
+        auto prepared = [&](const GPU::Texture& source)
+        {
+            auto shader = preparedFor<CubeDownsampleShader>(environment->format());
+            shader->source = source;
+            shader->sourceSampler = cubeSampler;
+            return shader;
+        };
+
+        downsampleFromPartner = prepared(*mipPartner);
+        downsampleFromEnvironment = prepared(*environment);
+
+        for (int level = 1; level < environment->mipLevels(); ++level)
+        {
+            auto drawLevel =
+                [&](CubeDownsampleShader& shader, const GPU::Texture& cube)
+            {
+                shader.faceSize =
+                    static_cast<float>(GPU::mipExtent(environment->width(), level));
+                shader.sourceLevel = static_cast<float>(level - 1);
+                drawEveryFace(frame, shader, cube, level);
+            };
+
+            drawLevel(*downsampleFromPartner, *environment);
+            drawLevel(*downsampleFromEnvironment, *mipPartner);
+        }
     }
 
     void prefilterSpecular(GPU::Frame& frame)

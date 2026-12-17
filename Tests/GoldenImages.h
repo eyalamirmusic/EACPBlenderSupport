@@ -41,6 +41,9 @@ std::string_view backendFamily();
 
 bool updatingGoldens();
 
+// Goldens/<family>/<name>.png, or an invalid image when there is none.
+Image loadGolden(std::string_view family, std::string_view name);
+
 // Compares the image, made opaque, against Goldens/<backend>/<name>.png,
 // writing the actual,
 // expected and difference images under the build's GoldenOutput directory

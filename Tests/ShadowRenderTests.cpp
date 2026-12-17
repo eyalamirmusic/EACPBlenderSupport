@@ -1,4 +1,5 @@
 #include "GoldenImages.h"
+#include "GoldenScenes.h"
 #include "InstanceExpansion.h"
 
 #include <BlenderSupport/BlenderSupport.h>
@@ -25,138 +26,13 @@ namespace ShadowRenderTests
 {
 namespace
 {
-constexpr auto shadowImageSize = 160;
-
-// A 4 x 4 m ground at y = 0 and, unless asked not to, a 0.6 m cube floating
-// with its centre at (0, 0.8, 0).
-Model groundAndCube(bool withCube = true)
-{
-    auto model = Model {};
-    auto material = Material {};
-    material.baseColourFactor = {0.8f, 0.8f, 0.8f, 1.f};
-    material.metallicFactor = 0.f;
-    material.roughnessFactor = 0.9f;
-    model.materials.add(material);
-
-    auto addQuad = [](Primitive& primitive,
-                      const Vec3& origin,
-                      const Vec3& across,
-                      const Vec3& up)
-    {
-        auto normal = normalize(cross(across, up));
-        auto base = static_cast<std::uint32_t>(primitive.vertices.size());
-        auto corners = Array<Vec3, 4> {
-            origin, origin + across, origin + across + up, origin + up};
-        auto uvs = Array<Vec2, 4> {
-            Vec2 {0.f, 0.f}, Vec2 {1.f, 0.f}, Vec2 {1.f, 1.f}, Vec2 {0.f, 1.f}};
-
-        for (int i = 0; i < 4; ++i)
-        {
-            auto vertex = Vertex {};
-            vertex.position = corners[i];
-            vertex.normal = normal;
-            vertex.tangent = {
-                normalize(across).x, normalize(across).y, normalize(across).z, 1.f};
-            vertex.uv0 = uvs[i];
-            primitive.vertices.add(vertex);
-            primitive.bounds.include(corners[i]);
-        }
-
-        for (auto index: {0u, 1u, 2u, 0u, 2u, 3u})
-            primitive.indices.add(base + index);
-    };
-
-    auto addMesh = [&](const Primitive& primitive)
-    {
-        auto mesh = Mesh {};
-        mesh.bounds = primitive.bounds;
-        mesh.primitives.add(primitive);
-        model.meshes.add(mesh);
-        model.bounds.include(mesh.bounds);
-
-        auto node = Node {};
-        node.meshIndex = model.meshes.size() - 1;
-        model.nodes.add(node);
-    };
-
-    auto ground = Primitive {};
-    ground.materialIndex = 0;
-    addQuad(ground, {-2.f, 0.f, 2.f}, {4.f, 0.f, 0.f}, {0.f, 0.f, -4.f});
-    addMesh(ground);
-
-    if (withCube)
-    {
-        constexpr auto h = 0.3f;
-        auto c = Vec3 {0.f, 0.8f, 0.f};
-        auto cube = Primitive {};
-        cube.materialIndex = 0;
-        auto at = [&](float x, float y, float z) { return c + Vec3 {x, y, z} * h; };
-        addQuad(cube, at(-1, -1, 1), {2 * h, 0, 0}, {0, 2 * h, 0});
-        addQuad(cube, at(1, -1, -1), {-2 * h, 0, 0}, {0, 2 * h, 0});
-        addQuad(cube, at(1, -1, 1), {0, 0, -2 * h}, {0, 2 * h, 0});
-        addQuad(cube, at(-1, -1, -1), {0, 0, 2 * h}, {0, 2 * h, 0});
-        addQuad(cube, at(-1, 1, 1), {2 * h, 0, 0}, {0, 0, -2 * h});
-        addQuad(cube, at(-1, -1, -1), {2 * h, 0, 0}, {0, 0, 2 * h});
-        addMesh(cube);
-    }
-
-    return model;
-}
-
-PunctualLight sunLight(const Vec3& direction)
-{
-    auto light = PunctualLight {};
-    light.type = LightType::Directional;
-    light.direction = normalize(direction);
-    light.intensity = 3.f;
-    return light;
-}
-
-PunctualLight pointLightAt(const Vec3& position)
-{
-    auto light = PunctualLight {};
-    light.type = LightType::Point;
-    light.position = position;
-    light.intensity = 12.f;
-    return light;
-}
-
-PunctualLight spotLightAt(const Vec3& position, const Vec3& target)
-{
-    auto light = PunctualLight {};
-    light.type = LightType::Spot;
-    light.position = position;
-    light.direction = normalize(target - position);
-    light.intensity = 20.f;
-    light.innerConeAngle = 0.5f;
-    light.outerConeAngle = 0.8f;
-    return light;
-}
-
-SceneCamera overheadCamera()
-{
-    auto orbit = OrbitCamera {};
-    orbit.target = {0.f, 0.3f, 0.f};
-    orbit.yaw = 0.f;
-    orbit.pitch = 1.1f;
-    orbit.distance = 5.f;
-    orbit.nearPlane = 0.05f;
-    orbit.farPlane = 50.f;
-    return orbit.sceneCamera();
-}
-
-RenderOptions shadowOptions(bool shadows)
-{
-    auto options = RenderOptions {};
-    options.sampleCount = 1;
-    options.tonemapper = Tonemapper::Clamp;
-    options.environmentIntensity = 0.1f;
-    options.shadows.enabled = shadows;
-    options.shadows.directionalMapSize = 1024;
-    options.shadows.spotMapSize = 512;
-    options.shadows.pointMapSize = 256;
-    return options;
-}
+using GoldenScenes::groundAndCube;
+using GoldenScenes::overheadCamera;
+using GoldenScenes::pointLightAt;
+using GoldenScenes::shadowImageSize;
+using GoldenScenes::shadowOptions;
+using GoldenScenes::spotLightAt;
+using GoldenScenes::sunLight;
 
 struct ShadowSceneView final : GPUView
 {
@@ -306,13 +182,6 @@ void checkNoAcne(const PunctualLight& light)
           eacp::Strings::format("{:.3f}% of a flat lit plane darkened",
                                 change.darkenedFraction * 100.f));
 }
-
-std::optional<Model> loadLitRoom()
-{
-    auto result = importGltf(FilePath {BLENDER_OWN_ASSET_DIRECTORY} / "LitRoom.glb");
-    check(result.model.has_value(), result.error);
-    return result.model;
-}
 } // namespace
 } // namespace ShadowRenderTests
 
@@ -450,53 +319,4 @@ auto tInstancedShadowsMatch =
     auto comparison = GoldenImages::compareImages(
         instanced.image, expanded.image, GoldenImages::Tolerance {}.pixelThreshold);
     check(comparison.passes(GoldenImages::Tolerance {}), comparison.describe());
-};
-
-auto tGoldenShadowedCube = test("Golden/shadowedCube") = []
-{
-    if (!Device::shared().isValid())
-        return;
-
-    auto lights =
-        Vector<PunctualLight> {sunLight({1.f, -1.2f, 0.3f}),
-                               pointLightAt({-1.f, 2.5f, -0.6f}),
-                               spotLightAt({0.8f, 2.2f, 1.2f}, {0.f, 0.f, 0.f})};
-    lights[0].intensity = 1.2f;
-    lights[1].intensity = 3.f;
-    lights[2].intensity = 6.f;
-
-    auto rendered = renderShadowScene(groundAndCube(), lights, true);
-    check(rendered.image.isValid());
-    check(rendered.image.isValid()
-          && GoldenImages::matchesGolden(rendered.image, "ShadowedCube"));
-};
-
-auto tGoldenLitRoom = test("Golden/litRoomFromItsCamera") = []
-{
-    if (!Device::shared().isValid())
-        return;
-
-    auto model = loadLitRoom();
-    if (!model)
-        return;
-
-    auto nodes = cameraNodes(*model);
-    check(nodes.size() == 1);
-    if (nodes.empty())
-        return;
-
-    auto camera = cameraFromNode(model->cameras[model->nodes[nodes[0]].cameraIndex],
-                                 worldMatrices(*model)[nodes[0]]);
-
-    auto view = ShadowSceneView {
-        *model, sceneLightsOrDefaultRig(*model), camera, shadowOptions(true)};
-    view.options.environmentIntensity = 0.15f;
-    view.options.exposure = 0.6f;
-    view.options.tonemapper = Tonemapper::KhronosPbrNeutral;
-    view.setBounds({0.f, 0.f, 256.f, 192.f});
-
-    auto image = view.renderToImage(1.f);
-    check(image.isValid());
-    check(view.renderer.shadowFrame().hasMaps());
-    check(image.isValid() && GoldenImages::matchesGolden(image, "LitRoom"));
 };

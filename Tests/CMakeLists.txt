@@ -50,6 +50,7 @@ if (EACP_HAS_GPU)
                 EnvironmentRenderTests.cpp
                 GoldenImages.cpp
                 GoldenRenderTests.cpp
+                GoldenScenes.cpp
                 InstancingRenderTests.cpp
                 KhronosMaterialRenderTests.cpp
                 MaterialExtensionRenderTests.cpp
@@ -196,5 +197,77 @@ if (EMSCRIPTEN)
                         FAIL_REGULAR_EXPRESSION "${failures};Viewer: failed to load")
             endif ()
         endforeach ()
+    endif ()
+
+    # The golden scenes (GoldenScenes.cpp) drawn in a page, its canvas read
+    # back and compared with the desktop goldens, which it embeds with the
+    # models: one headless-Chrome entry per golden, and GoldenPage-run (or
+    # Launch.mjs browser) to open one in any browser.
+    if (TARGET blender-support-render)
+        add_executable(GoldenPage GoldenPage.cpp GoldenImages.cpp GoldenScenes.cpp)
+        target_link_libraries(GoldenPage PRIVATE blender-support-render)
+        set_default_target_setting(GoldenPage)
+        eacp_web_executable(GoldenPage NO_GALLERY)
+        target_link_options(GoldenPage PRIVATE
+                "--pre-js=${CMAKE_CURRENT_SOURCE_DIR}/GoldenPage.js")
+        set_property(TARGET GoldenPage APPEND PROPERTY LINK_DEPENDS
+                "${CMAKE_CURRENT_SOURCE_DIR}/GoldenPage.js")
+
+        target_compile_definitions(GoldenPage PRIVATE
+                BLENDER_OWN_ASSET_DIRECTORY="/assets"
+                BLENDER_GOLDEN_DIRECTORY="/goldens"
+                BLENDER_GOLDEN_OUTPUT_DIRECTORY="/golden-output")
+
+        set(golden_page_files "")
+
+        foreach (asset CheckerCube MultiMaterial LitRoom)
+            list(APPEND golden_page_files
+                    "${PROJECT_SOURCE_DIR}/Assets/${asset}.glb@/assets/${asset}.glb")
+        endforeach ()
+
+        set(golden_names MaterialGridStudio MaterialGridDirectOnly CheckerCube
+                MultiMaterial ShadowedCube LitRoom)
+
+        if (BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS)
+            target_compile_definitions(GoldenPage PRIVATE
+                    BLENDER_SAMPLE_DIRECTORY="/samples")
+            set(golden_samples EmissiveStrengthTest UnlitTest ClearCoatTest
+                    SpecularTest TransmissionTest IORTestGrid AttenuationTest)
+
+            foreach (sample ${golden_samples})
+                list(APPEND golden_page_files
+                        "${sample_directory}/${sample}.glb@/samples/${sample}.glb")
+            endforeach ()
+
+            list(APPEND golden_names ${golden_samples})
+        endif ()
+
+        file(GLOB golden_pngs CONFIGURE_DEPENDS
+                "${CMAKE_CURRENT_SOURCE_DIR}/Goldens/*/*.png")
+        list(APPEND golden_page_files "${CMAKE_CURRENT_SOURCE_DIR}/Goldens@/goldens")
+
+        foreach (entry ${golden_page_files})
+            target_link_options(GoldenPage PRIVATE "--embed-file=${entry}")
+            string(REGEX REPLACE "@.*$" "" file "${entry}")
+
+            if (NOT IS_DIRECTORY "${file}")
+                set_property(TARGET GoldenPage APPEND PROPERTY LINK_DEPENDS "${file}")
+            endif ()
+        endforeach ()
+
+        set_property(TARGET GoldenPage APPEND PROPERTY LINK_DEPENDS ${golden_pngs})
+
+        if (EACP_WEB_CHROME)
+            foreach (name ${golden_names})
+                eacp_web_launch_command(command GoldenPage headless
+                        ARGUMENTS ${name})
+                add_test(NAME WebGolden.${name}
+                        COMMAND ${command}
+                        WORKING_DIRECTORY "$<TARGET_FILE_DIR:GoldenPage>")
+                set_tests_properties(WebGolden.${name} PROPERTIES
+                        FAIL_REGULAR_EXPRESSION "Aborted;aborted:;Assertion failed;WebGPU: ;page error: ;unhandled rejection: "
+                        TIMEOUT 60)
+            endforeach ()
+        endif ()
     endif ()
 endif ()

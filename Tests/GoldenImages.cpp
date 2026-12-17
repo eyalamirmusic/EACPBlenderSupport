@@ -60,9 +60,9 @@ bool sameSize(const Image& a, const Image& b)
            && a.height() == b.height();
 }
 
-FilePath goldenPath(std::string_view name)
+FilePath goldenPath(std::string_view family, std::string_view name)
 {
-    return FilePath {BLENDER_GOLDEN_DIRECTORY} / backendFamily()
+    return FilePath {BLENDER_GOLDEN_DIRECTORY} / family
            / eacp::Strings::format("{}.png", name);
 }
 
@@ -72,7 +72,7 @@ FilePath outputPath(std::string_view name, std::string_view kind)
            / eacp::Strings::format("{}-{}.png", name, kind);
 }
 
-Image loadGolden(const FilePath& path)
+Image loadImage(const FilePath& path)
 {
     if (!eacp::Files::exists(path))
         return {};
@@ -187,11 +187,16 @@ bool updatingGoldens()
     return eacp::getEnvFlag("BLENDER_SUPPORT_UPDATE_GOLDENS");
 }
 
+Image loadGolden(std::string_view family, std::string_view name)
+{
+    return loadImage(goldenPath(family, name));
+}
+
 bool matchesGolden(const Image& rendered,
                    std::string_view name,
                    const Tolerance& tolerance)
 {
-    auto path = goldenPath(name);
+    auto path = goldenPath(backendFamily(), name);
     auto actual = opaque(rendered);
 
     if (updatingGoldens())
@@ -202,7 +207,7 @@ bool matchesGolden(const Image& rendered,
         return true;
     }
 
-    auto expected = loadGolden(path);
+    auto expected = loadImage(path);
 
     if (!expected.isValid())
     {
