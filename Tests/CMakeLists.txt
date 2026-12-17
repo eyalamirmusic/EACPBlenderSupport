@@ -47,6 +47,7 @@ nano_add_executable(BlenderSupportTests
             LightsAndUvTransform.cpp
             LiveModelTests.cpp
             MaterialExtensionTests.cpp
+            MeshExtractionTests.cpp
             ModelFormatTests.cpp
             ObjImporterTests.cpp
             OwnAssets.cpp
