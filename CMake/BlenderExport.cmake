@@ -28,9 +28,11 @@
 # blender_add_asset_freshness_test for each committed .glb. OUTPUT_VARIABLE
 # receives the paths of the .glb files the build uses.
 #
-# Blender is BLENDER_EXECUTABLE (a cache variable, else the environment
-# variable of that name or BLENDER_SUPPORT_BLENDER), else `blender` on PATH,
-# else the installers' locations. -DBLENDER_SUPPORT_EXPORT_ASSETS=OFF uses the
+# Blender is found as BlenderSupport::findBlender finds it: the
+# BLENDER_EXECUTABLE cache variable, else the BLENDER_SUPPORT_BLENDER
+# environment variable (either may name a Blender.app), else `blender` on
+# PATH, else the installers' locations. A path named but missing is not
+# found: the build uses the committed files rather than another Blender. -DBLENDER_SUPPORT_EXPORT_ASSETS=OFF uses the
 # committed files even where Blender is found.
 #
 # blender_add_asset_freshness_test(NAME <test> ASSET <glb> SOURCE <file>
@@ -99,27 +101,34 @@ function(blender_find_executable out_var)
         return()
     endif ()
 
-    if (NOT BLENDER_EXECUTABLE)
-        foreach (variable BLENDER_EXECUTABLE BLENDER_SUPPORT_BLENDER)
-            if (NOT "$ENV{${variable}}" STREQUAL "")
-                _blender_executable_inside(named "$ENV{${variable}}")
-                set(BLENDER_EXECUTABLE "${named}" CACHE FILEPATH
-                        "Blender, for exporting assets at build time" FORCE)
-                break()
-            endif ()
-        endforeach ()
-    endif ()
+    # The same order as BlenderSupport::findBlender: a path that is named but
+    # missing is not found, and never falls through to another Blender.
+    set(named "")
 
-    if (NOT BLENDER_EXECUTABLE)
+    if (BLENDER_EXECUTABLE)
+        set(named "${BLENDER_EXECUTABLE}")
+        set(named_by "BLENDER_EXECUTABLE")
+    elseif (NOT "$ENV{BLENDER_SUPPORT_BLENDER}" STREQUAL "")
+        set(named "$ENV{BLENDER_SUPPORT_BLENDER}")
+        set(named_by "the BLENDER_SUPPORT_BLENDER environment variable")
+    else ()
         _blender_standard_locations(locations)
-        find_program(BLENDER_EXECUTABLE
+        find_program(BLENDER_SUPPORT_FOUND_BLENDER
                 NAMES blender Blender org.blender.Blender
                 PATHS ${locations}
+                NO_PACKAGE_ROOT_PATH
+                NO_CMAKE_PATH
+                NO_CMAKE_ENVIRONMENT_PATH
+                NO_CMAKE_SYSTEM_PATH
                 NO_CMAKE_FIND_ROOT_PATH
-                DOC "Blender, for exporting assets at build time")
+                DOC "The Blender found on PATH or where the installers put it")
+        mark_as_advanced(BLENDER_SUPPORT_FOUND_BLENDER)
+        set(blender "${BLENDER_SUPPORT_FOUND_BLENDER}")
     endif ()
 
-    _blender_executable_inside(blender "${BLENDER_EXECUTABLE}")
+    if (named)
+        _blender_executable_inside(blender "${named}")
+    endif ()
 
     get_property(reported GLOBAL PROPERTY _BLENDER_EXPORT_REPORTED)
 
@@ -129,6 +138,9 @@ function(blender_find_executable out_var)
         endif ()
 
         set(${out_var} "${blender}" PARENT_SCOPE)
+    elseif (NOT reported AND named)
+        message(STATUS "Blender not found at ${named} (from ${named_by}): using "
+                "the committed Blender exports")
     elseif (NOT reported)
         message(STATUS "Blender not found: using the committed Blender exports")
     endif ()
