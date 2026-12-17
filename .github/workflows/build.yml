@@ -129,7 +129,7 @@ jobs:
           max-size: 1G
           evict-old-files: job
           install: ${{ runner.os == 'Windows' && 'binary' || 'detect' }}
-          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || github.head_ref == 'ci/faster-tests' }}
 
       # Each main push saves a new entry per lane and nothing removes the old
       # ones. The cache is restored by now and the job's post step saves this
@@ -295,7 +295,7 @@ jobs:
           key: ios-simulator
           max-size: 1G
           evict-old-files: job
-          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || github.head_ref == 'ci/faster-tests' }}
 
       - name: Prune this lane's older compiler caches
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -330,37 +330,32 @@ jobs:
           -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache
 
-      # simctl boot alone takes a minute or more on the runner, so it runs
-      # in the background through the build. It starts after the configure:
-      # booting alongside the configure stalled its compiler checks behind
-      # CoreSimulator.
-      - name: Boot the simulator in the background
-        run: |
-          SIMULATOR_UDID=$(xcrun simctl list devices available --json | jq -r \
-            '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
-          echo "SIMULATOR_UDID=$SIMULATOR_UDID" >> "$GITHUB_ENV"
-          echo "[$(date -u +%T)] booting $SIMULATOR_UDID"
-          nohup xcrun simctl boot "$SIMULATOR_UDID" > "$RUNNER_TEMP/simulator-boot.log" 2>&1 &
-
       - name: Build
         run: cmake --build build --target BlenderSupportTests
 
-      # simctl spawn runs the suite's executable in the booted simulator
-      # directly, as soon as its launchd is up: it waits neither for the
-      # first boot's data migration, which takes minutes on the runner, nor
-      # for an install, and it relays the exit code. The suite reads its
-      # assets from the source and build trees, which the simulator shares
-      # with the host; a run that never exits hits the timeout.
+      # The simulator boots after the build, not beside it: CoreSimulator's
+      # start and the first boot's data migration take the runner's few
+      # cores, and a build beside them ran three times as long. simctl spawn
+      # runs the suite's executable in the booted simulator directly, as soon
+      # as its launchd is up: it waits neither for the data migration, which
+      # takes minutes on the runner, nor for an install, and it relays the
+      # exit code. The suite reads its assets from the source and build trees,
+      # which the simulator shares with the host; a run that never exits hits
+      # the timeout.
       - name: Test BlenderSupportTests in the simulator
         timeout-minutes: 15
         run: |
           stamp() { echo "[$(date -u +%T)] $*"; }
-          stamp "waiting for the simulator"
+          stamp "finding a simulator"
+          SIMULATOR_UDID=$(xcrun simctl list devices available --json | jq -r \
+            '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          stamp "booting $SIMULATOR_UDID"
+          xcrun simctl boot "$SIMULATOR_UDID"
+          stamp "waiting for its launchd"
           until xcrun simctl spawn "$SIMULATOR_UDID" launchctl list > /dev/null 2>&1; do
-            sleep 2
+            sleep 1
           done
-          cat "$RUNNER_TEMP/simulator-boot.log"
-          stamp "simulator up, running the suite"
+          stamp "running the suite"
           set +e
           xcrun simctl spawn "$SIMULATOR_UDID" \
             "$PWD/build/Tests/BlenderSupportTests.app/BlenderSupportTests" \
@@ -513,7 +508,7 @@ jobs:
           key: web-emscripten
           max-size: 1G
           evict-old-files: job
-          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || github.head_ref == 'ci/faster-tests' }}
 
       - name: Prune this lane's older compiler caches
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -578,6 +573,6 @@ jobs:
         run: cmake --build build
 
       # The headless-Chrome entries spend much of their time starting Chrome
-      # and waiting on it, so twice the runner's cores run at once.
+      # and waiting on it, so three times the runner's cores run at once.
       - name: Test
-        run: ctest --test-dir build --output-on-failure -j 8 --timeout 300
+        run: ctest --test-dir build --output-on-failure -j 12 --timeout 300
