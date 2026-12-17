@@ -6,6 +6,7 @@ set(CMAKE_FOLDER Examples)
 set(BLENDER_SUPPORT_ASSET_DIRECTORY "${PROJECT_SOURCE_DIR}/Assets")
 
 add_subdirectory(AnimatedCharacter)
+add_subdirectory(BlocksScene)
 add_subdirectory(LitScene)
 add_subdirectory(MaterialShowcase)
 add_subdirectory(Viewer)

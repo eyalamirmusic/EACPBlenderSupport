@@ -19,6 +19,10 @@ dependency fetched through CPM, never vendored or edited here.
 
 - `Lib/BlenderSupport` — the `blender-support` static library, namespace
   `BlenderSupport`, included as `<BlenderSupport/BlenderSupport.h>`.
+- `Lib/BlenderSupportBlocks` — the `blender-support-blocks` static library,
+  namespace `BlenderSupport::Blocks`: pieces a game builds its own renderer
+  from (`Program`, `Mesh`, `Culling`, `Instances`, `Shadows`, `Shading`,
+  `Sky`, `Quality`). `Apps/BlocksScene` assembles them as a game would.
 - `Apps/Viewer` — the `Viewer` demo: a `GPU::GPUView` in a window.
 - `Tests` — the `BlenderSupportTests` NanoTest suite (the framework eacp's own
   tests use).
@@ -82,6 +86,20 @@ which fetch eacp themselves share one copy.
   only where eacp reports `EACP_HAS_GPU` (eacp publishes its capability
   variables to the cache once it is added), so gate on those variables, never
   on a platform test of our own.
+- `blender-support-blocks` links only `blender-support` and `eacp-gpu`, never
+  `blender-support-render`, and is built only `if (EACP_HAS_GPU)`. Its
+  shaders are precompiled (`eacp_add_precompiled_shaders`), so new
+  shader-authoring sources join that call's `SOURCES` too. Every block draws
+  into a pass the caller opened. A program's only variants are the
+  `blocksShadowFilter` and `blocksToneCurve` overrides; on D3D12 a game lists
+  the pairings it draws with through `makeBlockVariants` in its
+  `EACP_SHADER_SET`. Uniform groups visit under `blocks`-prefixed names so
+  they merge into one uniform block; instances come in two streams,
+  `InstanceTransform` at slot 1 and the game's own struct at slot 2.
+  `BlenderSupportBlocksTests` (`Tests/BlocksTests.cpp`, CPU;
+  `Tests/BlocksRenderTests.cpp`, GPU, skipped without a device) writes PNGs
+  to `<build>/Tests/GoldenOutput/Blocks/`, and `BlocksScene --check` renders
+  headlessly.
 - New sources go in the module's `CMakeLists.txt` under `target_sources(...)`.
   Platform-specific ones carry the platform as a suffix, as in eacp:
   `Thing-Linux.cpp`, `-Windows`, `-macOS`, `-Apple` (`.mm` for Objective-C++).

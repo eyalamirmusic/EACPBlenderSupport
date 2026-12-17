@@ -1,0 +1,20 @@
+#pragma once
+
+// Every block; each header also stands alone.
+#include "Culling/Frustum.h"
+#include "Instances/InstanceLists.h"
+#include "Instances/InstanceStreams.h"
+#include "Instances/InstanceTransform.h"
+#include "Mesh/GpuMesh.h"
+#include "Mesh/MeshVertices.h"
+#include "Program/BlockVariants.h"
+#include "Program/ComposedProgram.h"
+#include "Quality/QualityGovernor.h"
+#include "Shading/SceneUniforms.h"
+#include "Shading/Shading.h"
+#include "Shading/ToneCurve.h"
+#include "Shadows/ShadowCasters.h"
+#include "Shadows/ShadowFitting.h"
+#include "Shadows/ShadowMap.h"
+#include "Shadows/ShadowReceiver.h"
+#include "Sky/GradientSkyProgram.h"

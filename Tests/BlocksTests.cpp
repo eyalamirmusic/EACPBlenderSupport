@@ -1,0 +1,387 @@
+#include <BlenderSupport/BlenderSupport.h>
+#include <BlenderSupportBlocks/BlenderSupportBlocks.h>
+
+#include <NanoTest/NanoTest.h>
+#include <eacp/Core/Maths/Maths.h>
+
+#include <cmath>
+
+using namespace nano;
+using namespace BlenderSupport;
+using namespace BlenderSupport::Blocks;
+using eacp::Maths::nearlyEqual;
+
+namespace BlocksTests
+{
+namespace
+{
+struct Tint final
+{
+    Vec4 colour;
+};
+
+bool nearVec3(const Vec3& a, const Vec3& b, float allowed = 1e-4f)
+{
+    return nearlyEqual(a.x, b.x, allowed) && nearlyEqual(a.y, b.y, allowed)
+           && nearlyEqual(a.z, b.z, allowed);
+}
+
+Mat4 cameraLookingDownMinusZ()
+{
+    auto view = Mat4::lookAt({0.f, 0.f, 0.f}, {0.f, 0.f, -1.f}, {0.f, 1.f, 0.f});
+    return Mat4::perspective(1.f, 1.2f, 0.1f, 100.f) * view;
+}
+
+Vec3 projected(const Mat4& viewProjection, const Vec3& point)
+{
+    auto clip = viewProjection * Vec4 {point.x, point.y, point.z, 1.f};
+    return clip.xyz() * (1.f / clip.w);
+}
+
+QualityGovernor::Settings quickGovernorSettings()
+{
+    auto settings = QualityGovernor::Settings {};
+    settings.numLevels = 3;
+    settings.startLevel = 0;
+    settings.windowFrames = 4;
+    settings.framesToSettle = 0;
+    settings.climbingWindows = 2;
+    settings.windowsToDecide = 2;
+    return settings;
+}
+
+void addFrames(QualityGovernor& governor, int count, double milliseconds)
+{
+    for (int frame = 0; frame < count; ++frame)
+        governor.addFrame(milliseconds);
+}
+} // namespace
+} // namespace BlocksTests
+
+using namespace BlocksTests;
+
+auto tSphereInFront = test("BlocksFrustum/keepsASphereInFrontAndDropsOneBehind") = []
+{
+    auto frustum = Frustum::fromViewProjection(cameraLookingDownMinusZ());
+    check(frustum.getNumPlanes() == 4);
+    check(frustum.containsSphere({0.f, 0.f, -10.f}, 0.5f));
+    check(!frustum.containsSphere({0.f, 0.f, 10.f}, 0.5f));
+    check(!frustum.containsSphere({50.f, 0.f, -10.f}, 1.f));
+    check(frustum.containsSphere({50.f, 0.f, -10.f}, 50.f), "a big enough sphere");
+};
+
+auto tNearAndFar = test("BlocksFrustum/nearAndFarPlanesOnlyWhenAsked") = []
+{
+    auto sides = Frustum::fromViewProjection(cameraLookingDownMinusZ());
+    auto all = Frustum::fromViewProjection(cameraLookingDownMinusZ(),
+                                           FrustumPlanes::SidesNearAndFar);
+    check(all.getNumPlanes() == 6);
+    check(sides.containsSphere({0.f, 0.f, -500.f}, 1.f));
+    check(!all.containsSphere({0.f, 0.f, -500.f}, 1.f));
+};
+
+auto tBoxes = test("BlocksFrustum/testsBoxesConservatively") = []
+{
+    auto frustum = Frustum::fromViewProjection(cameraLookingDownMinusZ());
+
+    auto inside = Bounds {};
+    inside.include(Vec3 {-1.f, -1.f, -11.f});
+    inside.include(Vec3 {1.f, 1.f, -9.f});
+    check(frustum.containsBox(inside));
+
+    auto behind = Bounds {};
+    behind.include(Vec3 {-1.f, -1.f, 9.f});
+    behind.include(Vec3 {1.f, 1.f, 11.f});
+    check(!behind.empty());
+    check(!frustum.containsBox(behind));
+    check(!frustum.containsBox(Bounds {}), "an empty box is never visible");
+};
+
+auto tSpheres = test("BlocksFrustum/spheresGrowWithTheLargestScale") = []
+{
+    auto bounds = Bounds {};
+    bounds.include(Vec3 {-1.f, -1.f, -1.f});
+    bounds.include(Vec3 {1.f, 3.f, 1.f});
+
+    auto sphere = boundingSphereOf(bounds);
+    check(nearVec3(sphere.centre, {0.f, 1.f, 0.f}));
+    check(nearlyEqual(sphere.radius, std::sqrt(24.f) * 0.5f, 1e-4f));
+
+    auto model =
+        Mat4::translation({5.f, 0.f, 0.f}) * Mat4::scale(Vec3 {1.f, 4.f, 2.f});
+    check(nearlyEqual(largestAxisScale(model), 4.f, 1e-5f));
+
+    auto moved = transformedSphere(sphere, model);
+    check(nearVec3(moved.centre, {5.f, 4.f, 0.f}));
+    check(nearlyEqual(moved.radius, sphere.radius * 4.f, 1e-4f));
+};
+
+auto tTransform = test("BlocksInstances/transformCarriesTheNormalMatrix") = []
+{
+    auto model =
+        Mat4::translation({1.f, 2.f, 3.f}) * Mat4::scale(Vec3 {2.f, 1.f, 1.f});
+    auto transform = InstanceTransform::from(model);
+
+    check(nearVec3(transform.model3.xyz(), {1.f, 2.f, 3.f}));
+    check(nearlyEqual(transform.normal0.x, 0.5f, 1e-5f), "inverse transpose of x2");
+    check(nearlyEqual(transform.normal1.y, 1.f, 1e-5f));
+    check(nearlyEqual(largestAxisScaleOf(transform), 2.f, 1e-5f));
+
+    auto back = transform.modelMatrix();
+
+    for (int column = 0; column < 4; ++column)
+        for (int row = 0; row < 4; ++row)
+            check(nearlyEqual(back.at(column, row), model.at(column, row), 1e-6f));
+};
+
+auto tLists = test("BlocksInstances/listsKeepEachMeshsInstances") = []
+{
+    auto lists = InstanceLists<Tint> {3};
+    lists.add(0, Mat4 {}, {{1.f, 0.f, 0.f, 1.f}});
+    lists.add(2, Mat4::translation({1.f, 0.f, 0.f}), {{0.f, 1.f, 0.f, 1.f}});
+    lists.add(2, Mat4::translation({2.f, 0.f, 0.f}), {{0.f, 0.f, 1.f, 1.f}});
+
+    check(lists.getNumMeshes() == 3);
+    check(lists.getNumInstances(0) == 1);
+    check(lists.getNumInstances(1) == 0);
+    check(lists.getNumInstances(2) == 2);
+    check(lists.getTotalInstances() == 3);
+    check(lists.instancesOf(2).attributes[1].colour.z == 1.f);
+
+    lists.clear();
+    check(lists.getTotalInstances() == 0);
+    check(lists.getNumMeshes() == 3, "clearing keeps the meshes");
+
+    auto plain = InstanceLists<> {1};
+    plain.add(0, Mat4 {});
+    check(plain.instancesOf(0).attributes.empty(), "no attributes, no storage");
+};
+
+auto tGatherAll = test("BlocksInstances/gatherPacksRunsMeshByMesh") = []
+{
+    auto lists = InstanceLists<Tint> {3};
+    lists.add(2, Mat4::translation({0.f, 0.f, -5.f}), {{0.f, 0.f, 2.f, 1.f}});
+    lists.add(0, Mat4::translation({0.f, 0.f, -5.f}), {{0.f, 0.f, 0.f, 1.f}});
+    lists.add(2, Mat4::translation({1.f, 0.f, -5.f}), {{0.f, 0.f, 2.f, 1.f}});
+
+    auto spheres = Vector<BoundingSphere> {{{}, 1.f}, {{}, 1.f}, {{}, 1.f}};
+    auto gathered = GatheredInstances<Tint> {};
+    gatherVisibleInstances(
+        lists, spheres, nullptr, InstanceData::TransformsAndAttributes, gathered);
+
+    check(gathered.runs.size() == 2, "no run for a mesh with nothing to draw");
+    check(gathered.runs[0] == InstanceRun {0, 0, 1});
+    check(gathered.runs[1] == InstanceRun {2, 1, 2});
+    check(gathered.transforms.size() == 3);
+    check(gathered.attributes.size() == 3);
+    check(gathered.attributes[1].colour.z == 2.f);
+    check(gathered.numCulled == 0);
+
+    gatherVisibleInstances(
+        lists, spheres, nullptr, InstanceData::TransformsOnly, gathered);
+    check(gathered.transforms.size() == 3);
+    check(gathered.attributes.empty(), "a shadow pass copies transforms alone");
+};
+
+auto tGatherCulled = test("BlocksInstances/gatherCullsAgainstTheFrustum") = []
+{
+    auto lists = InstanceLists<Tint> {2};
+    lists.add(0, Mat4::translation({0.f, 0.f, -10.f}));
+    lists.add(0, Mat4::translation({0.f, 0.f, 10.f}));
+    lists.add(1, Mat4::translation({0.f, 0.f, 10.f}));
+    lists.add(1, Mat4::translation({30.f, 0.f, -10.f}) * Mat4::scale(60.f));
+
+    auto spheres = Vector<BoundingSphere> {{{}, 0.5f}, {{}, 0.5f}};
+    auto frustum = Frustum::fromViewProjection(cameraLookingDownMinusZ());
+    auto gathered = GatheredInstances<Tint> {};
+    gatherVisibleInstances(
+        lists, spheres, &frustum, InstanceData::TransformsAndAttributes, gathered);
+
+    check(gathered.numCulled == 2);
+    check(gathered.runs.size() == 2);
+    check(gathered.runs[0] == InstanceRun {0, 0, 1});
+    check(gathered.runs[1] == InstanceRun {1, 1, 1}, "scaled up into view");
+    check(nearlyEqual(gathered.transforms[1].model3.x, 30.f, 1e-5f));
+};
+
+auto tOffCentreSphere =
+    test("BlocksInstances/cullingMovesTheMeshSphereWithTheInstance") = []
+{
+    auto frustum = Frustum::fromViewProjection(cameraLookingDownMinusZ());
+    auto offCentre = BoundingSphere {{0.f, 0.f, -20.f}, 1.f};
+    auto atOrigin = InstanceTransform::from(Mat4 {});
+    auto behind = InstanceTransform::from(Mat4::translation({0.f, 0.f, 30.f}));
+
+    check(isInstanceInFrustum(frustum, offCentre, atOrigin, 1.f));
+    check(!isInstanceInFrustum(frustum, offCentre, behind, 1.f));
+};
+
+auto tShadowFit = test("BlocksShadows/fitCentresTheFocusAndCoversTheSquare") = []
+{
+    auto towardLight = normalize(Vec3 {0.3f, 1.f, 0.2f});
+    auto focus = Vec3 {3.f, 0.f, -2.f};
+    auto fit = fitOrthographicShadow(towardLight, focus, 10.f, 40.f, 1024, false);
+
+    auto centre = projected(fit.viewProjection, focus);
+    check(nearlyEqual(centre.x, 0.f, 1e-4f) && nearlyEqual(centre.y, 0.f, 1e-4f));
+    check(nearlyEqual(centre.z, 0.5f, 1e-4f), "the focus sits mid-depth");
+    check(nearlyEqual(fit.texelWorldSize, 20.f / 1024.f, 1e-6f));
+
+    auto nearer = projected(fit.viewProjection, focus + towardLight * 10.f);
+    check(nearer.z < centre.z, "toward the light is nearer");
+
+    auto inverse = fit.viewProjection.inverted();
+    auto edge = transformPoint(inverse, {1.f, 0.f, 0.5f});
+    check(nearlyEqual(length(edge - focus), 10.f, 1e-3f), "half the square");
+};
+
+auto tShadowSnap = test("BlocksShadows/snappingMovesTheMapInWholeTexels") = []
+{
+    auto towardLight = normalize(Vec3 {0.3f, 1.f, 0.2f});
+    constexpr auto size = 512;
+    constexpr auto half = 8.f;
+    auto texel = 2.f * half / size;
+    auto fixedPoint = Vec3 {1.f, 0.5f, 1.f};
+
+    auto texelsOf = [&](const Vec3& focus)
+    {
+        auto fit = fitOrthographicShadow(towardLight, focus, half, 30.f, size, true);
+        auto at = projected(fit.viewProjection, fixedPoint);
+        return Vec2 {(at.x * 0.5f + 0.5f) * size, (at.y * 0.5f + 0.5f) * size};
+    };
+
+    auto before = texelsOf({0.f, 0.f, 0.f});
+
+    for (int step = 1; step <= 6; ++step)
+    {
+        auto after = texelsOf({texel * 0.37f * static_cast<float>(step), 0.f, 0.f});
+        auto moved = after - before;
+        check(nearlyEqual(moved.x, std::round(moved.x), 2e-3f)
+                  && nearlyEqual(moved.y, std::round(moved.y), 2e-3f),
+              "a fixed point lands on the same texel grid");
+    }
+};
+
+auto tShadowSettings = test("BlocksShadows/settingsChangesBumpTheGeneration") = []
+{
+    auto map = ShadowMap {};
+    auto generation = map.getGeneration();
+    auto settings = map.getSettings();
+
+    settings.filter = ShadowFilter::Taps4;
+    map.setSettings(settings);
+    check(map.getGeneration() == generation,
+          "the filter is the receivers' override");
+
+    settings.size = 1024;
+    map.setSettings(settings);
+    check(map.getGeneration() == generation + 1, "a new size makes a new target");
+
+    settings.depthBiasSlope = 4.f;
+    map.setSettings(settings);
+    check(map.getGeneration() == generation + 2,
+          "a new bias, a new caster pipeline");
+
+    settings.filter = ShadowFilter::Off;
+    map.setSettings(settings);
+    check(!map.isEnabled());
+    check(map.getGeneration() == generation + 3);
+
+    auto pipeline = map.makeCasterPipeline();
+    check(pipeline.depth && pipeline.depthWrite);
+    check(nearlyEqual(pipeline.depthBias.slopeScale, 4.f, 1e-6f));
+};
+
+auto tGeometry = test("BlocksMeshes/extractedMeshesTakeAnyVertexLayout") = []
+{
+    auto options = MeshExtractionOptions {};
+    options.grouping = MeshGrouping::OneForEverything;
+    options.colours = VertexColours::FromMesh;
+    auto meshes = extractMeshes(makeColouredCube(), options);
+    check(!meshes.empty());
+
+    if (meshes.empty())
+        return;
+
+    const auto& cube = meshes[0];
+    auto compact = makeMeshGeometry<PositionNormalVertex>(cube);
+    auto packed = makeMeshGeometry<PackedPositionNormalVertex>(cube);
+    auto coloured = makeMeshGeometry<PositionNormalColourVertex>(cube);
+    auto textured = makeMeshGeometry<PositionNormalUvVertex>(cube);
+
+    check(compact.vertices.size() == cube.getNumVertices());
+    check(compact.indices == cube.indices);
+    check(nearVec3(compact.vertices[0].position, cube.positions[0]));
+    check(nearVec3(compact.vertices[0].normal, cube.normals[0]));
+
+    auto normal = cube.normals[0];
+    auto packedZ = static_cast<float>(packed.vertices[0].normal.values[2]) / 32767.f;
+    check(nearlyEqual(packedZ, normal.z, 1e-3f));
+
+    auto red = static_cast<float>(coloured.vertices[0].colour.values[0]) / 255.f;
+    check(nearlyEqual(red, cube.colours[0].x, 1.f / 255.f));
+
+    check(textured.vertices[0].uv.x == 0.f, "no uv set reads as zero");
+
+    auto bounds = boundsOf(compact);
+    check(nearVec3(bounds.minimum, cube.bounds.minimum));
+    check(nearVec3(bounds.maximum, cube.bounds.maximum));
+};
+
+auto tMissingNormals = test("BlocksMeshes/missingNormalsPointUp") = []
+{
+    auto mesh = ExtractedMesh {};
+    mesh.positions = {{1.f, 2.f, 3.f}};
+    mesh.numVertices = 1;
+
+    auto geometry = makeMeshGeometry<PositionNormalVertex>(mesh);
+    check(nearVec3(geometry.vertices[0].normal, {0.f, 1.f, 0.f}));
+};
+
+auto tGovernorClimbs = test("BlocksQuality/governorClimbsWithHeadroom") = []
+{
+    auto governor = QualityGovernor {quickGovernorSettings()};
+    addFrames(governor, 4, 4.0);
+    check(governor.getLevel() == 1);
+    addFrames(governor, 4, 4.0);
+    check(governor.getLevel() == 2);
+    addFrames(governor, 8, 4.0);
+    check(governor.getLevel() == 2, "never past the top");
+    check(governor.hasDecided());
+};
+
+auto tGovernorDrops = test("BlocksQuality/governorDropsAndNeverClimbsBack") = []
+{
+    auto settings = quickGovernorSettings();
+    settings.startLevel = 2;
+    auto governor = QualityGovernor {settings};
+
+    addFrames(governor, 4, 30.0);
+    check(governor.getLevel() == 1);
+    addFrames(governor, 4, 2.0);
+    check(governor.getLevel() == 1, "no see-saw");
+
+    auto collapsing = QualityGovernor {settings};
+    addFrames(collapsing, 4, 100.0);
+    check(collapsing.getLevel() == 0, "far over budget goes straight down");
+
+    check(!collapsing.addFrame(0.0), "missing timings are ignored");
+};
+
+auto tVariants = test("BlocksVariants/variantsAreTheProductOfTheKnobs") = []
+{
+    auto both = makeBlockVariants({ShadowFilter::Off, ShadowFilter::Taps16},
+                                  listAllToneCurves());
+    check(both.size() == 8);
+
+    auto filtersOnly = makeBlockVariants(listAllShadowFilters(), {});
+    check(filtersOnly.size() == 5);
+    check(filtersOnly[0].entries().size() == 1, "no tone curve set");
+
+    auto base = eacp::GPU::OverrideValues {};
+    base.set("gameFlag", true);
+    auto extended =
+        makeBlockVariants({ShadowFilter::Taps4}, {ToneCurve::Aces}, base);
+    check(extended.size() == 1);
+    check(extended[0].entries().size() == 3);
+};

@@ -1,0 +1,103 @@
+#include "ShadowReceiver.h"
+
+#include <array>
+
+namespace BlenderSupport::Blocks
+{
+namespace
+{
+using Tap = std::array<float, 2>;
+
+// Inside the unit disc; scaled by the filter's radius.
+constexpr auto fourTaps = std::to_array<Tap>({
+    {-0.55f, -0.2f},
+    {0.2f, -0.55f},
+    {0.55f, 0.2f},
+    {-0.2f, 0.55f},
+});
+
+constexpr auto nineTaps = std::to_array<Tap>({
+    {-0.66f, -0.66f},
+    {0.f, -0.66f},
+    {0.66f, -0.66f},
+    {-0.66f, 0.f},
+    {0.f, 0.f},
+    {0.66f, 0.f},
+    {-0.66f, 0.66f},
+    {0.f, 0.66f},
+    {0.66f, 0.66f},
+});
+
+constexpr auto sixteenTaps = std::to_array<Tap>({
+    {-0.94f, -0.4f},
+    {0.95f, -0.77f},
+    {-0.09f, -0.93f},
+    {0.34f, 0.29f},
+    {-0.92f, 0.46f},
+    {-0.82f, 0.15f},
+    {-0.38f, 0.28f},
+    {-0.2f, -0.49f},
+    {0.97f, 0.22f},
+    {0.44f, -0.77f},
+    {0.54f, 0.64f},
+    {-0.26f, 0.95f},
+    {0.2f, -0.1f},
+    {0.06f, 0.52f},
+    {-0.62f, -0.75f},
+    {0.74f, -0.26f},
+});
+} // namespace
+
+GPU::Float sampleShadow(ComposedProgram& program,
+                        const ShadowReceiverUniforms& shadow,
+                        const GPU::Int& filter,
+                        const GPU::Float3& world,
+                        const GPU::Float3& normal)
+{
+    using namespace eacp::GPU;
+
+    auto lifted = world + normal * shadow.parameters.z();
+    auto clip = shadow.lightViewProjection * float4(lifted, 1.f);
+    auto uv = float2(clip.x() * 0.5f + 0.5f, 0.5f - clip.y() * 0.5f);
+    auto reference = clip.z();
+    auto radius = shadow.parameters.y();
+
+    auto inside = step(0.f, uv.x()) * step(uv.x(), 1.f) * step(0.f, uv.y())
+                  * step(uv.y(), 1.f) * step(reference, 1.f);
+
+    auto litAt = [&](const Tap& tap)
+    {
+        auto offset = float2(radius * tap[0], radius * tap[1]);
+        return sampleCompareLevel(shadow.map, uv + offset, reference);
+    };
+
+    auto averageOf = [&](const auto& taps)
+    {
+        auto sum = litAt(taps[0]);
+
+        for (std::size_t index = 1; index < taps.size(); ++index)
+            sum = sum + litAt(taps[index]);
+
+        return sum * (1.f / static_cast<float>(taps.size()));
+    };
+
+    auto lit = program.var(1.f);
+
+    program.ifThen(
+        filter > 0 && inside > 0.5f,
+        [&]
+        {
+            program.ifThen(filter == static_cast<int>(ShadowFilter::Single),
+                           [&]
+                           { lit = sampleCompareLevel(shadow.map, uv, reference); });
+            program.ifThen(filter == static_cast<int>(ShadowFilter::Taps4),
+                           [&] { lit = averageOf(fourTaps); });
+            program.ifThen(filter == static_cast<int>(ShadowFilter::Taps9),
+                           [&] { lit = averageOf(nineTaps); });
+            program.ifThen(filter == static_cast<int>(ShadowFilter::Taps16),
+                           [&] { lit = averageOf(sixteenTaps); });
+        });
+
+    return lit.get();
+}
+} // namespace BlenderSupport::Blocks

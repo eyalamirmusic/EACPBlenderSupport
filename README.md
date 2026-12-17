@@ -3,7 +3,7 @@
 Models made in [Blender](https://www.blender.org), rendered with
 [eacp](https://github.com/eyalamirmusic/eacp).
 
-Two static libraries and four demo apps:
+Three static libraries and five demo apps:
 
 - `blender-support` (`<BlenderSupport/BlenderSupport.h>`) loads glTF 2.0
   (`.gltf`, `.glb`), OBJ and, through a headless Blender, `.blend` scenes into
@@ -15,6 +15,11 @@ Two static libraries and four demo apps:
   WebGPU: metallic-roughness PBR with image-based lighting from an `.hdr`,
   punctual lights with shadow maps, GPU skinning and morphs, instancing,
   alpha mask and blend, and a tonemapping pass.
+- `blender-support-blocks` (`<BlenderSupportBlocks/BlenderSupportBlocks.h>`)
+  is the pieces a game assembles its own renderer from, around its own
+  shaders: vertex layouts, instancing, culling, a shadow map, stylised
+  shading, a sky and a quality governor. See
+  [Building blocks for a game's own shaders](#building-blocks-for-a-games-own-shaders).
 
 ```cpp
 #include <BlenderSupport/BlenderSupport.h>
@@ -90,6 +95,44 @@ relative to another (`matrixRelativeTo`), and gives the posed bounds
 as the hierarchy is composed, parents first, so its children follow it. The
 renderer's `PoseDeformation` and `AnimatedModel` are built on the same
 `EvaluatedPose`, and `AnimatedModel::showPose` draws one.
+
+## Building blocks for a game's own shaders
+
+`blender-support-blocks` (namespace `BlenderSupport::Blocks`) links only
+`blender-support` and `eacp-gpu`, not `blender-support-render`, so a game
+can use it without the PBR renderer. It is built where eacp reports
+`EACP_HAS_GPU`, and its own shaders are precompiled
+(`eacp_add_precompiled_shaders`). Nothing opens a pass: every block draws
+into a pass the caller opened.
+
+| Module | What it has |
+| --- | --- |
+| `Program/` | `ComposedProgram`, a `ShaderProgram` whose authoring calls are public so shading functions outside `define()` can use them; `makeBlockVariants` |
+| `Mesh/` | Vertex layouts from 20 to 32 bytes (`PositionNormalVertex`, `PackedPositionNormalVertex`, `PositionNormalColourVertex`, `PositionNormalUvVertex`), or a game's own; `GpuMesh` and `uploadMesh` from an `ExtractedMesh` |
+| `Culling/` | `Frustum`, `BoundingSphere` |
+| `Instances/` | `InstanceLists` (each mesh's instances this frame), `InstanceStreams` (one pass's instances on the GPU), `drawInstances` |
+| `Shadows/` | `ShadowMap`, `fitOrthographicShadow`, `ShadowCasters`, and `ShadowReceiverUniforms` with `sampleShadow` for a game's fragment shader |
+| `Shading/` | `Shading::` functions (lambert, wrapped diffuse, specular, rim, hemisphere ambient, haze, value noise, `shadeStylised`), `ToneCurve`, and the uniform groups in `SceneUniforms.h` |
+| `Sky/` | `GradientSkyProgram`: a gradient and a sun glow behind everything |
+| `Quality/` | `QualityGovernor`, a level picked from the GPU's frame times |
+
+- **Variants.** A program's only variants are two pipeline overrides,
+  `blocksShadowFilter` (0, 1, 4, 9 or 16 taps) and `blocksToneCurve` (0 to
+  3). On Metal, Vulkan and WebGPU they specialise one blob. On D3D12 list
+  each pairing the game draws with in its `EACP_SHADER_SET`:
+  `visitWithOverrides<MyProgram>(makeBlockVariants(filters, curves, base))`.
+- **Uniforms.** The groups (`CameraUniforms`, `StylisedLightUniforms`,
+  `HazeUniforms`, `SkyGradientUniforms`, `ShadowReceiverUniforms`) are
+  program members visited from `reflectMembers` under `blocks`-prefixed
+  names, so they and the game's own uniforms merge into one uniform block.
+- **Instances.** Two vertex streams: slot 1 holds `InstanceTransform`, which
+  the shadow casters share, and slot 2 the game's own per-instance struct.
+  Each pass makes one arena write per stream, binds the program once and
+  makes one instanced draw per mesh.
+
+`Apps/BlocksScene` is the worked example a game would follow: its view
+assembles every block in passes it opens, and `SceneShaderSet.cpp` lists its
+program's D3D12 variants.
 
 ## Compact exports
 
@@ -356,6 +399,9 @@ frames headlessly and verifies them, with no window.
   spot and a point light with shadows, flown through by its glTF camera.
   `F` the fly-through, `S` shadows, `1`–`9` a light's shadow, `E` the
   environment light, `Space` play or pause.
+- **BlocksScene**: a scene built from `blender-support-blocks` rather than
+  opened from a file: instanced cubes and spheres on a ground, shadowed,
+  hazed and under a gradient sky, with the camera turning round it.
 
 The apps also build for the web (Emscripten and WebGPU), where files come in
 through the browser's chooser and drops on the canvas, and for iOS and
@@ -474,6 +520,9 @@ default. CMake verifies their hashes and writes the credits and licenses to
 `-DBLENDER_SUPPORT_FETCH_SAMPLE_ASSETS=OFF` to skip these downloads and tests.
 Render tests compare against golden images per backend in `Tests/Goldens/`.
 Run them with `BLENDER_SUPPORT_UPDATE_GOLDENS=1` to rewrite the goldens.
+`BlenderSupportBlocksTests` checks the blocks on the CPU and renders
+BlocksScene's scene, skipping the renders without a GPU; it writes its
+images to `build/Tests/GoldenOutput/Blocks/`.
 
 ### iOS
 
