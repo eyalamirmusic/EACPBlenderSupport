@@ -36,7 +36,7 @@ bool supported(std::string_view extension)
            || extension == "KHR_mesh_quantization"
            || extension == "EXT_meshopt_compression"
            || extension == "KHR_meshopt_compression"
-           || extension == "EXT_mesh_gpu_instancing";
+           || extension == "EXT_mesh_gpu_instancing" || extension == "MSFT_lod";
 }
 
 // Compressions the importer leaves out until there is demand for them.
@@ -182,6 +182,8 @@ ImportResult importGltf(Span<const std::uint8_t> bytes, const FilePath& director
     if (auto error = Detail::importScene(data, model); !error.empty())
         return failure(error);
     if (auto error = Detail::importAnimations(data, model); !error.empty())
+        return failure(error);
+    if (auto error = Detail::importLevelsOfDetail(data, model); !error.empty())
         return failure(error);
     return {std::move(model), {}};
 }

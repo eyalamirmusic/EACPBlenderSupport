@@ -43,6 +43,7 @@ nano_add_executable(BlenderSupportTests
             GltfImporter.cpp
             ImageDecode.cpp
             KhronosMaterials.cpp
+            LevelOfDetailTests.cpp
             LibraryHelpers.cpp
             LightsAndUvTransform.cpp
             LiveModelTests.cpp
