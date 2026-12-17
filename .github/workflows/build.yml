@@ -129,7 +129,7 @@ jobs:
           max-size: 1G
           evict-old-files: job
           install: ${{ runner.os == 'Windows' && 'binary' || 'detect' }}
-          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || github.head_ref == 'ci/faster-tests' }}
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       # Each main push saves a new entry per lane and nothing removes the old
       # ones. The cache is restored by now and the job's post step saves this
@@ -278,12 +278,8 @@ jobs:
   # the demos and the render suite compile in the job after this one, off
   # this lane's critical path.
   build-ios:
-    name: iOS Simulator (boot ${{ matrix.boot }})
+    name: iOS Simulator
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        boot: [after-build, early]
     permissions:
       contents: read
       actions: write
@@ -293,26 +289,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Boot the simulator in the background
-        if: matrix.boot == 'early'
-        run: |
-          (
-            echo "[$(date -u +%T)] finding a simulator"
-            udid=$(xcrun simctl list devices available --json | jq -r \
-              '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
-            echo "[$(date -u +%T)] booting $udid"
-            xcrun simctl boot "$udid"
-            echo "[$(date -u +%T)] boot returned"
-            echo "$udid" > "$RUNNER_TEMP/simulator-udid"
-          ) > "$RUNNER_TEMP/simulator-boot.log" 2>&1 &
-
       - name: Set up the compiler cache
         uses: hendrikmuhs/ccache-action@f09c25b45002a07be2955cbe52e8cee55643f89d # v1.2.24
         with:
           key: ios-simulator
           max-size: 1G
           evict-old-files: job
-          save: ${{ matrix.boot == 'after-build' && (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.head_ref == 'ci/faster-tests') }}
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Prune this lane's older compiler caches
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -352,7 +335,10 @@ jobs:
 
       # The simulator boots after the build, not beside it: CoreSimulator's
       # start and the first boot's data migration take the runner's few
-      # cores, and a build beside them ran three times as long. simctl spawn
+      # cores, and a boot started with the job held the compiler cache's
+      # setup alone to almost four minutes and the lane to half as long
+      # again. A simulator simctl creates afresh boots no faster than the
+      # image's own. simctl spawn
       # runs the suite's executable in the booted simulator directly, as soon
       # as its launchd is up: it waits neither for the data migration, which
       # takes minutes on the runner, nor for an install, and it relays the
@@ -363,18 +349,11 @@ jobs:
         timeout-minutes: 15
         run: |
           stamp() { echo "[$(date -u +%T)] $*"; }
-          if [ "${{ matrix.boot }}" = early ]; then
-            stamp "waiting for the background boot"
-            until [ -s "$RUNNER_TEMP/simulator-udid" ]; do sleep 1; done
-            cat "$RUNNER_TEMP/simulator-boot.log"
-            SIMULATOR_UDID=$(cat "$RUNNER_TEMP/simulator-udid")
-          else
-            stamp "finding a simulator"
-            SIMULATOR_UDID=$(xcrun simctl list devices available --json | jq -r \
-              '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
-            stamp "booting $SIMULATOR_UDID"
-            xcrun simctl boot "$SIMULATOR_UDID"
-          fi
+          stamp "finding a simulator"
+          SIMULATOR_UDID=$(xcrun simctl list devices available --json | jq -r \
+            '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          stamp "booting $SIMULATOR_UDID"
+          xcrun simctl boot "$SIMULATOR_UDID"
           stamp "waiting for its launchd"
           until xcrun simctl spawn "$SIMULATOR_UDID" launchctl list > /dev/null 2>&1; do
             sleep 1
@@ -390,12 +369,24 @@ jobs:
           grep -Eq '^[0-9]+ passed, 0 failed' blender-support-tests.log
           exit "$status"
 
+      # A shutdown in the middle of the first boot's data migration can take
+      # minutes, and the runner is discarded anyway, so the lane gives it 15
+      # seconds and leaves the rest to the job's cleanup.
       - name: Shut the simulator down
         if: always()
         run: |
           echo "[$(date -u +%T)] shutting down"
-          xcrun simctl shutdown all || true
-          echo "[$(date -u +%T)] shut down"
+          xcrun simctl shutdown all &
+          pid=$!
+          for _ in $(seq 15); do
+            kill -0 "$pid" 2> /dev/null || break
+            sleep 1
+          done
+          if kill -0 "$pid" 2> /dev/null; then
+            echo "[$(date -u +%T)] still shutting down, leaving it"
+          else
+            echo "[$(date -u +%T)] shut down"
+          fi
 
   # The rest of this project's iOS build, through the Xcode generator the
   # README's iOS section uses: the library, the four demos and both suites,
@@ -494,7 +485,7 @@ jobs:
           key: web-emscripten
           max-size: 1G
           evict-old-files: job
-          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || github.head_ref == 'ci/faster-tests' }}
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Prune this lane's older compiler caches
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
