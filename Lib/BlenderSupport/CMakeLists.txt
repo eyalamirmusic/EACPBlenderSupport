@@ -4,7 +4,9 @@ include(ImportDependencies)
 add_library(blender-import-dependencies OBJECT
         Import/Cgltf.c
         "${mikktspace_SOURCE_DIR}/mikktspace.c"
+        "${meshoptimizer_SOURCE_DIR}/src/allocator.cpp"
         "${meshoptimizer_SOURCE_DIR}/src/indexcodec.cpp"
+        "${meshoptimizer_SOURCE_DIR}/src/simplifier.cpp"
         "${meshoptimizer_SOURCE_DIR}/src/vertexcodec.cpp"
         "${meshoptimizer_SOURCE_DIR}/src/vertexfilter.cpp")
 
@@ -31,6 +33,7 @@ target_sources(blender-support PRIVATE
         Files/BundledAssets.cpp
         Import/GltfAnimations.cpp
         Import/GltfImporter.cpp
+        Import/GltfLevelsOfDetail.cpp
         Import/GltfMaterials.cpp
         Import/GltfMeshes.cpp
         Import/GltfMeshopt.cpp
@@ -38,6 +41,8 @@ target_sources(blender-support PRIVATE
         Import/ImageDecode.cpp
         Import/ModelImporter.cpp
         Import/ObjImporter.cpp
+        LevelOfDetail/LevelsOfDetail.cpp
+        LevelOfDetail/MeshSimplification.cpp
         Lighting/Directions.cpp
         Lighting/HdrImage.cpp
         Lighting/NeutralEnvironment.cpp

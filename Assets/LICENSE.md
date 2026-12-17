@@ -15,6 +15,11 @@ Made in Blender for this repository:
   point and a spot light, an emissive panel and a camera fly-through,
   "FlyThrough". `Tools/blender/make_lit_room.py` builds the `.blend` and
   `Tools/blender/rebuild_assets.py` exports the `.glb` (Blender 5.3.1).
+- `src/LevelsOfDetail.blend` and `LevelsOfDetail.glb`: levels of detail as
+  `MSFT_lod`, a sphere with an authored coarser level and screen coverages,
+  and a cylinder with two Decimate levels made at export.
+  `Tools/blender/make_levels_of_detail.py` builds the `.blend` and
+  `Tools/blender/rebuild_assets.py` exports the `.glb` (Blender 5.3.1).
 
 ## CC0 1.0 Universal Summary
 

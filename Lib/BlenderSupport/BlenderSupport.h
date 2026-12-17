@@ -15,6 +15,8 @@
 #include "Import/GltfImporter.h"
 #include "Import/ModelImporter.h"
 #include "Import/ObjImporter.h"
+#include "LevelOfDetail/LevelsOfDetail.h"
+#include "LevelOfDetail/MeshSimplification.h"
 #include "Lighting/Directions.h"
 #include "Lighting/Exposure.h"
 #include "Lighting/HdrImage.h"

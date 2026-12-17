@@ -2,6 +2,7 @@
 
 #include "Animation.h"
 #include "Camera.h"
+#include "LevelOfDetail.h"
 #include "Light.h"
 #include "Material.h"
 #include "Mesh.h"
@@ -25,6 +26,7 @@ struct Model
     Vector<Animation> animations;
     Vector<Camera> cameras;
     Vector<Light> lights;
+    Vector<LevelOfDetailChain> levelOfDetailChains;
     Bounds bounds;
     Vector<std::string> warnings;
 };

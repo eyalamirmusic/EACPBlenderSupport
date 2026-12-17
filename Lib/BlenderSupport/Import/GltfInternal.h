@@ -18,6 +18,7 @@ std::string importMaterials(const cgltf_data&, Model&, const FilePath& directory
 std::string importMeshes(const cgltf_data&, Model&);
 std::string importScene(const cgltf_data&, Model&);
 std::string importAnimations(const cgltf_data&, Model&);
+std::string importLevelsOfDetail(const cgltf_data&, Model&);
 
 template <typename T>
 int indexOf(const T* item, const T* array)

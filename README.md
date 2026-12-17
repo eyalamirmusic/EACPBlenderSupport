@@ -45,6 +45,7 @@ parent directory for path-based imports. Embedded data URIs also work.
 | `KHR_mesh_quantization` | 8 and 16-bit positions, texture coordinates, normals and tangents, morph targets included |
 | `EXT_meshopt_compression`, `KHR_meshopt_compression` | Decoded at import; the `fallback` buffer is never loaded |
 | `EXT_mesh_gpu_instancing` | Translation, rotation and scale per instance, drawn as GPU instances; custom attributes are ignored with a warning |
+| `MSFT_lod` | Read into `Model::levelOfDetailChains`, with the `MSFT_screencoverage` thresholds in the node's extras; see [Levels of detail](#levels-of-detail) |
 | `KHR_xmp`, `KHR_xmp_json_ld` | Ignored silently (metadata only) |
 | `KHR_draco_mesh_compression`, `EXT_texture_webp`, `KHR_texture_basisu` | Not supported: export without Draco, and with PNG or JPEG textures |
 
@@ -72,6 +73,60 @@ required extension" error. Any other extension a file only uses loads with an
   repeat wrapping whatever the glTF sampler says.
 - **Unlit** materials skip lighting, so their specular, clearcoat,
   transmission and volume layers have no effect.
+
+## Levels of detail
+
+A model can carry coarser stand-ins for its meshes, and a game picks one per
+node by a detail share (1 the finest, 0.5 about half the triangles) or by how
+much of the screen the model covers.
+
+In Blender, an object named `<Name>_LOD1`, `<Name>_LOD2`, ... is a coarser
+level of the object `<Name>` (or `<Name>_LOD0`), modelled by hand. For levels
+made by Blender's Decimate modifier instead, give an object the custom
+property `eacp_lod_ratios` (a list such as `[0.5, 0.25]`, or the text
+`"0.5, 0.25"`), or export every mesh object without levels of its own with
+`--lod-ratios`:
+
+```bash
+blender -b Scene.blend --python Tools/blender/export_gltf.py -- Scene.glb \
+        --lod-ratios 0.5,0.25
+```
+
+`export_gltf.py` writes them as `MSFT_lod`: each level is a node left out of
+the scene, listed finest first in its base node's `MSFT_lod.ids`, so a viewer
+that knows nothing of levels draws the finest only. A level's mesh is drawn
+at its base node's transform, so keep the levels' origins where the base's
+is. An `eacp_lod_screen_coverage` custom property on every object of a chain
+writes their thresholds to the base node's `extras.MSFT_screencoverage`.
+Decimate copies are made for the export only, and not for objects with shape
+keys, whose modifiers the glTF exporter cannot apply.
+
+The loader keeps each chain in `Model::levelOfDetailChains`, every level
+with its node, mesh, `detailShare` (its triangles over the finest's) and
+screen coverage. `LevelOfDetail/LevelsOfDetail.h` chooses among them:
+
+```cpp
+auto mesh = BlenderSupport::chooseMeshForDetailShare(model, nodeIndex, 0.5f);
+
+// Or point every chained scene node at its level, for a renderer that knows
+// nothing of levels of detail; 1 brings the finest back.
+BlenderSupport::showLevelsOfDetailForDetailShare(model, 0.75f);
+
+// MSFT_screencoverage: -1 when the model is too small to draw at all.
+auto coverage = BlenderSupport::estimateScreenCoverage(
+    worldBounds, cameraPosition, verticalFieldOfView, aspectRatio);
+auto level = BlenderSupport::chooseLevelForScreenCoverage(*chain, coverage);
+```
+
+A model without levels can get them at load time from meshoptimizer's
+attribute-aware simplifier (`LevelOfDetail/MeshSimplification.h`), which
+keeps open borders in place, keeps morph targets and skin weights, and stops
+at `SimplificationSettings::maximumError` of the mesh's size:
+
+```cpp
+auto shares = std::array {0.75f, 0.5f};
+BlenderSupport::generateLevelsOfDetail(model, shares);
+```
 
 ## Demo apps
 
@@ -195,8 +250,9 @@ private to `blender-support`.
 - [MikkTSpace](https://github.com/mmikk/MikkTSpace) (zlib) generates tangent
   frames for normal mapping.
 - [meshoptimizer](https://github.com/zeux/meshoptimizer) v1.3 (MIT) decodes
-  `EXT_meshopt_compression` and `KHR_meshopt_compression` buffer views. Only
-  its three decoder sources are compiled, into the static library.
+  `EXT_meshopt_compression` and `KHR_meshopt_compression` buffer views, and
+  simplifies meshes into levels of detail. Only its decoder, simplifier and
+  allocator sources are compiled, into the static library.
 
 For local sources, set `CPM_cgltf_SOURCE`, `CPM_stb_SOURCE`,
 `CPM_mikktspace_SOURCE` or `CPM_meshoptimizer_SOURCE` to the corresponding
