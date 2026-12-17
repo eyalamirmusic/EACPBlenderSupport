@@ -37,6 +37,7 @@ nano_add_executable(BlenderSupportTests
             AnimationTests.cpp
             BlenderTests.cpp
             Bounds.cpp
+            BuildExportTests.cpp
             BundledAssetsTests.cpp
             EnvironmentTests.cpp
             ExtensionTests.cpp
@@ -73,6 +74,90 @@ if (NOT EMSCRIPTEN AND NOT IOS AND NOT ANDROID)
     add_dependencies(BlenderSupportTests FakeBlender)
     target_compile_definitions(BlenderSupportTests PRIVATE
             BLENDER_FAKE_BLENDER="$<TARGET_FILE:FakeBlender>")
+endif ()
+
+# blender_export_assets on the generator Tests/BuildExport/Box.py: exported
+# where Blender is found and otherwise the committed Box.glb, embedded for
+# BuildExportTests.cpp, with the freshness test it registers.
+set(build_export_directory "${CMAKE_CURRENT_SOURCE_DIR}/BuildExport")
+blender_export_assets(BlenderSupportTests
+        DIRECTORY "${build_export_directory}"
+        SOURCES Box.py
+        OUTPUT_DIR "${build_export_directory}"
+        EMBED
+        FRESHNESS_TEST)
+
+include("${PROJECT_SOURCE_DIR}/CMake/BlenderExport/AssetProvenance.cmake")
+blender_hash_asset_source(box_source_hash "${build_export_directory}/Box.py")
+target_compile_definitions(BlenderSupportTests PRIVATE
+        BLENDER_BOX_SOURCE_SHA256="${box_source_hash}")
+
+if (NOT ANDROID)
+    target_compile_definitions(BlenderSupportTests PRIVATE
+            BLENDER_BOX_SOURCE="${build_export_directory}/Box.py")
+endif ()
+
+# The freshness check against a source, options and an exporter that are not
+# what Box.glb was exported with, and against a .glb that records nothing.
+set(stale_directory "${CMAKE_CURRENT_BINARY_DIR}/BuildExport")
+file(CONFIGURE OUTPUT "${stale_directory}/Box.py"
+        CONTENT "import bpy\n" @ONLY)
+file(CONFIGURE OUTPUT "${stale_directory}/export_gltf.py"
+        CONTENT "# Not the exporter Box.glb was written with.\n" @ONLY)
+
+blender_add_asset_freshness_test(NAME BlenderExport.staleSourceFails
+        ASSET "${build_export_directory}/Box.glb"
+        SOURCE "${stale_directory}/Box.py")
+blender_add_asset_freshness_test(NAME BlenderExport.otherOptionsFail
+        ASSET "${build_export_directory}/Box.glb"
+        SOURCE "${build_export_directory}/Box.py"
+        OPTIONS --selected-only)
+blender_add_asset_freshness_test(NAME BlenderExport.otherDependenciesFail
+        ASSET "${build_export_directory}/Box.glb"
+        SOURCE "${build_export_directory}/Box.py"
+        DEPENDS "${stale_directory}/export_gltf.py")
+blender_add_asset_freshness_test(NAME BlenderExport.otherExporterFails
+        ASSET "${build_export_directory}/Box.glb"
+        SOURCE "${build_export_directory}/Box.py"
+        CHECK_EXPORTER
+        EXPORT_SCRIPT "${stale_directory}/export_gltf.py")
+blender_add_asset_freshness_test(NAME BlenderExport.noProvenanceFails
+        ASSET "${PROJECT_SOURCE_DIR}/Assets/CheckerCube.glb"
+        SOURCE "${build_export_directory}/Box.py")
+
+set_tests_properties(BlenderExport.staleSourceFails PROPERTIES
+        PASS_REGULAR_EXPRESSION "Box\\.glb is stale: its sourceSha256 differ")
+set_tests_properties(BlenderExport.otherOptionsFail PROPERTIES
+        PASS_REGULAR_EXPRESSION "Box\\.glb is stale: its options differ")
+set_tests_properties(BlenderExport.otherDependenciesFail PROPERTIES
+        PASS_REGULAR_EXPRESSION "its dependenciesSha256 differ")
+set_tests_properties(BlenderExport.otherExporterFails PROPERTIES
+        PASS_REGULAR_EXPRESSION "its exportScriptSha256 differ")
+set_tests_properties(BlenderExport.noProvenanceFails PROPERTIES
+        PASS_REGULAR_EXPRESSION "CheckerCube\\.glb records no provenance")
+
+# blender_export_assets in a project of its own: with a committed .glb and no
+# Blender, with neither, and end to end with Blender where there is one.
+if (NOT CMAKE_CROSSCOMPILING)
+    blender_find_executable(test_blender)
+
+    foreach (mode committedWithoutBlender missingWithoutBlender exportWithBlender)
+        add_test(NAME BlenderExport.${mode}
+                COMMAND "${CMAKE_COMMAND}"
+                    "-DMODE=${mode}"
+                    "-DROOT=${PROJECT_SOURCE_DIR}"
+                    "-DFIXTURES=${build_export_directory}"
+                    "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/BuildExportProjects/${mode}"
+                    "-DGENERATOR=${CMAKE_GENERATOR}"
+                    "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+                    "-DBLENDER=${test_blender}"
+                    "-DBLEND_SOURCE=${PROJECT_SOURCE_DIR}/Assets/src/TwoBoneRig.blend"
+                    -P "${build_export_directory}/RunExportProjectTest.cmake")
+    endforeach ()
+
+    set_tests_properties(BlenderExport.exportWithBlender PROPERTIES
+            SKIP_RETURN_CODE 77
+            TIMEOUT 600)
 endif ()
 
 option(BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS "Test pinned Khronos glTF samples" ON)

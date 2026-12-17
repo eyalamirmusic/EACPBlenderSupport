@@ -99,6 +99,11 @@ which fetch eacp themselves share one copy.
   Android, where an app has no path to a file. `blender_bundle_assets`
   (`CMake/BundleAssets.cmake`, defined once the library is added, so
   downstream projects have it too) embeds it through eacp's ResEmbed.
+  `blender_export_assets` (`CMake/BlenderExport.cmake`, its build and test
+  steps in `CMake/BlenderExport/`) exports `.blend` and generator sources at
+  build time where Blender is found and uses the committed `.glb` otherwise;
+  the provenance it records is read by `readAssetProvenance`
+  (`Files/AssetProvenance.h`). Keep the two sides' hashing in step.
 - Before writing a helper, check eacp's `Docs/Toolbox.md`: eacp probably has
   it (files, strings, maths, threads, images, JSON).
 - Follow eacp's must-know rules where they apply: `Threads/Mutex.h` rather

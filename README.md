@@ -212,6 +212,76 @@ blender_bundle_assets(MyApp DIRECTORY "${PROJECT_SOURCE_DIR}/Assets"
         FILES Scene.glb)
 ```
 
+## Exporting at build time
+
+A project that commits its exported models, so that building never needs
+Blender, can still export them from their sources whenever Blender is
+there. Adding the library defines `blender_export_assets`:
+
+```cmake
+blender_export_assets(MyGame
+        DIRECTORY "${PROJECT_SOURCE_DIR}/Art"
+        SOURCES Barn.py Cow.blend
+        DEPENDS meshkit.py
+        OUTPUT_DIR "${PROJECT_SOURCE_DIR}/Resources"
+        EMBED
+        FRESHNESS_TEST)
+```
+
+- A source is a `.blend`, or a `.py` generator script that builds its scene
+  with `bpy`. A generator runs in Blender's empty scene and the exporter
+  writes out whatever it built; the arguments after `--` are the
+  exporter's, not the generator's.
+- Where Blender is found, each source becomes `<name>.glb` in the build tree
+  through `Tools/blender/export_gltf.py`, and is copied over the committed
+  one in `OUTPUT_DIR`, ready to commit. Where it is not, the committed `.glb`
+  is used as it is, and configuring fails only if there is none.
+- The export runs again only when a source, a file in `DEPENDS` (modules a
+  generator imports, textures a `.blend` links), the export script or
+  `OPTIONS` (arguments to `export_gltf.py`, such as `--selected-only`)
+  change. Even then Blender runs only when neither copy records what an
+  export would record now, so a fresh checkout with current committed files
+  never starts it.
+- `EMBED` embeds the `.glb` files in the target on every platform, read
+  back with `BlenderSupport::bundledAssetFile("<name>.glb")`.
+  `OUTPUT_VARIABLE <var>` gives the paths of the `.glb` files the build uses.
+- Blender is `BLENDER_EXECUTABLE` (a cache variable, else the environment
+  variable of that name or `BLENDER_SUPPORT_BLENDER`; a `Blender.app` is
+  fine), else `blender` on `PATH`, else the installers' locations.
+  `-DBLENDER_SUPPORT_EXPORT_ASSETS=OFF` uses the committed files even where
+  Blender is found.
+
+### Provenance and stale assets
+
+Each export records in `asset.extras.eacpProvenance`:
+
+| Field | |
+| --- | --- |
+| `formatVersion` | 1 |
+| `source`, `sourceKind` | the source's file name; `blend` or `generator` |
+| `sourceSha256` | the source's SHA-256 |
+| `dependenciesSha256` | SHA-256 of a `<name> <SHA-256>` line per `DEPENDS` file, in order; empty for none |
+| `exportScriptSha256` | the SHA-256 of `export_gltf.py` |
+| `options` | the `OPTIONS` given |
+| `blenderVersion` | the Blender that exported it |
+
+Text files (`.py`, `.txt`, `.json`, `.c`, `.cc`, `.cpp`, `.h`, `.hpp`,
+`.cmake`) are hashed with CRLF read as LF, so a Windows checkout hashes as
+the commit does; other files are hashed as their bytes.
+
+`FRESHNESS_TEST` registers, for each committed `.glb`, a ctest entry that
+needs no Blender and fails when the `.glb` does not record its source's,
+dependencies' and options' current hashes, saying which differ.
+`blender_add_asset_freshness_test(NAME <test> ASSET <glb> SOURCE <file>
+[DEPENDS ...] [OPTIONS ...] [CHECK_EXPORTER])` registers one directly;
+`CHECK_EXPORTER` also fails it when `export_gltf.py` has changed since,
+which is off by default so that updating this library does not fail a
+project's tests before its assets are exported again.
+
+At run time, `BlenderSupport::readAssetProvenance(file or bytes)`
+(`Files/AssetProvenance.h`) reads the record back from a `.glb` or `.gltf`,
+and `computeAssetSourceSha256(file)` hashes a source the same way.
+
 ## Building
 
 ```bash
