@@ -624,8 +624,8 @@ stack) and read assets and goldens from the host's disk.
   (real scene-colour transmission merged from `phase8-transmission`, §13 Q6)
 - [x] KHR_mesh_quantization, EXT_meshopt_compression. Draco / WebP / KTX2 by demand
 - [x] Instanced draws for repeated meshes (EXT_mesh_gpu_instancing)
-- [x] Precompiled shader sets (D3D12 override variants still compile at
-  runtime)
+- [x] Precompiled shader sets, with the D3D12 override variants the renderer
+  draws with
 
 *Status:* loader side done. KHR_mesh_quantization: 8/16-bit positions and
 texcoords (normalised or not) and signed normalised normals/tangents, also in
@@ -725,13 +725,40 @@ main):*
 PrefilterShader, BrdfLutShader, OverlayShader) once each in `EACP_SHADER_SET`,
 embedded with `eacp_add_precompiled_shaders(blender-support-render ...)`. One
 blob per class covers every override variant on Metal (function constants) and
-Vulkan (spec constants). On D3D12 the blob covers only the default override
-values; other value sets still compile at runtime on first use. Precompiling
-them needs an eacp change (sets that visit a shader with `OverrideValues`, keyed
-blobs, a variant lookup in `ShaderLibrary-Windows`). The web is not precompiled
-(eacp skips it when cross-compiling). `PrecompiledShaders/*` (3 tests) pass on
-all three boxes; goldens unchanged. Cost: the tool runs in < 2 s; Viewer grows
-562 KB on linux (SPIR-V) and 127 KB on Windows.
+Vulkan (spec constants). The web is not precompiled (eacp skips it when
+cross-compiling). Cost: the tool runs in < 2 s; Viewer grows 562 KB on linux
+(SPIR-V) and 127 KB on Windows (defaults only, before the variants below).
+
+*D3D12 override variants (2026-12-16, branch `phase8-d3d12-variants`, merged
+into main; the eacp side is
+[eacp#519](https://github.com/eyalamirmusic/eacp/pull/519), merged into
+develop):* eacp's `ShaderSetDefinition` gains
+`visitWithOverrides<Shader>(Vector<OverrideValues>)` (and a graph overload):
+the shader at its defaults plus one visit per listed set. The build tool
+(`runWithOverrides`, a `ShaderVariantVisitor`) compiles each set as DXBC and
+DXIL with its `EACP_OVERRIDE_<id>` defines under
+`Precompiled::variantKeyFor(sourceKey, constants)`; Metal and SPIR-V ignore the
+sets (their one blob specialises), refused values fail the build everywhere.
+`ShaderLibrary-Windows` looks a variant's blobs up before compiling it, and a
+declared shader that still compiles a variant logs the defines no set lists.
+New `isPrecompiled(OverrideValues)` on `ShaderProgram`/`ComputeProgram` and
+`ShaderLibrary::isPrecompiled(PipelineConstants)`. Here: `PbrFeatures` and a new
+`ShadowCasterFeatures` moved into header-only `Shaders/ShaderFeatures.h`, and
+`Shaders/PrecompiledVariants.h` lists the 29 PbrShader sets and 1 caster set
+(instanced) that the apps' `--check` runs and the full test suite draw with
+(harvested by instrumenting `Renderer::shaderFor`/`ShadowRenderer::casterFor`).
+`Tests/CMakeLists.txt` now uses `PROJECT_SOURCE_DIR` for asset paths, so the
+tests also pass when the project is built from a workspace root. Results:
+ctest 48/49 (liveLinkBlender skipped) and all four `--check`s on linux, studio
+and win-desktop (D3D12, hardware GPU, `EACP_SHADER_WARNINGS_AS_ERRORS=1`);
+`PrecompiledShaders/*` now 5 tests; goldens unchanged. On win-desktop no
+variant compiles at run time except the `PrecompiledShaders` group's own
+synthetic sets. eacp: GPUCodegenTests 388/387/389 and GPUTests 888/871/896
+(linux/studio/win) all pass, with 5 new `ShaderCompiler/*` tests and
+`OverrideDevice/aListedSetLoadsItsOwnBinaryOnD3D12`. Cost on Windows: 152
+D3D12 blobs, 960 KB (was 127 KB), so about +830 KB; the shader tool still runs
+in 3.9 s. No change on linux/macOS. A user model with a feature combination
+outside the list still compiles that variant once at run time on D3D12.
 
 *Real transmission (2026-12-16, branch `phase8-transmission`, merged into
 main):*
@@ -779,7 +806,9 @@ no shader warnings).
 - The live-link add-on has not been clicked through in Blender's GUI yet.
 - Merged into main on 2026-12-16: the 14 Metal/D3D12 `ExtensionGolden`
   goldens and branches `fix-fxc-pow-warnings`, `phase8-shadersets`,
-  `phase6-litroom` and `web-checks`; their worktrees are removed.
+  `phase6-litroom` and `web-checks`; their worktrees are removed. Later the
+  same day: `phase8-materials-polish`, `phase8-transmission` and
+  `phase8-d3d12-variants`.
 - The web lane is green on main: eacp's WebGPU sampler fix
   ([eacp#518](https://github.com/eyalamirmusic/eacp/pull/518)) is merged into
   develop, and the web ctest passes 61/61 on studio, shadows, instancing and
@@ -787,19 +816,25 @@ no shader warnings).
   `MaterialShowcaseExtensionsHeadless`). Visual checks in a browser, Firefox and
   Safari are still to do.
 - FXC X3571 `pow` warnings in `PbrShader` on D3D12: fixed and merged.
-- Precompiling D3D12 override variants needs an eacp change (§11 Phase 8).
+- D3D12 override variants are precompiled (merged from `phase8-d3d12-variants`;
+  eacp's `visitWithOverrides` is in develop through
+  [eacp#519](https://github.com/eyalamirmusic/eacp/pull/519), §11 Phase 8).
+  When a feature flag or asset changes, refresh `PrecompiledVariants.h` from
+  the "no shader set lists its override values" lines a D3D12 run logs.
 - Stale CPM caches deleted on studio, linux, win and the MacBook;
   `mbp-win-arm` and `orchestrator` weren't reachable and keep theirs, see §10.
 - The studio leftover `~/Code/eacpblendersupport-materials` is deleted (no
   `materials` tmux session was left).
 
 ### Next steps (in order)
-1. D3D12 override-variant precompilation (eacp change).
-2. Transmission leftovers (real transmission is merged, above): lights in front
-   of glass transmitting (Sample-Viewer's mirrored punctual term), instance
-   scale in the volume thickness.
-3. Browser-visual checks against the desktop goldens, Firefox, Safari.
-4. Mobile support, iOS and Android (§13 Q2), once the machines for it are
+The materials polish, real transmission and the D3D12 override variants are
+done and merged into main (§11 Phase 8).
+
+1. Transmission leftovers: lights in front of glass transmitting
+   (Sample-Viewer's mirrored punctual term), instance scale in the volume
+   thickness.
+2. Browser-visual checks against the desktop goldens, Firefox, Safari.
+3. Mobile support, iOS and Android (§13 Q2), once the machines for it are
    provided.
 
 ---

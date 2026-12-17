@@ -3,22 +3,26 @@
 #include "../Transmission/SceneColourKernels.h"
 #include "OverlayShader.h"
 #include "PbrShader.h"
+#include "PrecompiledVariants.h"
 #include "ShadowCasterShader.h"
 #include "TonemapShader.h"
 
 #include <eacp/GPU/Codegen/ShaderSets.h>
 
 // Every shader the renderer draws with, compiled at build time into
-// blender-support-render-shaders, not the library. Each class is visited once:
-// its feature flags are override constants, which leave the source unchanged,
-// so one Metal or SPIR-V blob serves every variant, specialised when its
-// pipeline is built. D3D12 compiles each non-default override set from source
-// at run time (eacp's GPU README, "Overrides").
+// blender-support-render-shaders, not the library. Each class is compiled at
+// its defaults; its feature flags are override constants, so one Metal or
+// SPIR-V blob serves every variant, specialised when its pipeline is built.
+// D3D12 has no specialisation, so the variants the renderer draws with are
+// listed (PrecompiledVariants.h) and each gets blobs of its own.
 EACP_SHADER_SET()
 {
     using namespace BlenderSupport::Render;
 
-    visit<PbrShader, ShadowCasterShader, TonemapShader, SkyShader>();
+    visitWithOverrides<PbrShader>(overridesOf(precompiledPbrVariants()));
+    visitWithOverrides<ShadowCasterShader>(
+        overridesOf(precompiledShadowCasterVariants()));
+    visit<TonemapShader, SkyShader>();
     visit<EquirectToCubeShader, PrefilterShader, BrdfLutShader>();
     visit<OverlayShader>();
     visit<SceneColourBaseKernel, SceneColourReduceKernel>();

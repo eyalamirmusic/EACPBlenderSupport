@@ -4,6 +4,7 @@
 #include <BlenderSupportRender/PbrBinding.h>
 #include <BlenderSupportRender/Shaders/OverlayShader.h>
 #include <BlenderSupportRender/Shaders/PbrShader.h>
+#include <BlenderSupportRender/Shaders/PrecompiledVariants.h>
 #include <BlenderSupportRender/Shaders/ShadowCasterShader.h>
 #include <BlenderSupportRender/Shaders/TonemapShader.h>
 #include <BlenderSupportRender/Transmission/SceneColourKernels.h>
@@ -139,5 +140,49 @@ auto tCasterVariants =
     auto prepared = prepareShader<ShadowCasterShader>(everyCasterFeature());
     check(prepared.precompiled);
     check(prepared.valid);
+};
+
+template <typename Shader, typename Features>
+int countPrecompiledVariants(const eacp::Vector<Features>& variants)
+{
+    auto precompiled = 0;
+
+    for (const auto& features: variants)
+    {
+        auto shader = Shader {};
+        auto descriptor = RenderPipelineDescriptor {};
+        descriptor.colorFormat = PixelFormat::RGBA16Float;
+        descriptor.depth = true;
+        shader.prepare(descriptor, features.overrides());
+
+        if (shader.pipeline().isValid()
+            && shader.isPrecompiled(features.overrides()))
+            ++precompiled;
+    }
+
+    return precompiled;
+}
+
+auto tListedVariants =
+    test("PrecompiledShaders/everyListedVariantLoadsWithoutCompiling") = []
+{
+    const auto pbr = precompiledPbrVariants();
+    const auto casters = precompiledShadowCasterVariants();
+
+    check(countPrecompiledVariants<PbrShader>(pbr) == pbr.size());
+    check(countPrecompiledVariants<ShadowCasterShader>(casters) == casters.size());
+};
+
+auto tListedOnce = test("PrecompiledShaders/eachVariantIsListedOnce") = []
+{
+    const auto pbr = precompiledPbrVariants();
+
+    for (int index = 0; index < pbr.size(); ++index)
+    {
+        check(pbr[index] != PbrFeatures {}, "the defaults are always compiled");
+
+        for (int other = index + 1; other < pbr.size(); ++other)
+            check(pbr[index] != pbr[other]);
+    }
 };
 } // namespace

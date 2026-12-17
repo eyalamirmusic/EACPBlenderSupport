@@ -148,28 +148,6 @@ Vec3 scaledCoefficient(const IrradianceSH& sh, int index, float intensity)
 }
 } // namespace
 
-GPU::OverrideValues PbrFeatures::overrides() const
-{
-    auto values = GPU::OverrideValues {};
-    values.set("hasBaseColourTexture", baseColourTexture);
-    values.set("hasMetallicRoughnessTexture", metallicRoughnessTexture);
-    values.set("hasNormalTexture", normalTexture);
-    values.set("hasOcclusionTexture", occlusionTexture);
-    values.set("hasEmissiveTexture", emissiveTexture);
-    values.set("unlit", unlit);
-    values.set("hasSpecularEnvironment", specularEnvironment);
-    values.set("encodeForDisplay", encodeForDisplay);
-    values.set("hasSkinning", skinning);
-    values.set("hasMorphTargets", morphTargets);
-    values.set("hasShadows", shadows);
-    values.set("hasInstances", instances);
-    values.set("hasSpecularExtension", specularExtension);
-    values.set("hasClearcoat", clearcoat);
-    values.set("hasTransmission", transmission);
-    values.set("hasVolume", volume);
-    return values;
-}
-
 bool needsDisplayEncode(GPU::PixelFormat colorFormat)
 {
     return colorFormat == GPU::PixelFormat::BGRA8Unorm

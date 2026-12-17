@@ -168,13 +168,7 @@ ShadowCasterShader& ShadowRenderer::casterFor(const CasterKey& key)
     desc.depthWrite = true;
     desc.depthBias = {.constant = key.biasConstant, .slopeScale = key.biasSlope};
 
-    auto overrides = GPU::OverrideValues {};
-    overrides.set("hasBaseColourTexture", key.baseColourTexture);
-    overrides.set("hasSkinning", key.skinning);
-    overrides.set("hasMorphTargets", key.morphTargets);
-    overrides.set("alphaMasked", key.alphaMasked);
-    overrides.set("hasInstances", key.instanced);
-    shader->prepare(desc, overrides);
+    shader->prepare(desc, key.features.overrides());
 
     auto* pointer = shader.get();
     casterShaders.add(CasterEntry {key, std::move(shader)});
@@ -247,11 +241,12 @@ void ShadowRenderer::drawCasters(GPU::Frame& frame,
         auto key = CasterKey {};
         key.topology = primitive.topology;
         key.colorFormat = GPU::pixelFormatFor(colourFormat);
-        key.baseColourTexture = masked && hasTexture(model, material.baseColour);
-        key.alphaMasked = masked;
-        key.skinning = caster.jointPalette.has_value();
-        key.morphTargets = hasMorphs;
-        key.instanced = caster.instances != nullptr;
+        key.features.baseColourTexture =
+            masked && hasTexture(model, material.baseColour);
+        key.features.alphaMasked = masked;
+        key.features.skinning = caster.jointPalette.has_value();
+        key.features.morphTargets = hasMorphs;
+        key.features.instances = caster.instances != nullptr;
         key.biasConstant = settings.depthBiasConstant;
         key.biasSlope = settings.depthBiasSlope;
 
