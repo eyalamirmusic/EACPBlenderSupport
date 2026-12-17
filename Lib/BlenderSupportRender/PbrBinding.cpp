@@ -1,6 +1,7 @@
 #include "PbrBinding.h"
 
 #include "Shaders/PbrShader.h"
+#include "Transmission/SceneColour.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -258,6 +259,24 @@ void bindLights(PbrShader& shader, const GpuModel& model)
 {
     shader.lights = *model.lightBuffer;
     shader.lightCount = static_cast<std::uint32_t>(model.lights.size());
+}
+
+void bindSceneColour(PbrShader& shader,
+                     const GpuModel& model,
+                     const SceneColourPyramid* scene)
+{
+    const auto* pyramid = scene != nullptr ? scene->buffer() : nullptr;
+
+    if (pyramid == nullptr)
+    {
+        shader.sceneColour = *model.fallbackStorageBuffer;
+        shader.sceneColourInfo = Vec4 {};
+        return;
+    }
+
+    shader.sceneColour = *pyramid;
+    shader.sceneColourInfo = Vec4 {
+        1.f, static_cast<float>(scene->levelCount()), scene->baseWidthLog2(), 0.f};
 }
 
 void bindJointMatrices(PbrShader& shader, const GPU::BufferRange& palette)

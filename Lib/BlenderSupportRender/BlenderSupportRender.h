@@ -14,3 +14,4 @@
 #include "Shadows/ShadowSettings.h"
 #include "SkeletonOverlay.h"
 #include "Tonemap.h"
+#include "Transmission/SceneColour.h"

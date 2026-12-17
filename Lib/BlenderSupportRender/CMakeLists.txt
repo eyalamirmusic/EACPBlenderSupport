@@ -12,7 +12,8 @@ target_sources(blender-support-render PRIVATE
         Renderer.cpp
         Shadows/ShadowRenderer.cpp
         SkeletonOverlay.cpp
-        Tonemap.cpp)
+        Tonemap.cpp
+        Transmission/SceneColour.cpp)
 
 target_include_directories(blender-support-render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 

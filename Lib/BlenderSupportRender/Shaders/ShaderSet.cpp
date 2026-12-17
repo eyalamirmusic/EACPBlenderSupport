@@ -1,5 +1,6 @@
 #include "../Environment/IblShaders.h"
 #include "../Environment/SkyShader.h"
+#include "../Transmission/SceneColourKernels.h"
 #include "OverlayShader.h"
 #include "PbrShader.h"
 #include "ShadowCasterShader.h"
@@ -20,4 +21,5 @@ EACP_SHADER_SET()
     visit<PbrShader, ShadowCasterShader, TonemapShader, SkyShader>();
     visit<EquirectToCubeShader, PrefilterShader, BrdfLutShader>();
     visit<OverlayShader>();
+    visit<SceneColourBaseKernel, SceneColourReduceKernel>();
 }

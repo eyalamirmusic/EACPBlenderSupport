@@ -1,0 +1,287 @@
+#include "GoldenImages.h"
+
+#include <BlenderSupport/BlenderSupport.h>
+#include <BlenderSupportRender/BlenderSupportRender.h>
+
+#include <NanoTest/NanoTest.h>
+#include <eacp/GPU/GPU.h>
+
+#include <algorithm>
+#include <cmath>
+#include <string_view>
+
+using namespace nano;
+using namespace BlenderSupport;
+using namespace BlenderSupport::Render;
+using eacp::GPU::Device;
+using eacp::GPU::Frame;
+using eacp::GPU::GPUView;
+using eacp::Graphics::Color;
+using eacp::Graphics::Image;
+
+auto tLayoutLevels = test("SceneColourLayout/levelsHalveDownToOneTexel") = []
+{
+    auto layout = SceneColourLayout::forTarget(320, 240);
+    check(layout.factor == 1, "a small target is copied at full size");
+    check(layout.levels.size() == 10, "320 to 1 wide, 240 to 1 high");
+    check(layout.levels[0] == SceneColourLevel {20, 320, 240},
+          "after a two-record table entry per level");
+    check(layout.levels[1] == SceneColourLevel {20 + 320 * 240, 160, 120});
+    check(layout.levels.back().width == 1 && layout.levels.back().height == 1);
+
+    auto last = layout.levels.back();
+    check(layout.recordCount == last.firstRecord + 1);
+    check(layout.bytes() == layout.recordCount * SceneColourLayout::recordBytes);
+
+    auto table = layout.table();
+    check(table.size() == layout.levels.size() * 4);
+    check(table[4] == static_cast<float>(layout.levels[1].firstRecord));
+    check(table[5] == 160.f && table[6] == 120.f);
+};
+
+auto tLayoutOdd = test("SceneColourLayout/oddSidesRoundUp") = []
+{
+    auto layout = SceneColourLayout::forTarget(5, 3);
+    auto sizes = Vector<SceneColourLevel> {};
+
+    for (const auto& level: layout.levels)
+        sizes.add({0, level.width, level.height});
+
+    check(sizes
+          == Vector<SceneColourLevel> {{0, 5, 3}, {0, 3, 2}, {0, 2, 1}, {0, 1, 1}});
+};
+
+auto tLayoutLarge = test("SceneColourLayout/largeTargetsScaleDown") = []
+{
+    auto fullHd = SceneColourLayout::forTarget(1920, 1080);
+    check(fullHd.factor == 2);
+    check(fullHd.levels[0].width == 960 && fullHd.levels[0].height == 540);
+
+    auto ultraHd = SceneColourLayout::forTarget(3840, 2160);
+    check(ultraHd.factor == 4);
+    check(ultraHd.levels[0].width == 960);
+
+    auto huge = SceneColourLayout::forTarget(8192, 4096);
+    check(huge.factor == 4, "the factor stops at 4");
+    check(huge.levels[0].width == 2048);
+
+    check(SceneColourLayout::forTarget(0, 10).empty());
+};
+
+namespace
+{
+struct GlassView final : GPUView
+{
+    explicit GlassView(const Model& model)
+        : gpuModel(GpuModel::upload(model))
+    {
+        setSampleCount(1);
+        options.sampleCount = 1;
+        camera.frame(gpuModel.bounds);
+        camera.yaw = 0.f;
+        camera.pitch = 0.f;
+        renderer.setEnvironment(EnvironmentLighting::neutral());
+    }
+
+    void render(Frame& frame) override
+    {
+        renderer.render(frame, gpuModel, camera, options);
+    }
+
+    GpuModel gpuModel;
+    OrbitCamera camera;
+    RenderOptions options;
+    Renderer renderer;
+};
+
+struct Rendered
+{
+    Image image;
+    SceneDraws draws;
+};
+
+int addSphere(Model& model, float radius, const Material& material, const TRS& at)
+{
+    model.materials.add(material);
+    auto primitive = makeUvSphere(
+        {.radius = radius, .materialIndex = model.materials.size() - 1});
+
+    auto mesh = Mesh {};
+    mesh.bounds = primitive.bounds;
+    mesh.primitives.add(primitive);
+    model.meshes.add(mesh);
+
+    auto node = Node {};
+    node.meshIndex = model.meshes.size() - 1;
+    node.local = at;
+    model.nodes.add(node);
+
+    if (model.scenes.empty())
+    {
+        model.scenes.add(Scene {});
+        model.defaultScene = 0;
+    }
+
+    model.scenes[0].roots.add(model.nodes.size() - 1);
+    return model.nodes.size() - 1;
+}
+
+Bounds boxBounds(const Vec3& minimum, const Vec3& maximum)
+{
+    auto bounds = Bounds {};
+    bounds.minimum = minimum;
+    bounds.maximum = maximum;
+    return bounds;
+}
+
+TRS placedAt(const Vec3& translation, float scale = 1.f)
+{
+    auto trs = TRS {};
+    trs.translation = translation;
+    trs.scale = {scale, scale, scale};
+    return trs;
+}
+
+Material glass(float roughness)
+{
+    auto material = Material {};
+    material.metallicFactor = 0.f;
+    material.roughnessFactor = roughness;
+    material.transmission = TransmissionLayer {.factor = 1.f};
+    return material;
+}
+
+Material glowingRed()
+{
+    auto material = Material {};
+    material.baseColourFactor = {0.f, 0.f, 0.f, 1.f};
+    material.emissiveFactor = {1.f, 0.f, 0.f};
+    return material;
+}
+
+// A glass sphere at the origin, and optionally a small red light-emitting
+// sphere behind it on the camera's axis.
+Model glassScene(float roughness, bool redBehind)
+{
+    auto model = Model {};
+    addSphere(model, 1.f, glass(roughness), placedAt({}));
+
+    if (redBehind)
+        addSphere(model, 0.35f, glowingRed(), placedAt({0.f, 0.f, -2.f}));
+
+    model.bounds = boxBounds({-1.f, -1.f, -2.35f}, {1.f, 1.f, 1.f});
+    return model;
+}
+
+Rendered renderGlass(const Model& model, std::string_view name)
+{
+    auto view = GlassView {model};
+    view.setBounds({0.f, 0.f, 128.f, 128.f});
+    auto image = view.renderToImage(1.f);
+
+    if (image.isValid())
+        GoldenImages::saveRender(image, name);
+
+    return {image, view.renderer.lastSceneDraws()};
+}
+
+Color centreMean(const Image& image, int radius = 3)
+{
+    auto sum = Color {0.f, 0.f, 0.f, 1.f};
+    auto count = 0;
+    auto cx = image.width() / 2;
+    auto cy = image.height() / 2;
+
+    for (int y = cy - radius; y < cy + radius; ++y)
+        for (int x = cx - radius; x < cx + radius; ++x)
+        {
+            auto pixel = image.at(x, y);
+            sum = {sum.r + pixel.r, sum.g + pixel.g, sum.b + pixel.b, 1.f};
+            ++count;
+        }
+
+    auto scale = 1.f / static_cast<float>(std::max(count, 1));
+    return {sum.r * scale, sum.g * scale, sum.b * scale, 1.f};
+}
+
+float redness(const Color& colour)
+{
+    return colour.r - std::max(colour.g, colour.b);
+}
+
+bool hasDevice()
+{
+    return Device::shared().isValid();
+}
+} // namespace
+
+auto tBehindGlass = test("Transmission/objectBehindGlassShowsThrough") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto withRed = renderGlass(glassScene(0.f, true), "GlassRedBehind");
+    auto empty = renderGlass(glassScene(0.f, false), "GlassAlone");
+    check(withRed.image.isValid() && empty.image.isValid());
+
+    check(redness(centreMean(withRed.image)) > 0.2f,
+          "the red sphere is seen through the glass");
+    check(std::abs(redness(centreMean(empty.image))) < 0.05f,
+          "the glass alone passes the grey studio");
+};
+
+auto tCopyOnlyWhenNeeded =
+    test("Transmission/sceneCopiedOnlyForTransmissiveDraws") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto withGlass = renderGlass(glassScene(0.f, true), "GlassRedBehind");
+    check(withGlass.draws.sceneColourCopied);
+    check(withGlass.draws.transmissiveDraws == 1);
+    check(withGlass.draws.draws == 2, "both spheres drawn across the two passes");
+
+    auto opaqueModel = Model {};
+    addSphere(opaqueModel, 1.f, glowingRed(), placedAt({}));
+    opaqueModel.bounds = boxBounds({-1.f, -1.f, -1.f}, {1.f, 1.f, 1.f});
+
+    auto opaque = renderGlass(opaqueModel, "OpaqueRedOnly");
+    check(!opaque.draws.sceneColourCopied);
+    check(opaque.draws.transmissiveDraws == 0);
+    check(opaque.draws.draws == 1);
+};
+
+auto tRoughBlurs = test("Transmission/roughGlassBlursWhatIsBehind") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto smooth = redness(
+        centreMean(renderGlass(glassScene(0.f, true), "GlassRedBehind").image));
+    auto rough = redness(
+        centreMean(renderGlass(glassScene(1.f, true), "RoughGlassRedBehind").image));
+    check(rough < smooth * 0.5f, "rough glass spreads the small red sphere out");
+};
+
+auto tVolumeScale = test("Transmission/thicknessFollowsNodeScale") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto tintedGlass = [](float scale, std::string_view name)
+    {
+        auto material = glass(0.f);
+        material.volume = VolumeLayer {.thicknessFactor = 0.5f,
+                                       .attenuationDistance = 1.f,
+                                       .attenuationColour = {1.f, 0.3f, 0.3f}};
+        auto model = Model {};
+        addSphere(model, 1.f, material, placedAt({}, scale));
+        model.bounds = boxBounds({-scale, -scale, -scale}, {scale, scale, scale});
+        return redness(centreMean(renderGlass(model, name).image));
+    };
+
+    auto small = tintedGlass(1.f, "RedVolumeScale1");
+    auto large = tintedGlass(3.f, "RedVolumeScale3");
+    check(large > small + 0.05f,
+          "a node three times larger is three times as thick");
+};

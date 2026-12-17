@@ -38,8 +38,8 @@ parent directory for path-based imports. Embedded data URIs also work.
 | `KHR_materials_ior` | Full |
 | `KHR_materials_specular` | Factors and textures |
 | `KHR_materials_clearcoat` | Factors, and the coat, roughness and normal textures |
-| `KHR_materials_transmission` | Approximated, see below |
-| `KHR_materials_volume` | Approximated, see below |
+| `KHR_materials_transmission` | Refracts the scene behind the surface; see the limits below |
+| `KHR_materials_volume` | Thickness, attenuation colour and distance; see the limits below |
 | `KHR_lights_punctual` | Point, spot and directional lights, with shadows |
 | `KHR_texture_transform` | Per texture slot |
 | `KHR_mesh_quantization` | 8 and 16-bit positions, texture coordinates, normals and tangents, morph targets included |
@@ -54,12 +54,14 @@ required extension" error. Any other extension a file only uses loads with an
 
 ### Material extension limitations
 
-- **Transmission** samples the prefiltered environment rather than a copy of
-  the scene behind the surface. Glass shows the environment through it but
-  not the objects behind it, and punctual lights in front of it transmit
-  nothing, unlike glTF-Sample-Viewer.
-- **Volume** attenuates over the thickness factor and texture in the mesh's
-  own units: the node's scale is not applied to the thickness.
+- **Transmission** refracts a blurred copy of the opaque scene drawn behind
+  the surface, as glTF-Sample-Viewer does, so glass shows the objects and the
+  sky behind it, rougher glass more blurred. Punctual lights in front of it
+  still transmit nothing, unlike glTF-Sample-Viewer. When the scene is drawn
+  into a caller's own render pass (`Renderer::drawScene`) there is no copy,
+  and glass shows only the environment.
+- **Volume** attenuates over the thickness factor and texture, scaled by the
+  node's scale, but not by the scale of `EXT_mesh_gpu_instancing` instances.
 - **Extension textures** (specular, clearcoat, transmission and thickness maps)
   share one texture array per material. Each map is resampled to the size of
   the largest, at most 2048 on a side, and sampled with linear filtering and
