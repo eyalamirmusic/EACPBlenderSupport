@@ -35,7 +35,9 @@ target_sources(blender-support PRIVATE
         Files/AssetFiles.cpp
         Files/AssetProvenance.cpp
         Files/BundledAssets.cpp
+        Geometry/MeshProcessing.cpp
         Import/GltfAnimations.cpp
+        Import/GltfDequantizingNodes.cpp
         Import/GltfImporter.cpp
         Import/GltfLevelsOfDetail.cpp
         Import/GltfMaterials.cpp

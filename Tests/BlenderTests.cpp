@@ -1,3 +1,5 @@
+#include "DrawnCorners.h"
+
 #include <BlenderSupport/BlenderSupport.h>
 
 #include <NanoTest/NanoTest.h>
@@ -82,6 +84,39 @@ auto tCommand = test("BlendImport/commandExportsHeadlesslyWithTheScript") = []
 
     auto selected = blendExportCommand("b", "s.blend", "x.py", "o.glb", true);
     check(selected.arguments.back() == "--selected-only");
+};
+
+auto tCompactArguments = test("BlendImport/compactSettingsBecomeScriptOptions") = []
+{
+    check(exportScriptArguments({}).empty(), "the defaults are the full export");
+
+    auto settings = BlendExportSettings {};
+    settings.tangents = false;
+    settings.textureCoordinates = false;
+    settings.vertexColours = false;
+    settings.quantize = true;
+    settings.positionBits = 14;
+    settings.meshopt = true;
+
+    auto expected = Vector<std::string> {"--no-tangents",
+                                         "--no-uvs",
+                                         "--no-vertex-colours",
+                                         "--quantize",
+                                         "--position-bits",
+                                         "14",
+                                         "--meshopt"};
+    check(exportScriptArguments(settings) == expected);
+
+    auto command =
+        blendExportCommand("b", "s.blend", "x.py", "o.glb", false, settings);
+    check(command.arguments.size() == 9 + expected.size());
+    check(command.arguments[8] == "o.glb"
+          && command.arguments.back() == "--meshopt");
+
+    auto script = exportScriptSource();
+    for (const auto& option: expected)
+        if (option.starts_with("--"))
+            check(contains(script, "\"" + option + "\""), option);
 };
 
 auto tScript = test("BlendImport/exportScriptIsThePinnedRepositoryScript") = []
@@ -289,6 +324,45 @@ auto tRealBlendImport = test("RealBlender/importsTheTwoBoneRigBlend") = []
         stopwatch.elapsedMilliseconds()));
 
     checkIsTwoBoneRig(result);
+};
+
+auto tRealBlendCompact =
+    test("RealBlender/compactExportMatchesTheCommittedFullExport") = []
+{
+    if (!realBlender("RealBlender/compactExportMatchesTheCommittedFullExport"))
+        return;
+
+    auto options = BlendImportOptions {};
+    options.exportSettings.quantize = true;
+    options.exportSettings.meshopt = true;
+    auto compact = importBlend(ownAsset("src/ShadingSampler.blend"), options);
+    auto full = importGltf(ownAsset("ShadingSampler.glb"));
+    check(compact.model.has_value(), compact.error);
+    check(full.model.has_value(), full.error);
+    if (!compact.model || !full.model)
+        return;
+
+    auto tolerances = DrawnCorners::Tolerances {};
+    tolerances.position = DrawnCorners::largestExtent(*full.model) / 8191.f;
+    tolerances.normalCosine = 0.998f;
+    tolerances.textureCoordinate = 2.f / 65535.f;
+    DrawnCorners::checkSameCorners(*full.model, *compact.model, tolerances);
+
+    options.exportSettings = {};
+    options.meshes.normals = NormalShading::Flat;
+    auto flat = importBlend(ownAsset("src/ShadingSampler.blend"), options);
+    check(flat.model.has_value(), flat.error);
+    if (flat.model)
+        for (const auto& mesh: flat.model->meshes)
+            for (const auto& primitive: mesh.primitives)
+                for (int corner = 0; corner + 2 < primitive.indices.size();
+                     corner += 3)
+                {
+                    const auto& a = primitive.vertices[primitive.indices[corner]];
+                    const auto& b =
+                        primitive.vertices[primitive.indices[corner + 1]];
+                    check(a.normal == b.normal, mesh.name + " is flat");
+                }
 };
 
 auto tRealBlendLive = test("RealBlender/liveModelReexportsASavedBlend") = []

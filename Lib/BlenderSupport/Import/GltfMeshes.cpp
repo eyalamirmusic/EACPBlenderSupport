@@ -1,3 +1,4 @@
+#include "../Geometry/CornerAttributes.h"
 #include "AccessorReading.h"
 #include "Tangents.h"
 
@@ -252,47 +253,6 @@ bool readIndices(const cgltf_primitive& source, Primitive& p)
     }
 }
 
-// Split only where a second corner needs a different normal or tangent.
-// Each morph stream must follow the same remap as the base vertex stream.
-template <typename V>
-void assignCorners(Primitive& p, V Vertex::* field, const Vector<V>& values)
-{
-    auto used = Vector<std::uint8_t> {};
-    used.resize(p.vertices.size(), 0);
-    for (int i = 0; i < p.indices.size(); ++i)
-    {
-        auto& index = p.indices[i];
-        if (used[index] && p.vertices[index].*field != values[i])
-        {
-            p.vertices.add(p.vertices[index]);
-            for (auto& target: p.morphTargets)
-                for (auto* stream:
-                     {&target.positions, &target.normals, &target.tangents})
-                    if (stream->size())
-                        stream->add((*stream)[index]);
-            index = p.vertices.size() - 1;
-        }
-        else
-            used[index] = 1;
-        p.vertices[index].*field = values[i];
-    }
-}
-
-void flatNormals(Primitive& p)
-{
-    auto corners = Vector<Vec3> {};
-    corners.reserve(p.indices.size());
-    for (int i = 0; i < p.indices.size(); i += 3)
-    {
-        auto a = p.vertices[p.indices[i]].position;
-        auto b = p.vertices[p.indices[i + 1]].position;
-        auto c = p.vertices[p.indices[i + 2]].position;
-        auto n = normalize(cross(b - a, c - a));
-        corners.add({n, n, n});
-    }
-    assignCorners(p, &Vertex::normal, corners);
-}
-
 std::string readPrimitive(const cgltf_data& data,
                           const cgltf_primitive& source,
                           Primitive& p,
@@ -316,7 +276,7 @@ std::string readPrimitive(const cgltf_data& data,
     auto missingNormals =
         !cgltf_find_accessor(&source, cgltf_attribute_type_normal, 0);
     if (missingNormals)
-        flatNormals(p);
+        assignFlatNormals(p);
     if (p.materialIndex < 0
         || (!missingNormals
             && cgltf_find_accessor(&source, cgltf_attribute_type_tangent, 0)))

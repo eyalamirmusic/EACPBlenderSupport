@@ -39,6 +39,7 @@ nano_add_executable(BlenderSupportTests
             Bounds.cpp
             BuildExportTests.cpp
             BundledAssetsTests.cpp
+            CompactExportTests.cpp
             EnvironmentTests.cpp
             ExtensionTests.cpp
             GameMetadataTests.cpp
@@ -51,6 +52,7 @@ nano_add_executable(BlenderSupportTests
             LiveModelTests.cpp
             MaterialExtensionTests.cpp
             MeshExtractionTests.cpp
+            MeshProcessingTests.cpp
             ModelFormatTests.cpp
             ObjImporterTests.cpp
             OwnAssets.cpp
