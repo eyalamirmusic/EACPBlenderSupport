@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string_view>
 
 using namespace nano;
@@ -185,6 +186,43 @@ Rendered renderGlass(const Model& model, std::string_view name)
     return {image, view.renderer.lastSceneDraws()};
 }
 
+// The glass lit by one light only: no image-based light, clamped tone. With
+// framing, the camera shows only that part of the model.
+Rendered renderLitGlass(const Model& model,
+                        const PunctualLight& light,
+                        std::string_view name,
+                        bool shadows = false,
+                        std::optional<Bounds> framing = {})
+{
+    auto view = GlassView {model};
+    auto lights = Vector<PunctualLight> {light};
+    view.gpuModel.lights = lights;
+    view.gpuModel.lightBuffer = makeLightBuffer(Device::shared(), lights);
+    view.options.environmentIntensity = 0.f;
+    view.options.tonemapper = Tonemapper::Clamp;
+    view.options.shadows.enabled = shadows;
+
+    if (framing)
+        view.camera.frame(*framing);
+
+    view.setBounds({0.f, 0.f, 128.f, 128.f});
+    auto image = view.renderToImage(1.f);
+
+    if (image.isValid())
+        GoldenImages::saveRender(image, name);
+
+    return {image, view.renderer.lastSceneDraws()};
+}
+
+PunctualLight lightFromCamera(float intensity)
+{
+    auto light = PunctualLight {};
+    light.type = LightType::Directional;
+    light.direction = {0.f, 0.f, -1.f};
+    light.intensity = intensity;
+    return light;
+}
+
 Color centreMean(const Image& image, int radius = 3)
 {
     auto sum = Color {0.f, 0.f, 0.f, 1.f};
@@ -284,4 +322,131 @@ auto tVolumeScale = test("Transmission/thicknessFollowsNodeScale") = []
     auto large = tintedGlass(3.f, "RedVolumeScale3");
     check(large > small + 0.05f,
           "a node three times larger is three times as thick");
+};
+
+auto tInstanceScale = test("Transmission/thicknessFollowsInstanceScale") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto tintedGlass =
+        [](float nodeScale, float instanceScale, std::string_view name)
+    {
+        auto material = glass(0.f);
+        material.volume = VolumeLayer {.thicknessFactor = 0.5f,
+                                       .attenuationDistance = 1.f,
+                                       .attenuationColour = {1.f, 0.3f, 0.3f}};
+        auto model = Model {};
+        auto node = addSphere(model, 1.f, material, placedAt({}, nodeScale));
+
+        if (instanceScale != 1.f)
+            model.nodes[node].instances.add(placedAt({}, instanceScale));
+
+        auto extent = nodeScale * instanceScale;
+        model.bounds =
+            boxBounds({-extent, -extent, -extent}, {extent, extent, extent});
+        return redness(centreMean(renderGlass(model, name).image));
+    };
+
+    auto plain = tintedGlass(1.f, 1.f, "RedVolumeScale1");
+    auto byNode = tintedGlass(3.f, 1.f, "RedVolumeScale3");
+    auto byInstance = tintedGlass(1.f, 3.f, "RedVolumeInstanceScale3");
+    auto byBoth = tintedGlass(1.5f, 2.f, "RedVolumeNodeAndInstanceScale");
+
+    check(byInstance > plain + 0.05f, "a three times larger instance is thicker");
+    check(std::abs(byInstance - byNode) < 0.02f,
+          "an instance's scale thickens it as the node's scale does");
+    check(std::abs(byBoth - byNode) < 0.02f, "the two scales multiply");
+};
+
+auto tLightInFront = test("Transmission/lightInFrontShinesThroughRoughGlass") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto model = glassScene(1.f, false);
+    auto dark = renderLitGlass(model, lightFromCamera(0.f), "RoughGlassUnlit");
+    auto lit = renderLitGlass(model, lightFromCamera(8.f), "RoughGlassLitFromFront");
+    check(dark.image.isValid() && lit.image.isValid());
+
+    auto brightness = [](const Color& colour)
+    { return (colour.r + colour.g + colour.b) / 3.f; };
+    auto gain =
+        brightness(centreMean(lit.image)) - brightness(centreMean(dark.image));
+    check(gain > 0.3f,
+          "the light behind the camera passes into the rough glass, which glows");
+};
+
+auto tLightBehind = test("Transmission/lightBehindShinesThroughSmoothGlass") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto behind = lightFromCamera(4.f);
+    behind.direction = {0.f, 0.f, 1.f};
+    auto model = glassScene(0.f, false);
+    auto dark = renderLitGlass(model, lightFromCamera(0.f), "GlassUnlit");
+    auto lit = renderLitGlass(model, behind, "GlassLitFromBehind");
+    check(dark.image.isValid() && lit.image.isValid());
+
+    auto peak = 0.f;
+
+    for (int y = 0; y < lit.image.height(); ++y)
+        for (int x = 0; x < lit.image.width(); ++x)
+            peak = std::max(peak, lit.image.at(x, y).r - dark.image.at(x, y).r);
+
+    check(peak > 0.5f, "the light facing the camera shines through the glass");
+};
+
+auto tFrontLightShadowed =
+    test("Transmission/occluderShadowsTheLightThroughGlass") = []
+{
+    if (!hasDevice())
+        return;
+
+    // A sun straight above rough glass, with or without an opaque ball
+    // above it, out of the camera's view, in its way.
+    auto sceneWith = [](bool occluded)
+    {
+        auto model = Model {};
+        addSphere(model, 1.f, glass(1.f), placedAt({}));
+
+        if (occluded)
+            addSphere(model, 1.5f, Material {}, placedAt({0.f, 4.f, 0.f}));
+
+        model.bounds = boxBounds({-1.5f, -1.f, -1.5f}, {1.5f, 5.5f, 1.5f});
+        return model;
+    };
+
+    auto sun = lightFromCamera(8.f);
+    sun.direction = {0.f, -1.f, 0.f};
+    auto glassOnly = boxBounds({-1.f, -1.f, -1.f}, {1.f, 1.f, 1.f});
+
+    auto open =
+        renderLitGlass(sceneWith(false), sun, "GlassUnderSun", true, glassOnly);
+    auto shaded = renderLitGlass(
+        sceneWith(true), sun, "GlassUnderOccludedSun", true, glassOnly);
+    check(open.image.isValid() && shaded.image.isValid());
+
+    auto upperMean = [](const Image& image)
+    {
+        auto sum = 0.f;
+        auto count = 0;
+        auto cx = image.width() / 2;
+        auto cy = image.height() / 2;
+
+        for (int y = cy - 26; y < cy - 10; ++y)
+            for (int x = cx - 8; x < cx + 8; ++x)
+            {
+                auto pixel = image.at(x, y);
+                sum += (pixel.r + pixel.g + pixel.b) / 3.f;
+                ++count;
+            }
+
+        return sum / static_cast<float>(std::max(count, 1));
+    };
+
+    check(upperMean(open.image) > 0.4f, "the sun shines through the glass top");
+    check(upperMean(shaded.image) < upperMean(open.image) - 0.25f,
+          "the ball's shadow stops the sun passing through the glass");
 };
