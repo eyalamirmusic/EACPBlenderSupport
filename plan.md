@@ -920,13 +920,20 @@ on studio. eacp develop 04e703b.
   `phase6-litroom` and `web-checks`; their worktrees are removed. Later the
   same day: `phase8-materials-polish`, `phase8-transmission` and
   `phase8-d3d12-variants`; their worktrees and the `~/Code/BlenderD3D12Workspace`
-  workspace are removed too.
+  workspace are removed too. Then `phase8-transmission-lights` and
+  `web-visual-checks`, worktrees removed; merged main passes ctest 51/52
+  (`Viewer.liveLinkBlender` skipped), the render suite 113/113 and every
+  app's `--check` (the Viewer on 33 models) on studio (Metal), linux (Vulkan)
+  and win-desktop (D3D12, `EACP_SHADER_WARNINGS_AS_ERRORS=1`, only the
+  `PrecompiledShaders` group's 5 "no shader set lists" lines), and the web
+  ctest 77/77 on studio.
 - The web lane is green on main: eacp's WebGPU sampler fix
   ([eacp#518](https://github.com/eyalamirmusic/eacp/pull/518)) is merged into
-  develop, and the web ctest passes 64/64 on studio, shadows, instancing, the
-  material extensions and `MaterialShowcaseExtensionsHeadless` included.
-- Browser goldens (branch `web-visual-checks`, merged into main): `GoldenPage`, the 13 `WebGolden.*`
-  entries and `Tools/web/golden_browsers.mjs`; the golden tests now render
+  develop, and the web ctest passes 77/77 on studio, shadows, instancing, the
+  material extensions, `MaterialShowcaseExtensionsHeadless` and the 13
+  `WebGolden.*` entries included.
+- Browser goldens (branch `web-visual-checks`, merged into main): `GoldenPage`,
+  the 13 `WebGolden.*` entries and `Tools/web/golden_browsers.mjs`; the golden tests now render
   from `Tests/GoldenScenes`, which reproduces every golden exactly on studio
   (Metal), linux (Vulkan) and win-desktop (D3D12, max 1); the web's
   environment mips are box-filtered on the GPU (`CubeDownsampleShader`), so
