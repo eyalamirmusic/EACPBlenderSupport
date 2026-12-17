@@ -3,10 +3,18 @@
 Models made in [Blender](https://www.blender.org), rendered with
 [eacp](https://github.com/eyalamirmusic/eacp).
 
-Load glTF 2.0 scenes from Blender into CPU memory without a GPU. The importer
-reads meshes, PBR materials, textures, nodes, cameras, punctual lights, skin
-bindings and morph targets. Animation clips and rendering are planned. The
-`Viewer` demo still draws a triangle.
+Two static libraries and four demo apps:
+
+- `blender-support` (`<BlenderSupport/BlenderSupport.h>`) loads glTF 2.0
+  (`.gltf`, `.glb`), OBJ and, through a headless Blender, `.blend` scenes into
+  CPU memory without a GPU. It reads meshes, PBR materials and their
+  extensions, textures, nodes, cameras, punctual lights, skins, morph targets
+  and animation clips, and plays the clips back.
+- `blender-support-render` (`<BlenderSupportRender/BlenderSupportRender.h>`)
+  draws a loaded model with eacp's GPU layer on Metal, Vulkan, D3D12 and
+  WebGPU: metallic-roughness PBR with image-based lighting from an `.hdr`,
+  punctual lights with shadow maps, GPU skinning and morphs, instancing,
+  alpha mask and blend, and a tonemapping pass.
 
 ```cpp
 #include <BlenderSupport/BlenderSupport.h>
@@ -19,6 +27,78 @@ On success, `result.model` contains the scene and any warnings. On failure,
 an optional directory for external resources. Relative URIs must resolve
 within that directory (the working directory by default) or within the file's
 parent directory for path-based imports. Embedded data URIs also work.
+`importModel` picks the importer from the file's extension.
+
+## glTF extensions
+
+| Extension | Support |
+| --- | --- |
+| `KHR_materials_emissive_strength` | Full |
+| `KHR_materials_unlit` | Full |
+| `KHR_materials_ior` | Full |
+| `KHR_materials_specular` | Factors and textures |
+| `KHR_materials_clearcoat` | Factors, and the coat, roughness and normal textures |
+| `KHR_materials_transmission` | Approximated, see below |
+| `KHR_materials_volume` | Approximated, see below |
+| `KHR_lights_punctual` | Point, spot and directional lights, with shadows |
+| `KHR_texture_transform` | Per texture slot |
+| `KHR_mesh_quantization` | 8 and 16-bit positions, texture coordinates, normals and tangents, morph targets included |
+| `EXT_meshopt_compression`, `KHR_meshopt_compression` | Decoded at import; the `fallback` buffer is never loaded |
+| `EXT_mesh_gpu_instancing` | Translation, rotation and scale per instance, drawn as GPU instances; custom attributes are ignored with a warning |
+| `KHR_xmp`, `KHR_xmp_json_ld` | Ignored silently (metadata only) |
+| `KHR_draco_mesh_compression`, `EXT_texture_webp`, `KHR_texture_basisu` | Not supported: export without Draco, and with PNG or JPEG textures |
+
+A file that requires any other extension fails to load with an "Unsupported
+required extension" error. Any other extension a file only uses loads with an
+"Ignored extension" warning.
+
+### Material extension limitations
+
+- **Transmission** samples the prefiltered environment rather than a copy of
+  the scene behind the surface. Glass shows the environment through it but
+  not the objects behind it, and punctual lights in front of it transmit
+  nothing, unlike glTF-Sample-Viewer.
+- **Volume** attenuates over the thickness factor and texture in the mesh's
+  own units: the node's scale is not applied to the thickness.
+- **Extension textures** (specular, clearcoat, transmission and thickness maps)
+  share one texture array per material. Each map is resampled to the size of
+  the largest, at most 2048 on a side, and sampled with linear filtering and
+  repeat wrapping whatever the glTF sampler says.
+- **Unlit** materials skip lighting, so their specular, clearcoat,
+  transmission and volume layers have no effect.
+
+## Demo apps
+
+Each app opens models given on the command line, picked with `O` or dropped
+on its window. Drag to orbit, shift-drag or right-drag to pan, scroll or pinch
+to zoom, `R` to frame the model. Each has a `--check` mode that renders known
+frames headlessly and verifies them, with no window.
+
+- **Viewer**: any `.glb`, `.gltf`, `.obj` or `.blend`, with an `.hdr`
+  environment. Every model it opens reloads when the file changes, and
+  `--live-link` follows the `Tools/blender/eacp_live_link.py` Blender add-on,
+  which exports on every save. Keys: `S` shadows, `B` sky or clear
+  background, `L` unlit, `T` tonemapper, `=`/`-` exposure, `Space` play or
+  pause, `N` next clip.
+- **MaterialShowcase**: a metallic × roughness grid of spheres, and a gallery
+  of the `KHR_materials_*` extensions: one column each for emissive_strength,
+  unlit, ior, specular, clearcoat, transmission and volume, each sweeping its
+  main parameter from the bottom row to the top. `G` shows the grid, `X` the
+  gallery (`--extensions` starts there), `N` steps through the grid, the
+  gallery and every model opened. `E` cycles the environments (Studio, White
+  furnace and any `.hdr` opened), `I` turns the environment light off and on,
+  `B` sky, `T` tonemapper, `=`/`-` exposure.
+- **AnimatedCharacter**: a skinned or morphing model's clips. `1`–`9` pick a
+  clip, `[`/`]` crossfade to the previous or next one, `C` back to the last,
+  `Space` play or pause, arrows scrub and change speed, `L` looping, `K` the
+  skeleton overlay.
+- **LitScene**: `Assets/LitRoom.glb`, a Blender-built room lit by a sun, a
+  spot and a point light with shadows, flown through by its glTF camera.
+  `F` the fly-through, `S` shadows, `1`–`9` a light's shadow, `E` the
+  environment light, `Space` play or pause.
+
+The apps also build for the web (Emscripten and WebGPU), where files come in
+through the browser's chooser and drops on the canvas.
 
 ## Building
 
@@ -31,9 +111,12 @@ ctest --test-dir build --output-on-failure
 CPM fetches eacp from the `develop` branch. Pass
 `-DCPM_eacp_SOURCE=$HOME/Code/eacp` to build against a local checkout instead.
 
-Tests fetch the Khronos Box and Avocado GLBs by default. CMake verifies their
-hashes and writes the credits and licenses to `build/Tests/Assets/ATTRIBUTION.md`.
-Pass `-DBLENDER_SUPPORT_FETCH_SAMPLE_ASSETS=OFF` to skip these downloads and tests.
+Tests fetch pinned Khronos glTF sample models (CC0 and CC-BY 4.0 only) by
+default. CMake verifies their hashes and writes the credits and licenses to
+`build/Tests/Assets/ATTRIBUTION.md`. Pass
+`-DBLENDER_SUPPORT_FETCH_SAMPLE_ASSETS=OFF` to skip these downloads and tests.
+Render tests compare against golden images per backend in `Tests/Goldens/`.
+Run them with `BLENDER_SUPPORT_UPDATE_GOLDENS=1` to rewrite the goldens.
 
 ## Import dependencies
 
