@@ -67,6 +67,21 @@ struct ShadowCascade
     float texelWorldSize = 0.f;
 };
 
+struct CascadeSliceSphere
+{
+    Vec3 centre;
+    float radius = 0.f;
+};
+
+// The smallest sphere around the slice [nearDistance, farDistance] of the
+// camera's frustum: its centre on the view axis, equidistant from a near and
+// a far corner unless that would put it past the far plane. Built from the
+// lens alone, so its radius is the same however the camera is turned.
+CascadeSliceSphere cascadeSliceSphere(const SceneCamera& camera,
+                                      float aspectRatio,
+                                      float nearDistance,
+                                      float farDistance);
+
 // The light's view for a directional light travelling along `direction`,
 // rooted at the world origin so the cascades can snap to its texel grid.
 Mat4 directionalLightView(const Vec3& direction);

@@ -1,6 +1,7 @@
 #include "BlocksSceneView.h"
 
 #include <BlenderSupport/BlenderSupport.h>
+#include <BlenderSupportBlocks/Program/BlockVariants.h>
 
 #include <cmath>
 
@@ -16,6 +17,21 @@ const auto cameraOffset = Vec3 {0.f, 4.f, 24.f};
 const auto shadowFocus = Vec3 {0.f, 0.f, -4.f};
 const auto pillarBase = Vec3 {-2.f, 0.f, 3.f};
 constexpr auto pillarHeight = 4.f;
+constexpr auto pillarWidth = 0.8f;
+// Far down the field, past the single map's square: a clearing among the
+// props, a wall at its back facing the camera, and a post in front of it whose
+// shadow falls on the wall, where the view sees it face on rather than at the
+// grazing angle the ground is seen at from there.
+const auto farWallCentre = Vec3 {0.f, 2.5f, -40.f};
+const auto farWallSize = Vec3 {10.f, 5.f, 0.4f};
+const auto farPostBase = Vec3 {1.25f, 0.f, -37.5f};
+constexpr auto farPostHeight = 6.f;
+constexpr auto farPostWidth = 1.6f;
+
+bool isInFarClearing(float x, float z)
+{
+    return std::abs(x) < 6.f && z < -32.f && z > -42.f;
+}
 
 int meshIndexOf(SceneMesh mesh)
 {
@@ -78,6 +94,11 @@ Vec4 colourWithHaze(float r, float g, float b, float hazeShare = 1.f)
     return {r, g, b, hazeShare};
 }
 
+Vec3 groundShadowOf(const Vec3& point, const Vec3& towardLight)
+{
+    return point - towardLight * (point.y / towardLight.y);
+}
+
 const Vector<Vec4>& propColours()
 {
     static const auto colours = Vector<Vec4> {colourWithHaze(0.85f, 0.32f, 0.28f),
@@ -87,12 +108,48 @@ const Vector<Vec4>& propColours()
                                               colourWithHaze(0.95f, 0.95f, 0.92f)};
     return colours;
 }
+
+// What SceneShaderSet.cpp lists for each surface program, and what
+// blender-support-blocks' own set lists for the sky.
+Vector<GPU::OverrideValues> listEverySurfaceVariant()
+{
+    return Blocks::makeBlockVariants(Blocks::listAllShadowFilters(),
+                                     Blocks::listAllToneCurves());
+}
+
+Vector<GPU::OverrideValues> listEverySkyVariant()
+{
+    return Blocks::makeBlockVariants({}, Blocks::listAllToneCurves());
+}
+
+template <typename Program>
+ProgramPrecompilation
+    describePrecompilation(const std::string& name,
+                           ProgramOwner owner,
+                           const Program& program,
+                           const GPU::OverrideValues& preparedValues,
+                           const Vector<GPU::OverrideValues>& listedVariants)
+{
+    auto description = ProgramPrecompilation {};
+    description.name = name;
+    description.owner = owner;
+    description.loadedPrecompiled = program.isPrecompiled(preparedValues);
+    description.numVariants = listedVariants.size();
+
+    for (const auto& values: listedVariants)
+        description.numPrecompiledVariants += program.isPrecompiled(values) ? 1 : 0;
+
+    return description;
+}
 } // namespace
 
 BlocksSceneView::BlocksSceneView(const SceneSettings& settingsToUse)
     : settings(settingsToUse)
     , shadowMap(settingsToUse.shadows)
+    , cascadedShadowMap(settingsToUse.cascades)
 {
+    cascadePasses.resize(Blocks::maxCascades);
+
     setDepth(true);
     setSampleCount(1);
 
@@ -123,6 +180,7 @@ void BlocksSceneView::setSettings(const SceneSettings& settingsToUse)
 {
     settings = settingsToUse;
     shadowMap.setSettings(settings.shadows);
+    cascadedShadowMap.setSettings(settings.cascades);
 }
 
 void BlocksSceneView::setOrbiting(bool shouldOrbit)
@@ -150,11 +208,77 @@ Mat4 BlocksSceneView::getViewProjection(float aspect) const
     return projection * view;
 }
 
+BlenderSupport::SceneCamera BlocksSceneView::getCamera() const
+{
+    auto camera = BlenderSupport::SceneCamera {};
+    camera.view = Mat4::lookAt(getEye(), cameraTarget, {0.f, 1.f, 0.f});
+    camera.eye = getEye();
+    camera.verticalFov = fieldOfView;
+    camera.nearPlane = nearPlane;
+    camera.farPlane = farPlane;
+    return camera;
+}
+
 Vec3 BlocksSceneView::getPillarShadowPoint() const
 {
-    auto halfway = pillarBase + Vec3 {0.f, pillarHeight * 0.5f, 0.f};
+    return getPillarShadowPointAtHeight(pillarHeight * 0.5f);
+}
+
+Vec3 BlocksSceneView::getPillarShadowPointAtHeight(float height) const
+{
+    return groundShadowOf(pillarBase + Vec3 {0.f, height, 0.f}, light.towardKey);
+}
+
+Vec3 BlocksSceneView::getFarWallShadowPoint() const
+{
+    auto wallFront = farWallCentre.z + farWallSize.z * 0.5f;
+    auto postBack = farPostBase.z - farPostWidth * 0.5f;
+    auto nearPostTop = Vec3 {farPostBase.x, farPostHeight - 0.5f, postBack};
     auto toward = light.towardKey;
-    return halfway - toward * (halfway.y / toward.y);
+    return nearPostTop - toward * ((postBack - wallFront) / toward.z);
+}
+
+float BlocksSceneView::getViewDepthOf(const Vec3& point) const
+{
+    auto camera = getCamera();
+    return eacp::Maths::dot(point - camera.eye, camera.forward());
+}
+
+Vector<ProgramPrecompilation>
+    BlocksSceneView::describeDrawnProgramPrecompilation() const
+{
+    auto programs = Vector<ProgramPrecompilation> {};
+    auto cascaded = settings.shadowKind == SceneShadowKind::Cascades;
+
+    if (cascaded)
+        programs.add(describePrecompilation("cascaded surface",
+                                            ProgramOwner::Scene,
+                                            cascadedSurface,
+                                            preparedSurfaceValues,
+                                            listEverySurfaceVariant()));
+    else
+        programs.add(describePrecompilation("surface",
+                                            ProgramOwner::Scene,
+                                            surface,
+                                            preparedSurfaceValues,
+                                            listEverySurfaceVariant()));
+
+    programs.add(describePrecompilation(
+        "sky", ProgramOwner::Blocks, sky, preparedSkyValues, listEverySkyVariant()));
+
+    auto castShadows = cascaded ? cascadedShadowMap.isEnabled()
+                                      && cascadedShadowMap.getNumCascades() > 0
+                                : shadowMap.isEnabled();
+
+    if (castShadows)
+        programs.add(describePrecompilation("casters",
+                                            ProgramOwner::Blocks,
+                                            cascaded ? cascadeCasters.getProgram()
+                                                     : casters.getProgram(),
+                                            {},
+                                            {}));
+
+    return programs;
 }
 
 void BlocksSceneView::addInstance(SceneMesh mesh,
@@ -162,6 +286,14 @@ void BlocksSceneView::addInstance(SceneMesh mesh,
                                   const SceneInstance& look)
 {
     instances.add(meshIndexOf(mesh), model, look);
+}
+
+void BlocksSceneView::addPillar(const Vec3& base, float height, float width)
+{
+    addInstance(SceneMesh::Cube,
+                Mat4::translation(base + Vec3 {0.f, height * 0.5f, 0.f})
+                    * Mat4::scale(Vec3 {width, height, width}),
+                {colourWithHaze(0.85f, 0.6f, 0.35f), {0.f, 0.4f, 0.f, 0.f}});
 }
 
 void BlocksSceneView::placeInstances()
@@ -172,10 +304,12 @@ void BlocksSceneView::placeInstances()
                 Mat4::scale(Vec3 {400.f, 1.f, 400.f}),
                 {colourWithHaze(0.3f, 0.55f, 0.2f), {0.f, 0.05f, 0.f, 0.f}});
 
+    addPillar(pillarBase, pillarHeight, pillarWidth);
+    addPillar(farPostBase, farPostHeight, farPostWidth);
+
     addInstance(SceneMesh::Cube,
-                Mat4::translation(pillarBase + Vec3 {0.f, pillarHeight * 0.5f, 0.f})
-                    * Mat4::scale(Vec3 {0.8f, pillarHeight, 0.8f}),
-                {colourWithHaze(0.85f, 0.6f, 0.35f), {0.f, 0.4f, 0.f, 0.f}});
+                Mat4::translation(farWallCentre) * Mat4::scale(farWallSize),
+                {colourWithHaze(0.92f, 0.9f, 0.85f, 0.5f), {0.f, 0.3f, 0.f, 0.f}});
 
     const auto& colours = propColours();
 
@@ -185,6 +319,10 @@ void BlocksSceneView::placeInstances()
             auto x = static_cast<float>(column) * 5.f + (row % 2 == 0 ? 0.f : 2.5f);
             auto z = -static_cast<float>(row) * 6.f - 4.f;
             auto colour = colours[(row * 13 + column + 6) % colours.size()];
+
+            if (isInFarClearing(x, z))
+                continue;
+
             auto isSphere = (row + column) % 2 == 0;
 
             if (isSphere)
@@ -213,10 +351,13 @@ void BlocksSceneView::placeInstances()
 
 void BlocksSceneView::preparePipelines(GPU::Frame& frame)
 {
-    auto key = PipelineKey {GPU::pixelFormatFor(frame.drawableFormat()),
-                            sampleCount(),
-                            settings.shadows.filter,
-                            settings.toneCurve};
+    auto cascaded = settings.shadowKind == SceneShadowKind::Cascades;
+    auto key =
+        PipelineKey {GPU::pixelFormatFor(frame.drawableFormat()),
+                     sampleCount(),
+                     settings.shadowKind,
+                     cascaded ? settings.cascades.filter : settings.shadows.filter,
+                     settings.toneCurve};
 
     if (preparedKey == key)
         return;
@@ -232,7 +373,13 @@ void BlocksSceneView::preparePipelines(GPU::Frame& frame)
     auto surfaceValues = GPU::OverrideValues {};
     Blocks::setShadowFilter(surfaceValues, key.filter);
     Blocks::setToneCurve(surfaceValues, key.toneCurve);
-    surface.prepare(opaque, surfaceValues);
+
+    if (cascaded)
+        cascadedSurface.prepare(opaque, surfaceValues);
+    else
+        surface.prepare(opaque, surfaceValues);
+
+    preparedSurfaceValues = surfaceValues;
 
     auto background = opaque;
     background.depthWrite = false;
@@ -241,6 +388,7 @@ void BlocksSceneView::preparePipelines(GPU::Frame& frame)
     auto skyValues = GPU::OverrideValues {};
     Blocks::setToneCurve(skyValues, key.toneCurve);
     sky.prepare(background, skyValues);
+    preparedSkyValues = skyValues;
 
     preparedKey = key;
 }
@@ -264,6 +412,32 @@ void BlocksSceneView::drawShadows(GPU::Frame& frame)
     casters.draw(pass, shadowMap, meshes, shadowPass);
 }
 
+void BlocksSceneView::drawCascadedShadows(GPU::Frame& frame, float aspect)
+{
+    cascadedShadowMap.fitAround(getCamera(), aspect, light.towardKey);
+
+    auto numDrawn =
+        cascadedShadowMap.isEnabled() ? cascadedShadowMap.getNumCascades() : 0;
+
+    for (int cascade = numDrawn; cascade < cascadePasses.size(); ++cascade)
+        cascadePasses[cascade] = {};
+
+    for (int cascade = 0; cascade < numDrawn; ++cascade)
+    {
+        auto pass = cascadedShadowMap.beginCasterPass(frame, cascade);
+        auto casterFrustum = cascadedShadowMap.getCasterFrustum(cascade);
+        auto& prepared = cascadePasses[cascade];
+
+        streams.prepare(instances,
+                        spheres,
+                        settings.cullInstances ? &casterFrustum : nullptr,
+                        Blocks::InstanceData::TransformsOnly,
+                        prepared);
+
+        cascadeCasters.draw(pass, cascadedShadowMap, cascade, meshes, prepared);
+    }
+}
+
 void BlocksSceneView::render(GPU::Frame& frame)
 {
     preparePipelines(frame);
@@ -271,9 +445,17 @@ void BlocksSceneView::render(GPU::Frame& frame)
     auto bounds = getLocalBounds();
     auto aspect = bounds.h > 0.f ? bounds.w / bounds.h : 1.f;
     auto viewProjection = getViewProjection(aspect);
+    auto cascaded = settings.shadowKind == SceneShadowKind::Cascades;
 
-    shadowMap.fitAround(light.towardKey, shadowFocus);
-    drawShadows(frame);
+    if (cascaded)
+    {
+        drawCascadedShadows(frame, aspect);
+    }
+    else
+    {
+        shadowMap.fitAround(light.towardKey, shadowFocus);
+        drawShadows(frame);
+    }
 
     auto viewFrustum = Blocks::Frustum::fromViewProjection(viewProjection);
     streams.prepare(instances,
@@ -282,10 +464,18 @@ void BlocksSceneView::render(GPU::Frame& frame)
                     Blocks::InstanceData::TransformsAndAttributes,
                     scenePass);
 
-    surface.camera.set(viewProjection, getEye());
-    surface.light.set(light);
-    surface.shadow.set(shadowMap);
-    surface.haze.set(haze);
+    auto setSurfaceUniforms = [&](auto& program, auto& shadowMapToRead)
+    {
+        program.camera.set(viewProjection, getEye());
+        program.light.set(light);
+        program.shadow.set(shadowMapToRead);
+        program.haze.set(haze);
+    };
+
+    if (cascaded)
+        setSurfaceUniforms(cascadedSurface, cascadedShadowMap);
+    else
+        setSurfaceUniforms(surface, shadowMap);
 
     auto eye = getEye();
     auto forward = eacp::Maths::normalize(cameraTarget - eye);
@@ -302,7 +492,11 @@ void BlocksSceneView::render(GPU::Frame& frame)
     descriptor.label = "scene";
     auto pass = frame.beginPass(descriptor);
 
-    Blocks::drawInstances(pass, surface, meshes, scenePass);
+    if (cascaded)
+        Blocks::drawInstances(pass, cascadedSurface, meshes, scenePass);
+    else
+        Blocks::drawInstances(pass, surface, meshes, scenePass);
+
     sky.draw(pass);
 }
 

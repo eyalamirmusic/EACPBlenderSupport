@@ -384,7 +384,7 @@ TonemapShader& Renderer::tonemapShaderFor(const TonemapKey& key)
     desc.colorFormat = key.colorFormat;
     desc.sampleCount = key.sampleCount;
     desc.depth = false;
-    tonemapShader->prepare(desc);
+    tonemapShader->prepare(desc, makeTonemapOverrides(key.tonemapper));
 
     return *tonemapShader;
 }
@@ -573,10 +573,10 @@ void Renderer::render(GPU::Frame& frame,
     }
 
     auto& tonemap = tonemapShaderFor({GPU::pixelFormatFor(frame.drawableFormat()),
-                                      std::max(options.targetSampleCount, 1)});
+                                      std::max(options.targetSampleCount, 1),
+                                      options.tonemapper});
     tonemap.hdrImage = target;
     tonemap.exposure = options.exposure;
-    tonemap.operatorIndex = static_cast<float>(options.tonemapper);
 
     auto pass = frame.beginPass();
     pass.draw(tonemap);

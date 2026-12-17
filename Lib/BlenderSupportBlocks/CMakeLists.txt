@@ -8,6 +8,8 @@ target_sources(blender-support-blocks PRIVATE
         Mesh/MeshVertices.cpp
         Quality/QualityGovernor.cpp
         Shading/Shading.cpp
+        Shadows/CascadedShadowMap.cpp
+        Shadows/CascadedShadowReceiver.cpp
         Shadows/ShadowFitting.cpp
         Shadows/ShadowMap.cpp
         Shadows/ShadowReceiver.cpp
@@ -30,6 +32,7 @@ eacp_add_precompiled_shaders(blender-support-blocks
         SOURCES
             Shaders/BlocksShaderSet.cpp
             Shading/Shading.cpp
+            Shadows/CascadedShadowReceiver.cpp
             Shadows/ShadowReceiver.cpp
             Sky/GradientSkyProgram.cpp
         LINK blender-support)

@@ -5,8 +5,13 @@ set(CMAKE_FOLDER Examples)
 # (blender_bundle_assets), read back with BlenderSupport::bundledAssetFile.
 set(BLENDER_SUPPORT_ASSET_DIRECTORY "${PROJECT_SOURCE_DIR}/Assets")
 
-add_subdirectory(AnimatedCharacter)
 add_subdirectory(BlocksScene)
-add_subdirectory(LitScene)
-add_subdirectory(MaterialShowcase)
-add_subdirectory(Viewer)
+
+# These draw through the PBR renderer, which BLENDER_SUPPORT_BUILD_RENDER can
+# leave out.
+if (TARGET blender-support-render)
+    add_subdirectory(AnimatedCharacter)
+    add_subdirectory(LitScene)
+    add_subdirectory(MaterialShowcase)
+    add_subdirectory(Viewer)
+endif ()

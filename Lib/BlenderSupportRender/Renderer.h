@@ -189,6 +189,7 @@ private:
     {
         GPU::PixelFormat colorFormat = GPU::PixelFormat::BGRA8Unorm;
         int sampleCount = 1;
+        Tonemapper tonemapper = Tonemapper::KhronosPbrNeutral;
 
         bool operator==(const TonemapKey&) const = default;
     };

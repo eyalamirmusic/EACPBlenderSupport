@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Instances/InstanceStreams.h"
+#include "CascadedShadowMap.h"
 #include "ShadowMap.h"
 
 namespace BlenderSupport::Blocks
@@ -30,8 +31,10 @@ struct ShadowCasterProgram final : ComposedProgram
     }
 };
 
-// Draws prepared instances into a ShadowMap's caster pass, preparing its
-// pipeline again whenever the map's target or bias changed.
+// Draws prepared instances into a ShadowMap's caster pass, or a cascade's of a
+// CascadedShadowMap, preparing its pipeline again whenever the map it draws
+// into, or that map's target or bias, changed. Cascades share one pipeline,
+// so a CascadedShadowMap's every cascade draws through one ShadowCasters.
 template <MeshVertex Vertex>
 class ShadowCasters final
 {
@@ -41,20 +44,40 @@ public:
               Span<const GpuMesh> meshes,
               const PreparedInstances& prepared)
     {
-        if (preparedGeneration != shadowMap.getGeneration())
-        {
-            program.prepare(shadowMap.makeCasterPipeline());
-            preparedGeneration = shadowMap.getGeneration();
-        }
-
+        preparePipelineFor(shadowMap);
         program.lightViewProjection = shadowMap.getLightViewProjection();
         drawInstances(pass, program, meshes, prepared);
     }
 
+    void draw(GPU::RenderPass& pass,
+              const CascadedShadowMap& shadowMap,
+              int cascade,
+              Span<const GpuMesh> meshes,
+              const PreparedInstances& prepared)
+    {
+        preparePipelineFor(shadowMap);
+        program.lightViewProjection = shadowMap.getCascade(cascade).viewProjection;
+        drawInstances(pass, program, meshes, prepared);
+    }
+
     ShadowCasterProgram<Vertex>& getProgram() { return program; }
+    const ShadowCasterProgram<Vertex>& getProgram() const { return program; }
 
 private:
+    template <typename Map>
+    void preparePipelineFor(const Map& shadowMap)
+    {
+        if (preparedFor == &shadowMap
+            && preparedGeneration == shadowMap.getGeneration())
+            return;
+
+        program.prepare(shadowMap.makeCasterPipeline());
+        preparedFor = &shadowMap;
+        preparedGeneration = shadowMap.getGeneration();
+    }
+
     ShadowCasterProgram<Vertex> program;
+    const void* preparedFor = nullptr;
     int preparedGeneration = -1;
 };
 } // namespace BlenderSupport::Blocks

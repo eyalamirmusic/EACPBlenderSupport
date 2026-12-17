@@ -2,12 +2,14 @@
 
 #include <BlenderSupportBlocks/Instances/InstanceTransform.h>
 #include <BlenderSupportBlocks/Shading/SceneUniforms.h>
+#include <BlenderSupportBlocks/Shadows/CascadedShadowReceiver.h>
 #include <BlenderSupportBlocks/Shadows/ShadowReceiver.h>
 
 // The one shader the demo writes itself, as a game would: its own instance
 // struct, the blocks' uniform groups as members, and define() calling the
 // blocks' shading functions. It depends on nothing the shader tool cannot
-// build, so the app precompiles it (SceneShaderSet.cpp).
+// build, so the app precompiles it (SceneShaderSet.cpp). It comes as two
+// programs that differ only in the shadow they read: one map, or cascades.
 namespace BlocksSceneDemo
 {
 namespace Blocks = BlenderSupport::Blocks;
@@ -24,9 +26,12 @@ struct SceneInstance final
     Vec4 look;
 };
 
-struct SceneSurfaceProgram final : Blocks::ComposedProgram
+// ShadowUniforms is Blocks::ShadowReceiverUniforms or
+// Blocks::CascadedShadowReceiverUniforms; Blocks::sampleShadow reads either.
+template <typename ShadowUniforms>
+struct SceneSurfaceProgramWith final : Blocks::ComposedProgram
 {
-    SceneSurfaceProgram() { compile(); }
+    SceneSurfaceProgramWith() { compile(); }
 
     void reflectMembers(GPU::ShaderVisitor& visitor) override
     {
@@ -40,7 +45,15 @@ struct SceneSurfaceProgram final : Blocks::ComposedProgram
 
     Blocks::CameraUniforms camera;
     Blocks::StylisedLightUniforms light;
-    Blocks::ShadowReceiverUniforms shadow;
+    ShadowUniforms shadow;
     Blocks::HazeUniforms haze;
 };
+
+using SceneSurfaceProgram = SceneSurfaceProgramWith<Blocks::ShadowReceiverUniforms>;
+using CascadedSceneSurfaceProgram =
+    SceneSurfaceProgramWith<Blocks::CascadedShadowReceiverUniforms>;
+
+extern template struct SceneSurfaceProgramWith<Blocks::ShadowReceiverUniforms>;
+extern template struct SceneSurfaceProgramWith<
+    Blocks::CascadedShadowReceiverUniforms>;
 } // namespace BlocksSceneDemo

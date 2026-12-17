@@ -160,6 +160,12 @@ auto tProvenanceFromModel =
 
     auto fromModel = readAssetProvenance(*imported.model);
     auto fromFile = readAssetProvenance(*box);
+    auto boxBytes = bundledAssetBytes("Box.glb");
+    check(boxBytes.has_value());
+    auto fromBytes = boxBytes ? readAssetProvenance(*boxBytes) : std::nullopt;
+    check(fromBytes.has_value());
+    check(fromBytes && fromFile
+          && fromBytes->sourceSha256 == fromFile->sourceSha256);
     check(fromModel.has_value());
     check(fromModel->source == "Box.py");
     check(fromModel->sourceSha256 == fromFile->sourceSha256);

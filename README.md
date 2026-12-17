@@ -14,7 +14,9 @@ Three static libraries and five demo apps:
   draws a loaded model with eacp's GPU layer on Metal, Vulkan, D3D12 and
   WebGPU: metallic-roughness PBR with image-based lighting from an `.hdr`,
   punctual lights with shadow maps, GPU skinning and morphs, instancing,
-  alpha mask and blend, and a tonemapping pass.
+  alpha mask and blend, and a tonemapping pass. It is built on
+  `blender-support-blocks`: its instances are the blocks' `InstanceTransform`
+  and its tonemappers the blocks' tone curves.
 - `blender-support-blocks` (`<BlenderSupportBlocks/BlenderSupportBlocks.h>`)
   is the pieces a game assembles its own renderer from, around its own
   shaders: vertex layouts, instancing, culling, a shadow map, stylised
@@ -100,7 +102,8 @@ renderer's `PoseDeformation` and `AnimatedModel` are built on the same
 
 `blender-support-blocks` (namespace `BlenderSupport::Blocks`) links only
 `blender-support` and `eacp-gpu`, not `blender-support-render`, so a game
-can use it without the PBR renderer. It is built where eacp reports
+can use it without the PBR renderer; the renderer links the blocks, not the
+other way round. It is built where eacp reports
 `EACP_HAS_GPU`, and its own shaders are precompiled
 (`eacp_add_precompiled_shaders`). Nothing opens a pass: every block draws
 into a pass the caller opened.
@@ -111,7 +114,7 @@ into a pass the caller opened.
 | `Mesh/` | Vertex layouts from 20 to 32 bytes (`PositionNormalVertex`, `PackedPositionNormalVertex`, `PositionNormalColourVertex`, `PositionNormalUvVertex`), or a game's own; `GpuMesh` and `uploadMesh` from an `ExtractedMesh` |
 | `Culling/` | `Frustum`, `BoundingSphere` |
 | `Instances/` | `InstanceLists` (each mesh's instances this frame), `InstanceStreams` (one pass's instances on the GPU), `drawInstances` |
-| `Shadows/` | `ShadowMap`, `fitOrthographicShadow`, `ShadowCasters`, and `ShadowReceiverUniforms` with `sampleShadow` for a game's fragment shader |
+| `Shadows/` | `ShadowMap`, `fitOrthographicShadow`, `ShadowCasters`, and `ShadowReceiverUniforms` with `sampleShadow` for a game's fragment shader; `CascadedShadowMap`, `fitShadowCascades` and `CascadedShadowReceiverUniforms` for a view that reaches further than one map covers |
 | `Shading/` | `Shading::` functions (lambert, wrapped diffuse, specular, rim, hemisphere ambient, haze, value noise, `shadeStylised`), `ToneCurve`, and the uniform groups in `SceneUniforms.h` |
 | `Sky/` | `GradientSkyProgram`: a gradient and a sun glow behind everything |
 | `Quality/` | `QualityGovernor`, a level picked from the GPU's frame times |
@@ -129,10 +132,25 @@ into a pass the caller opened.
   the shadow casters share, and slot 2 the game's own per-instance struct.
   Each pass makes one arena write per stream, binds the program once and
   makes one instanced draw per mesh.
+- **Cascaded shadows.** `CascadedShadowMap` splits the view from the camera's
+  near plane to `shadowDistance` into up to four cascades with
+  `BlenderSupport::cascadeSplits`, fits each slice's bounding sphere
+  (`cascadeSliceSphere`, the same however the camera turns) with
+  `fitOrthographicShadow`, snapped to whole texels, and keeps one layer per
+  cascade in a depth 2D array, which Metal, Vulkan, D3D12 and WebGPU all
+  sample with a hardware comparison. A game opens `beginCasterPass(frame,
+  cascade)` for each, culls with `getCasterFrustum(cascade)` and draws with
+  the same `ShadowCasters`. In the shader, `sampleShadow` on
+  `CascadedShadowReceiverUniforms` picks the cascade by the receiver's view
+  depth, filters it as a single map is filtered, and over the last
+  `blendBand` of each slice fades into the next cascade (past the last, into
+  full light). It reads the same `blocksShadowFilter` override, so it adds
+  no variants of its own.
 
 `Apps/BlocksScene` is the worked example a game would follow: its view
-assembles every block in passes it opens, and `SceneShaderSet.cpp` lists its
-program's D3D12 variants.
+assembles every block in passes it opens, with one shadow map or, with
+`--cascades`, cascaded shadows over the whole field, and `SceneShaderSet.cpp`
+lists its programs' D3D12 variants.
 
 ## Compact exports
 
@@ -173,9 +191,47 @@ seven materials, flat shaded, no UVs):
 | `--quantize --position-bits 14 --meshopt` | 180,568 | 32,601 |
 | gltfpack `-c`, for reference | 155,540 | 42,671 |
 
-At the default 16 bits a position lands within half a step of 1/32767 of
-the mesh's largest extent: about a third of a millimetre on the 22 m barn,
-as fine as the game's own blob.
+### What quantising moves
+
+`--quantize` rounds, so a quantised model is close to the float export but
+not equal to it. What drifts, and by how much:
+
+- **Positions.** Each mesh gets its own grid, centred on its bounds, whose
+  step is its largest extent / (2^bits − 2): extent / 65,534 at the default
+  16 bits. A position moves by up to half a step on each axis: at most
+  0.17 mm on the 22 m barn (a 0.34 mm step), as fine as the game's own
+  blob. Each bit fewer doubles it: `--position-bits 14` moves a position up
+  to 0.67 mm there, 8 bits up to 4.3 cm.
+- **Where meshes meet.** Vertices that coincide inside one mesh still
+  coincide, so a mesh stays closed. Two meshes round to two grids, though,
+  so where separate objects meet (a wall and its roof, a door in its frame)
+  a seam can open or overlap by up to a step. Join objects that must meet
+  exactly into one mesh, or let them overlap slightly in Blender.
+- **Against collision and code.** Collision meshes are never quantised, and
+  markers, lights and cameras are nodes, which keep their float transforms.
+  A visible mesh can therefore stand up to half a step off its collision
+  volume, or off any number a game repeats in code (a floor height, a
+  doorway's width): compare such numbers with a tolerance of a step, not
+  exactly. The model's `bounds`, worked out from the decoded positions, move
+  by up to half a step per side.
+- **Normals and tangents.** 8 bits per component turns a normal by up to
+  about 0.4°, which is enough that a flat-shaded face's normal is no longer
+  exactly perpendicular to it (`--normal-bits 16` keeps it within a
+  hundredth of a degree). This repository's tests hold a quantised normal
+  within 2.6° of the float export's (cosine 0.999), and within 3.6° (0.998)
+  once `--meshopt` packs it. Normals `MeshProcessing` works out from the
+  positions move with the positions.
+- **UVs and colours.** Only those wholly within 0 to 1 are quantised, to 16
+  bits: within 1/131,070 of the texture, a thirtieth of a texel at 4096.
+- **Edits move the whole mesh.** The grid follows the mesh's bounds, so an
+  edit that changes them (a vertex moved outward, a part added) moves the
+  centre and the step, and with them every vertex of that mesh by a fraction
+  of a step: the re-exported `.glb` differs throughout, and renders compared
+  against golden images may shift by a fraction of a pixel. Compare those
+  with a tolerance.
+- **It does not build up.** Every export starts again from the float source
+  (the `.blend` or the generator), never from an earlier quantised `.glb`, so
+  exporting again does not add error to error.
 
 eacp's importer folds the dequantising child back into its parent
 (`eacpDequantizesParentMesh` in the child's extras), baking the scale into
@@ -402,6 +458,11 @@ frames headlessly and verifies them, with no window.
 - **BlocksScene**: a scene built from `blender-support-blocks` rather than
   opened from a file: instanced cubes and spheres on a ground, shadowed,
   hazed and under a gradient sky, with the camera turning round it.
+  `--cascades` shadows the whole field with cascaded shadows. Its `--check`
+  renders both kinds and also fails unless every program it drew with (the
+  blocks' casters and sky, and its own surface) loaded precompiled, with
+  every variant its shader set lists, wherever the build precompiles
+  shaders.
 
 The apps also build for the web (Emscripten and WebGPU), where files come in
 through the browser's chooser and drops on the canvas, and for iOS and
@@ -414,8 +475,20 @@ Both come from the libraries, for apps of your own:
 `BlenderSupport::Render::TouchNavigable<View>` (`Input/TouchNavigation.h`)
 gives a view those touch gestures wherever touch is the primary pointer, and
 `BlenderSupport::bundledAssetFile(name)` (`Files/BundledAssets.h`) returns a
-path to a file the app carries. Adding the library defines the CMake function
-that bundles such files:
+path to a file the app carries, written out to the app's cache.
+`bundledAssetBytes(name)` gives its bytes where they lie in the app, writing
+nothing (they last as long as the program), and `importBundledGltf(name)`
+imports a bundled `.glb` straight from them:
+
+```cpp
+auto room = BlenderSupport::importBundledGltf("LitRoom.glb");
+auto bytes = BlenderSupport::bundledAssetBytes("LitRoom.glb");
+auto provenance = BlenderSupport::readAssetProvenance(*bytes);
+```
+
+A `.gltf` that names other files has no folder to find them in that way:
+bundle it as a `.glb`, or open it through `bundledAssetFile`. Adding the
+library defines the CMake function that bundles such files:
 
 ```cmake
 # Only on iOS and Android, unless ALL_PLATFORMS is given.
@@ -435,8 +508,10 @@ blender_export_assets(MyGame
         SOURCES Barn.py Cow.blend
         DEPENDS meshkit.py
         OUTPUT_DIR "${PROJECT_SOURCE_DIR}/Resources"
-        EMBED
-        FRESHNESS_TEST)
+        EMBED)
+
+# Where the project defines its tests:
+blender_add_export_freshness_tests(MyGame)
 ```
 
 - A source is a `.blend`, or a `.py` generator script that builds its scene
@@ -454,7 +529,9 @@ blender_export_assets(MyGame
   export would record now, so a fresh checkout with current committed files
   never starts it.
 - `EMBED` embeds the `.glb` files in the target on every platform, read
-  back with `BlenderSupport::bundledAssetFile("<name>.glb")`.
+  back with `BlenderSupport::bundledAssetBytes("<name>.glb")` or
+  `importBundledGltf("<name>.glb")`, with no file written, or as a file with
+  `bundledAssetFile("<name>.glb")`.
   `OUTPUT_VARIABLE <var>` gives the paths of the `.glb` files the build uses.
 - Blender is found as `BlenderSupport::findBlender` finds it when opening a
   `.blend`: the `BLENDER_EXECUTABLE` cache variable (the `explicitPath`),
@@ -490,12 +567,22 @@ Text files (`.py`, `.txt`, `.json`, `.c`, `.cc`, `.cpp`, `.h`, `.hpp`,
 `.cmake`) are hashed with CRLF read as LF, so a Windows checkout hashes as
 the commit does; other files are hashed as their bytes.
 
-`FRESHNESS_TEST` registers, for each committed `.glb`, a ctest entry that
-needs no Blender and fails when the `.glb` does not record its source's,
-dependencies' and options' current hashes, saying which differ.
+`blender_add_export_freshness_tests(<target> [CHECK_EXPORTER])` registers,
+for each committed `.glb` that `blender_export_assets(<target> ...)` calls
+before it exported (those with an `OUTPUT_DIR`), a ctest entry,
+`BlenderAssetFreshness.<target>.<name>`, that needs no Blender and fails
+when the `.glb` does not record its source's, dependencies' and options'
+current hashes, saying which differ. It is a call of its own so that the
+tests are registered where the project defines its tests (after
+`enable_testing()`, under the project's own tests option), while the export
+can stay beside the library or app that embeds the assets: a library that
+exports its assets then adds no tests to a project that uses it. The export
+call's `FRESHNESS_TEST` keyword still registers the same tests at once, in
+the calling directory, for existing callers.
+
 `blender_add_asset_freshness_test(NAME <test> ASSET <glb> SOURCE <file>
-[DEPENDS ...] [OPTIONS ...] [CHECK_EXPORTER])` registers one directly;
-`CHECK_EXPORTER` also fails it when `export_gltf.py` has changed since,
+[DEPENDS ...] [OPTIONS ...] [CHECK_EXPORTER])` registers one directly.
+`CHECK_EXPORTER` also fails a test when `export_gltf.py` has changed since,
 which is off by default so that updating this library does not fail a
 project's tests before its assets are exported again.
 
@@ -518,6 +605,13 @@ Tests fetch pinned Khronos glTF sample models (CC0 and CC-BY 4.0 only) by
 default. CMake verifies their hashes and writes the credits and licenses to
 `build/Tests/Assets/ATTRIBUTION.md`. Pass
 `-DBLENDER_SUPPORT_FETCH_SAMPLE_ASSETS=OFF` to skip these downloads and tests.
+
+A game that draws with `blender-support-blocks` or a renderer of its own can
+pass `-DBLENDER_SUPPORT_BUILD_RENDER=OFF` to leave out
+`blender-support-render`, the PBR renderer, with the demos and the test suite
+that use it. `blender-support`, `blender-support-blocks`, `BlocksScene` and
+their tests still build.
+
 Render tests compare against golden images per backend in `Tests/Goldens/`.
 Run them with `BLENDER_SUPPORT_UPDATE_GOLDENS=1` to rewrite the goldens.
 `BlenderSupportBlocksTests` checks the blocks on the CPU and renders

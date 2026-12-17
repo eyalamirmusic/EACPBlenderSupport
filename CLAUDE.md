@@ -85,7 +85,10 @@ which fetch eacp themselves share one copy.
 - The library links `eacp-core`; the demos link `eacp-gpu`. `Apps` is added
   only where eacp reports `EACP_HAS_GPU` (eacp publishes its capability
   variables to the cache once it is added), so gate on those variables, never
-  on a platform test of our own.
+  on a platform test of our own. `blender-support-render` is built only
+  when `BLENDER_SUPPORT_BUILD_RENDER` is on (the default), so anything that
+  links it (the four PBR demos, `BlenderSupportRenderTests`, the web
+  golden page) is gated on `if (TARGET blender-support-render)`.
 - `blender-support-blocks` links only `blender-support` and `eacp-gpu`, never
   `blender-support-render`, and is built only `if (EACP_HAS_GPU)`. Its
   shaders are precompiled (`eacp_add_precompiled_shaders`), so new
@@ -96,10 +99,28 @@ which fetch eacp themselves share one copy.
   `EACP_SHADER_SET`. Uniform groups visit under `blocks`-prefixed names so
   they merge into one uniform block; instances come in two streams,
   `InstanceTransform` at slot 1 and the game's own struct at slot 2.
+  `CascadedShadowMap` keeps its cascades as layers of one depth 2D array
+  (the layout every backend samples with a comparison), splits them with
+  `BlenderSupport`'s `cascadeSplits` and `cascadeSliceSphere`, and its
+  receiver reads the same `blocksShadowFilter` override, so it adds no
+  variants; a game lists a cascaded program with the same
+  `makeBlockVariants`.
   `BlenderSupportBlocksTests` (`Tests/BlocksTests.cpp`, CPU;
   `Tests/BlocksRenderTests.cpp`, GPU, skipped without a device) writes PNGs
   to `<build>/Tests/GoldenOutput/Blocks/`, and `BlocksScene --check` renders
-  headlessly.
+  headlessly, failing unless the blocks' programs and its own loaded
+  precompiled (every listed variant) where the build has that target's
+  `<target>-shaders` tool (`BLENDER_BLOCKS_PRECOMPILED`,
+  `BLOCKS_SCENE_PRECOMPILED`).
+- `blender-support-render` links `blender-support-blocks` and builds on it
+  (the blocks are added first, and are built whether or not
+  `BLENDER_SUPPORT_BUILD_RENDER` is on): its instance buffers hold
+  `Blocks::InstanceTransform` at `Blocks::instanceTransformSlot` (`PbrShader`
+  and `ShadowCasterShader` derive from `Blocks::ComposedProgram` and pull it
+  behind their `hasInstances` override), and `TonemapShader` maps through
+  `Blocks::applyToneCurve`, one `blocksToneCurve` variant per `Tonemapper`
+  (`precompiledTonemapVariants`, listed for D3D12 in `Shaders/ShaderSet.cpp`).
+  Its shader tool links the blocks too.
 - New sources go in the module's `CMakeLists.txt` under `target_sources(...)`.
   Platform-specific ones carry the platform as a suffix, as in eacp:
   `Thing-Linux.cpp`, `-Windows`, `-macOS`, `-Apple` (`.mm` for Objective-C++).
@@ -114,13 +135,15 @@ which fetch eacp themselves share one copy.
   (`Input/TouchNavigation.h`) turns fingers into the mouse gestures the
   views already answer, and `BlenderSupport::bundledAssetFile`
   (`Files/BundledAssets.h`) reads back a model an app carries on iOS and
-  Android, where an app has no path to a file. `blender_bundle_assets`
+  Android, where an app has no path to a file; `bundledAssetBytes` and
+  `importBundledGltf` read it in place, writing no file. `blender_bundle_assets`
   (`CMake/BundleAssets.cmake`, defined once the library is added, so
   downstream projects have it too) embeds it through eacp's ResEmbed.
   `blender_export_assets` (`CMake/BlenderExport.cmake`, its build and test
   steps in `CMake/BlenderExport/`) exports `.blend` and generator sources at
   build time where Blender is found and uses the committed `.glb` otherwise;
-  the provenance it records is read by `readAssetProvenance`
+  `blender_add_export_freshness_tests(<target>)`, called where tests are
+  defined, registers the committed files' freshness tests. The provenance it records is read by `readAssetProvenance`
   (`Files/AssetProvenance.h`). Keep the two sides' hashing in step.
 - Before writing a helper, check eacp's `Docs/Toolbox.md`: eacp probably has
   it (files, strings, maths, threads, images, JSON).

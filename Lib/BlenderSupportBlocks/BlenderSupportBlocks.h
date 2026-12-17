@@ -13,6 +13,8 @@
 #include "Shading/SceneUniforms.h"
 #include "Shading/Shading.h"
 #include "Shading/ToneCurve.h"
+#include "Shadows/CascadedShadowMap.h"
+#include "Shadows/CascadedShadowReceiver.h"
 #include "Shadows/ShadowCasters.h"
 #include "Shadows/ShadowFitting.h"
 #include "Shadows/ShadowMap.h"

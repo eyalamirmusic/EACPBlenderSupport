@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ShaderFeatures.h"
+#include "TonemapShader.h"
 
 #include <eacp/Core/Utils/Containers.h>
 
@@ -100,6 +101,17 @@ inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
 inline eacp::Vector<ShadowCasterFeatures> precompiledShadowCasterVariants()
 {
     return {{.instances = true}};
+}
+
+// One tone curve per Tonemapper.
+inline eacp::Vector<GPU::OverrideValues> precompiledTonemapVariants()
+{
+    auto variants = eacp::Vector<GPU::OverrideValues> {};
+
+    for (auto tonemapper: listAllTonemappers())
+        variants.add(makeTonemapOverrides(tonemapper));
+
+    return variants;
 }
 
 template <typename Features>

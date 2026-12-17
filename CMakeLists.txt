@@ -28,6 +28,11 @@ if (PROJECT_IS_TOP_LEVEL)
     eacp_default_setup()
 endif ()
 
+# Off for a game that draws through blender-support-blocks or a renderer of its
+# own: the PBR renderer, its demos and its suite are then not built.
+option(BLENDER_SUPPORT_BUILD_RENDER
+        "Build blender-support-render, the PBR renderer" ON)
+
 add_subdirectory(Lib)
 
 option(BLENDER_SUPPORT_ENABLE_EXAMPLES "Build the EACPBlenderSupport demo apps"

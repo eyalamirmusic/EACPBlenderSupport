@@ -5,7 +5,8 @@
 
 namespace BlocksSceneDemo
 {
-void SceneSurfaceProgram::define()
+template <typename ShadowUniforms>
+void SceneSurfaceProgramWith<ShadowUniforms>::define()
 {
     using namespace eacp::GPU;
     namespace Shading = Blocks::Shading;
@@ -46,4 +47,7 @@ void SceneSurfaceProgram::define()
 
     setFragment(float4(Blocks::applyToneCurve(toneCurve, hazed), 1.f));
 }
+
+template struct SceneSurfaceProgramWith<Blocks::ShadowReceiverUniforms>;
+template struct SceneSurfaceProgramWith<Blocks::CascadedShadowReceiverUniforms>;
 } // namespace BlocksSceneDemo

@@ -130,9 +130,9 @@ GPU::Buffer makeFallbackStorageBuffer(GPU::Device& device)
 
 GPU::Buffer makeIdentityInstanceBuffer(GPU::Device& device)
 {
-    const auto identity = GpuInstanceTransform::of(Mat4 {});
+    const auto identity = Blocks::InstanceTransform::from(Mat4 {});
     return device.makeBuffer(
-        &identity, sizeof(GpuInstanceTransform), GPU::BufferUsage::Vertex);
+        &identity, sizeof(Blocks::InstanceTransform), GPU::BufferUsage::Vertex);
 }
 
 void uploadLights(GPU::Device& device, const Model& model, GpuModel& result)
@@ -552,11 +552,11 @@ Vector<InstanceBatch>
         if (batch->matrices.empty())
             continue;
 
-        auto transforms = Vector<GpuInstanceTransform> {};
+        auto transforms = Vector<Blocks::InstanceTransform> {};
         transforms.reserve(batch->matrices.size());
 
         for (const auto& local: batch->matrices)
-            transforms.add(GpuInstanceTransform::of(local));
+            transforms.add(Blocks::InstanceTransform::from(local));
 
         batch->transforms = static_cast<int>(result.instanceBuffers.size());
         result.instanceBuffers.add(
@@ -662,18 +662,6 @@ bool GpuModel::isValid() const
            && defaultSampler.isValid();
 }
 
-GpuInstanceTransform GpuInstanceTransform::of(const Mat4& instanceMatrix)
-{
-    auto normal = normalMatrixFor(instanceMatrix);
-    return {instanceMatrix.column(0),
-            instanceMatrix.column(1),
-            instanceMatrix.column(2),
-            instanceMatrix.column(3),
-            normal.column(0),
-            normal.column(1),
-            normal.column(2)};
-}
-
 bool hasTexture(const GpuModel& model, const GpuTextureSlot& slot)
 {
     return slot.texture >= 0 && slot.texture < model.textures.size()
@@ -693,12 +681,12 @@ void setInstanceTransforms(GPU::ShaderProgram& program,
 {
     if (batch != nullptr && batch->transforms >= 0
         && batch->transforms < model.instanceBuffers.size())
-        program.setInstanceBuffer(instanceBufferSlot,
+        program.setInstanceBuffer(Blocks::instanceTransformSlot,
                                   model.instanceBuffers[batch->transforms],
                                   batch->count());
     else
         program.setInstanceBuffer(
-            instanceBufferSlot, *model.identityInstanceBuffer, 1);
+            Blocks::instanceTransformSlot, *model.identityInstanceBuffer, 1);
 }
 
 void drawPrimitive(GPU::RenderPass& pass,

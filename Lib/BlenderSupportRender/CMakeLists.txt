@@ -23,17 +23,20 @@ target_sources(blender-support-render PRIVATE
 
 target_include_directories(blender-support-render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
-target_link_libraries(blender-support-render PUBLIC blender-support eacp-gpu)
+# The renderer's instance transforms and tone curves are the blocks'.
+target_link_libraries(blender-support-render PUBLIC
+        blender-support blender-support-blocks eacp-gpu)
 
 set_default_target_setting(blender-support-render)
 add_ide_sources(blender-support-render)
 eacp_enable_unity_build(blender-support-render)
 
 # The shader tool reads the headers but cannot link this library, whose
-# embedded blobs are the tool's output.
+# embedded blobs are the tool's output; it links the blocks, whose shading
+# functions the renderer's shaders call.
 eacp_add_precompiled_shaders(blender-support-render
         SOURCES Shaders/ShaderSet.cpp
-        LINK blender-support)
+        LINK blender-support blender-support-blocks)
 
 if (TARGET blender-support-render-shaders)
     target_include_directories(blender-support-render-shaders PRIVATE
