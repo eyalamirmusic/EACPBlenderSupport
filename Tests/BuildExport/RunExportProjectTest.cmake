@@ -11,8 +11,8 @@
 #   and says why.
 # - exportWithBlender: exports Box.py and BLEND_SOURCE with BLENDER, writes
 #   the committed copies, does nothing on a second build, exports again when
-#   a source changes, and copies a current committed .glb rather than run
-#   Blender. Exits 77 (skipped) without BLENDER.
+#   a source or the options change (recording the options), and copies a
+#   current committed .glb rather than run Blender. Exits 77 (skipped) without BLENDER.
 
 include("${ROOT}/CMake/BlenderExport/AssetProvenance.cmake")
 
@@ -44,12 +44,14 @@ function(configure_project)
     endif ()
 
     string(REPLACE ";" "\\;" asset_sources "${ASSET_SOURCES}")
+    string(REPLACE ";" "\\;" asset_options "${ASSET_OPTIONS}")
     run(configure "${CMAKE_COMMAND}" -S "${ROOT}/Tests/BuildExport/Project"
             -B "${build}" ${arguments}
             "-DBLENDER_SUPPORT_ROOT=${ROOT}"
             "-DSOURCE_DIRECTORY=${sources}"
             "-DCOMMITTED_DIRECTORY=${committed}"
             "-DASSET_SOURCES=${asset_sources}"
+            "-DASSET_OPTIONS=${asset_options}"
             ${ARGN})
     set(configure_result "${configure_result}" PARENT_SCOPE)
     set(configure_output "${configure_output}" PARENT_SCOPE)
@@ -187,6 +189,31 @@ elseif (MODE STREQUAL "exportWithBlender")
     endif ()
 
     expect_records_source("${committed}/Box.glb" "${sources}/Box.py")
+
+    # Other export options: Box.glb is exported again with them, and records
+    # them, and the .blend is too.
+    set(ASSET_OPTIONS --quantize --lod-ratios 0.5)
+    configure_project_or_fail("-DBLENDER_EXECUTABLE=${BLENDER}")
+    build_project_or_fail(options_build)
+
+    if (NOT options_build MATCHES "Exporting Box\\.glb")
+        fail("changing the options exported nothing:\n${options_build}")
+    endif ()
+
+    blender_read_recorded_provenance(recorded "${committed}/Box.glb")
+    string(JSON recorded_options GET "${recorded}" options)
+    string(REGEX REPLACE "[ \n]" "" recorded_options "${recorded_options}")
+
+    if (NOT recorded_options STREQUAL "[\"--quantize\",\"--lod-ratios\",\"0.5\"]")
+        fail("Box.glb records the options ${recorded_options}")
+    endif ()
+
+    file(STRINGS "${committed}/Box.glb" quantized REGEX "KHR_mesh_quantization")
+    file(STRINGS "${committed}/Box.glb" levels REGEX "MSFT_lod")
+
+    if (NOT quantized OR NOT levels)
+        fail("Box.glb was not exported with --quantize --lod-ratios 0.5")
+    endif ()
 
     # A Blender that cannot export: the committed copies are current, so the
     # build copies them and never starts it.

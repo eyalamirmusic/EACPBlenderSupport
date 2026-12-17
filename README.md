@@ -410,11 +410,21 @@ blender_export_assets(MyGame
 - `EMBED` embeds the `.glb` files in the target on every platform, read
   back with `BlenderSupport::bundledAssetFile("<name>.glb")`.
   `OUTPUT_VARIABLE <var>` gives the paths of the `.glb` files the build uses.
-- Blender is `BLENDER_EXECUTABLE` (a cache variable, else the environment
-  variable of that name or `BLENDER_SUPPORT_BLENDER`; a `Blender.app` is
-  fine), else `blender` on `PATH`, else the installers' locations.
-  `-DBLENDER_SUPPORT_EXPORT_ASSETS=OFF` uses the committed files even where
-  Blender is found.
+- Blender is found as `BlenderSupport::findBlender` finds it when opening a
+  `.blend`: the `BLENDER_EXECUTABLE` cache variable (the `explicitPath`),
+  else the `BLENDER_SUPPORT_BLENDER` environment variable, either of which
+  may name a `Blender.app`, else `blender` on `PATH`, else the installers'
+  locations. A path that is named but missing is not found and never falls
+  through to another Blender: the build uses the committed files and says
+  so. `-DBLENDER_SUPPORT_EXPORT_ASSETS=OFF` uses the committed files even
+  where Blender is found.
+- `OPTIONS` are `export_gltf.py`'s own arguments, passed as given: the same
+  ones `BlendImportOptions::exportSettings` produces (`--no-tangents`,
+  `--no-uvs`, `--no-vertex-colours`, `--quantize`, `--position-bits <n>`,
+  `--normal-bits <n>`, `--meshopt`) and `--lod-ratios <ratios>` or
+  `--selected-only`. They are recorded as given, so changing any of them,
+  or writing the same one differently, exports again and makes a committed
+  file stale.
 
 ### Provenance and stale assets
 

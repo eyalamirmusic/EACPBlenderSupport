@@ -148,6 +148,26 @@ auto tExportedBoxRecordsSource =
     check(imported.model.has_value(), imported.error);
 };
 
+auto tProvenanceFromModel =
+    test("AssetProvenance/readsWhatAnImportedModelRecords") = []
+{
+    auto folder = TemporaryFile {};
+    auto box = bundledAssetFile("Box.glb", folder.path());
+    check(box.has_value());
+
+    auto imported = importModel(*box);
+    check(imported.model.has_value(), imported.error);
+
+    auto fromModel = readAssetProvenance(*imported.model);
+    auto fromFile = readAssetProvenance(*box);
+    check(fromModel.has_value());
+    check(fromModel->source == "Box.py");
+    check(fromModel->sourceSha256 == fromFile->sourceSha256);
+    check(fromModel->exportScriptSha256 == fromFile->exportScriptSha256);
+
+    check(!readAssetProvenance(Model {}).has_value());
+};
+
 #if defined(BLENDER_BOX_SOURCE)
 auto tSourceHashMatchesCMake =
     test("AssetProvenance/sourceHashMatchesTheBuildsHash") = []

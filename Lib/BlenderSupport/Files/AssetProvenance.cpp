@@ -1,5 +1,7 @@
 #include "AssetProvenance.h"
 
+#include "../Model/Model.h"
+
 #include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Sha256.h>
 
@@ -101,6 +103,14 @@ std::string withLineFeedEndings(const std::string& text)
 
     return normalised;
 }
+
+std::optional<AssetProvenance> provenanceFromRecord(const Json::Value* recorded)
+{
+    if (recorded == nullptr || !recorded->isObject())
+        return std::nullopt;
+
+    return Miro::createFromJSON<AssetProvenance>(*recorded);
+}
 } // namespace
 
 std::optional<AssetProvenance> readAssetProvenance(Span<const std::uint8_t> bytes)
@@ -116,10 +126,12 @@ std::optional<AssetProvenance> readAssetProvenance(Span<const std::uint8_t> byte
     const auto* recorded =
         extras ? findObjectMember(*extras, assetProvenanceKey) : nullptr;
 
-    if (recorded == nullptr || !recorded->isObject())
-        return std::nullopt;
+    return provenanceFromRecord(recorded);
+}
 
-    return Miro::createFromJSON<AssetProvenance>(*recorded);
+std::optional<AssetProvenance> readAssetProvenance(const Model& model)
+{
+    return provenanceFromRecord(model.extras.find(assetProvenanceKey));
 }
 
 std::optional<AssetProvenance> readAssetProvenance(const FilePath& file)
