@@ -207,6 +207,30 @@ if (EACP_HAS_GPU)
     endif ()
 endif ()
 
+# The building blocks on their own: CPU tests of culling, instance lists,
+# shadow fitting and the governor, and renders of the BlocksScene demo's
+# scene, which assembles them as a game would. The renders skip without a GPU.
+if (TARGET blender-support-blocks)
+    nano_add_executable(BlenderSupportBlocksTests
+            SOURCES
+                BlocksTests.cpp
+                BlocksRenderTests.cpp
+                "${PROJECT_SOURCE_DIR}/Apps/BlocksScene/BlocksSceneView.cpp"
+                "${PROJECT_SOURCE_DIR}/Apps/BlocksScene/SceneSurfaceProgram.cpp"
+            TARGETS blender-support-blocks)
+
+    target_compile_definitions(BlenderSupportBlocksTests PRIVATE
+            BLENDER_GOLDEN_OUTPUT_DIRECTORY="${test_golden_output_directory}")
+
+    # Only where the build compiles the blocks' own shaders ahead of time.
+    if (TARGET blender-support-blocks-shaders)
+        target_compile_definitions(BlenderSupportBlocksTests PRIVATE
+                BLENDER_BLOCKS_PRECOMPILED=1)
+    endif ()
+    blender_add_ios_test_bundle(BlenderSupportBlocksTests
+            com.eacpblendersupport.blockstests)
+endif ()
+
 # Android runs nothing at build time: Run<suite>OnAndroid pushes a suite and
 # what it reads to the device or emulator adb reaches, and runs it there.
 if (ANDROID)
@@ -219,7 +243,8 @@ if (ANDROID)
         set(android_samples "${sample_directory}")
     endif ()
 
-    foreach (suite BlenderSupportTests BlenderSupportRenderTests)
+    foreach (suite BlenderSupportTests BlenderSupportRenderTests
+            BlenderSupportBlocksTests)
         if (TARGET ${suite})
             add_custom_target(Run${suite}OnAndroid
                     COMMAND "${CMAKE_COMMAND}"
@@ -275,6 +300,11 @@ if (TARGET MaterialShowcase AND NOT EMSCRIPTEN)
     add_test(NAME MaterialShowcase.check COMMAND MaterialShowcase --check)
 endif ()
 
+# The scene assembled from blender-support-blocks, rendered headlessly.
+if (TARGET BlocksScene AND NOT EMSCRIPTEN)
+    add_test(NAME BlocksScene.check COMMAND BlocksScene --check)
+endif ()
+
 # The web runs the suites under node on the host's file system, so the asset
 # paths above resolve, with one ctest entry per group, as eacp registers its
 # own; the render suite stands down there, node having no WebGPU device. The
@@ -284,7 +314,8 @@ if (EMSCRIPTEN)
     eacp_web_link_options(node_link_options NODE_FILESYSTEM)
     set(web_suites "")
 
-    foreach (suite BlenderSupportTests BlenderSupportRenderTests)
+    foreach (suite BlenderSupportTests BlenderSupportRenderTests
+            BlenderSupportBlocksTests)
         if (TARGET ${suite})
             target_link_options(${suite} PRIVATE ${node_link_options})
             eacp_web_discover_tests(${suite})
@@ -295,7 +326,7 @@ if (EMSCRIPTEN)
     file(WRITE "${CMAKE_BINARY_DIR}/CTestCustom.cmake"
             "set(CTEST_CUSTOM_TESTS_IGNORE ${web_suites})\n")
 
-    foreach (app Viewer MaterialShowcase AnimatedCharacter LitScene)
+    foreach (app Viewer MaterialShowcase AnimatedCharacter LitScene BlocksScene)
         if (TARGET ${app})
             eacp_web_add_app_tests(${app} RUN_FOR 3)
         endif ()

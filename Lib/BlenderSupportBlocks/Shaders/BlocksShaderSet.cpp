@@ -1,0 +1,22 @@
+#include "../Program/BlockVariants.h"
+#include "../Shadows/ShadowCasters.h"
+#include "../Sky/GradientSkyProgram.h"
+
+#include <eacp/GPU/Codegen/ShaderSets.h>
+
+// The programs this library owns, compiled at build time into
+// blender-support-blocks-shaders: a caster per vertex layout, and the sky
+// under every tone curve (one blob on Metal and SPIR-V, one each on D3D12).
+// A game's own programs, composed from the shading functions, go in the
+// game's shader set, listed with makeBlockVariants.
+EACP_SHADER_SET()
+{
+    using namespace BlenderSupport::Blocks;
+
+    visit<ShadowCasterProgram<PositionNormalVertex>,
+          ShadowCasterProgram<PackedPositionNormalVertex>,
+          ShadowCasterProgram<PositionNormalColourVertex>,
+          ShadowCasterProgram<PositionNormalUvVertex>>();
+    visitWithOverrides<GradientSkyProgram>(
+        makeBlockVariants({}, listAllToneCurves()));
+}
