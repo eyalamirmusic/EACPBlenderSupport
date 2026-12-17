@@ -54,7 +54,8 @@ public:
     ModelDeformation deformation() const;
     Span<const Mat4> nodeWorlds() const;
 
-    // The world bounds of the current pose, skinning and morphs applied.
+    // The world bounds of the shown pose (the player's, or the last given to
+    // showPose), skinning, morphs and overrides applied.
     Bounds currentBounds() const;
 
     // Bounds the whole of the current clip stays inside, or the uploaded

@@ -100,7 +100,7 @@ Span<const Mat4> AnimatedModel::nodeWorlds() const
 
 Bounds AnimatedModel::currentBounds() const
 {
-    return posedBounds(model, currentPose());
+    return posedBounds(model, pose.getEvaluatedPose());
 }
 
 Bounds AnimatedModel::framingBounds() const
