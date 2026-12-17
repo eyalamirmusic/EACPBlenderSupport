@@ -20,6 +20,21 @@ std::string importScene(const cgltf_data&, Model&);
 std::string importAnimations(const cgltf_data&, Model&);
 std::string importLevelsOfDetail(const cgltf_data&, Model&);
 
+// cgltf copies most extras into data, but leaves a mesh's (where it looks for
+// targetNames) as offsets into the JSON alone.
+inline Extras readExtras(const cgltf_data& data, const cgltf_extras& extras)
+{
+    if (extras.data)
+        return parseExtras(extras.data);
+
+    if (data.json && extras.end_offset > extras.start_offset
+        && extras.end_offset <= data.json_size)
+        return parseExtras({data.json + extras.start_offset,
+                            extras.end_offset - extras.start_offset});
+
+    return {};
+}
+
 template <typename T>
 int indexOf(const T* item, const T* array)
 {

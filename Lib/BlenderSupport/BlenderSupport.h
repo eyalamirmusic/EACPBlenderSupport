@@ -38,6 +38,8 @@
 #include "Procedural/Quads.h"
 #include "Procedural/SkinnedStrip.h"
 #include "Procedural/Sphere.h"
+#include "Scene/CollisionVolumes.h"
+#include "Scene/Markers.h"
 #include "Scene/PunctualLights.h"
 #include "Scene/SceneBuilding.h"
 #include "Scene/SceneCamera.h"

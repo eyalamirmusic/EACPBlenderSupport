@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Extras.h"
 #include "Texture.h"
 
 #include <limits>
@@ -80,5 +81,7 @@ struct Material
     std::optional<ClearcoatLayer> clearcoat;
     std::optional<TransmissionLayer> transmission;
     std::optional<VolumeLayer> volume;
+
+    Extras extras;
 };
 } // namespace BlenderSupport

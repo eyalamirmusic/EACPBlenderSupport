@@ -326,4 +326,33 @@ auto tRealBlendLive = test("RealBlender/liveModelReexportsASavedBlend") = []
         [&] { return reloads.size() == 2 || !errors.empty(); }, MS {60000}));
     check(reloads.size() == 2 && reloads[1], "saving again reloads in place");
 };
+
+// The export script's Collision collection default and export_extras, through
+// a real Blender: the same volumes and markers as the committed .glb.
+auto tRealBlendGameMarkers = test("RealBlender/importsGameMarkersBlend") = []
+{
+    if (!realBlender("RealBlender/importsGameMarkersBlend"))
+        return;
+
+    auto result = importBlend(ownAsset("src/GameMarkers.blend"));
+    check(result.model.has_value(), result.error);
+    auto exported = importGltf(ownAsset("GameMarkers.glb"));
+    check(exported.model.has_value(), exported.error);
+    if (!result.model || !exported.model)
+        return;
+
+    const auto& model = *result.model;
+    const auto& volumes = model.collisionVolumes;
+    check(volumes.size() == exported.model->collisionVolumes.size());
+    check(model.bounds == exported.model->bounds,
+          "the committed .glb is what this Blender exports");
+
+    auto troughIsMesh = false;
+    for (const auto& volume: volumes)
+        troughIsMesh =
+            troughIsMesh || (volume.name == "Trough" && volume.kind == "mesh");
+    check(troughIsMesh,
+          "the Collision collection gives its objects collision = mesh");
+    check(findMarkersWithPrefix(model, "Spot.").size() == 2);
+};
 #endif

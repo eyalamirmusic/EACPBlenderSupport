@@ -20,6 +20,10 @@ Made in Blender for this repository:
   and a cylinder with two Decimate levels made at export.
   `Tools/blender/make_levels_of_detail.py` builds the `.blend` and
   `Tools/blender/rebuild_assets.py` exports the `.glb` (Blender 5.3.1).
+- `src/GameMarkers.blend` and `GameMarkers.glb`: custom properties, two
+  marker empties and a `Collision` collection of collision-only objects.
+  `Tools/blender/make_game_markers.py` builds the `.blend` and
+  `Tools/blender/rebuild_assets.py` exports the `.glb` (Blender 5.3.1).
 
 ## CC0 1.0 Universal Summary
 

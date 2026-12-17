@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Common.h"
+#include "Extras.h"
 
 #include <string>
 
@@ -21,11 +21,14 @@ struct Node
     // EXT_mesh_gpu_instancing: the mesh is drawn once per entry, each placed
     // by node world x instance TRS. Empty for an ordinary node.
     Vector<TRS> instances;
+
+    Extras extras;
 };
 
 struct Scene
 {
     std::string name;
     Vector<int> roots;
+    Extras extras;
 };
 } // namespace BlenderSupport
