@@ -61,6 +61,7 @@ public:
     }
 
     ShadowCasterProgram<Vertex>& getProgram() { return program; }
+    const ShadowCasterProgram<Vertex>& getProgram() const { return program; }
 
 private:
     template <typename Map>

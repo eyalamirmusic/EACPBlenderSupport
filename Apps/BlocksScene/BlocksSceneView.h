@@ -7,6 +7,7 @@
 #include <eacp/Graphics/Graphics.h>
 
 #include <optional>
+#include <string>
 
 // A small scene assembled from blender-support-blocks the way a game would:
 // meshes in the compact 24-byte layout (a ground quad built here, a cube and a
@@ -46,6 +47,32 @@ struct SceneSettings final
     Blocks::CascadedShadowMapSettings cascades;
     Blocks::ToneCurve toneCurve = Blocks::ToneCurve::SoftShoulderGamma;
     bool cullInstances = true;
+};
+
+// Whose shader set precompiles a program: blender-support-blocks' own (the
+// casters, the sky), or this app's (the surface).
+enum class ProgramOwner
+{
+    Blocks,
+    Scene
+};
+
+// Whether a program loaded precompiled for the values it was prepared with,
+// and how many of the values its owner's shader set lists for it load
+// precompiled too: every one on Metal and Vulkan, whose one blob takes any
+// values, and on D3D12 those the set listed.
+struct ProgramPrecompilation final
+{
+    bool isFullyPrecompiled() const
+    {
+        return loadedPrecompiled && numPrecompiledVariants == numVariants;
+    }
+
+    std::string name;
+    ProgramOwner owner = ProgramOwner::Scene;
+    bool loadedPrecompiled = false;
+    int numPrecompiledVariants = 0;
+    int numVariants = 0;
 };
 
 class BlocksSceneView : public GPU::GPUView
@@ -104,13 +131,9 @@ public:
         return cascadedShadowMap;
     }
 
-    // Whether the last frame's surface program came precompiled for the
-    // overrides it was prepared with.
-    bool isSurfacePrecompiled() const;
-    // How many of these overrides the shown surface program has precompiled:
-    // all of them on Metal and Vulkan, those its shader set listed on D3D12.
-    int countPrecompiledSurfaceVariants(
-        const Vector<GPU::OverrideValues>& variants) const;
+    // The programs the last frame drew with: the surface, the sky and, when
+    // a shadow was cast, the casters. See ProgramPrecompilation.
+    Vector<ProgramPrecompilation> describeDrawnProgramPrecompilation() const;
 
 private:
     void addInstance(SceneMesh mesh, const Mat4& model, const SceneInstance& look);
@@ -157,5 +180,6 @@ private:
 
     std::optional<PipelineKey> preparedKey;
     GPU::OverrideValues preparedSurfaceValues;
+    GPU::OverrideValues preparedSkyValues;
 };
 } // namespace BlocksSceneDemo

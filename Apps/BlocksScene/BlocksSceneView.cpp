@@ -1,6 +1,7 @@
 #include "BlocksSceneView.h"
 
 #include <BlenderSupport/BlenderSupport.h>
+#include <BlenderSupportBlocks/Program/BlockVariants.h>
 
 #include <cmath>
 
@@ -107,6 +108,39 @@ const Vector<Vec4>& propColours()
                                               colourWithHaze(0.95f, 0.95f, 0.92f)};
     return colours;
 }
+
+// What SceneShaderSet.cpp lists for each surface program, and what
+// blender-support-blocks' own set lists for the sky.
+Vector<GPU::OverrideValues> listEverySurfaceVariant()
+{
+    return Blocks::makeBlockVariants(Blocks::listAllShadowFilters(),
+                                     Blocks::listAllToneCurves());
+}
+
+Vector<GPU::OverrideValues> listEverySkyVariant()
+{
+    return Blocks::makeBlockVariants({}, Blocks::listAllToneCurves());
+}
+
+template <typename Program>
+ProgramPrecompilation
+    describePrecompilation(const std::string& name,
+                           ProgramOwner owner,
+                           const Program& program,
+                           const GPU::OverrideValues& preparedValues,
+                           const Vector<GPU::OverrideValues>& listedVariants)
+{
+    auto description = ProgramPrecompilation {};
+    description.name = name;
+    description.owner = owner;
+    description.loadedPrecompiled = program.isPrecompiled(preparedValues);
+    description.numVariants = listedVariants.size();
+
+    for (const auto& values: listedVariants)
+        description.numPrecompiledVariants += program.isPrecompiled(values) ? 1 : 0;
+
+    return description;
+}
 } // namespace
 
 BlocksSceneView::BlocksSceneView(const SceneSettings& settingsToUse)
@@ -210,28 +244,41 @@ float BlocksSceneView::getViewDepthOf(const Vec3& point) const
     return eacp::Maths::dot(point - camera.eye, camera.forward());
 }
 
-bool BlocksSceneView::isSurfacePrecompiled() const
+Vector<ProgramPrecompilation>
+    BlocksSceneView::describeDrawnProgramPrecompilation() const
 {
-    if (settings.shadowKind == SceneShadowKind::Cascades)
-        return cascadedSurface.isPrecompiled(preparedSurfaceValues);
-
-    return surface.isPrecompiled(preparedSurfaceValues);
-}
-
-int BlocksSceneView::countPrecompiledSurfaceVariants(
-    const Vector<GPU::OverrideValues>& variants) const
-{
+    auto programs = Vector<ProgramPrecompilation> {};
     auto cascaded = settings.shadowKind == SceneShadowKind::Cascades;
-    auto count = 0;
 
-    for (const auto& values: variants)
-    {
-        auto precompiled = cascaded ? cascadedSurface.isPrecompiled(values)
-                                    : surface.isPrecompiled(values);
-        count += precompiled ? 1 : 0;
-    }
+    if (cascaded)
+        programs.add(describePrecompilation("cascaded surface",
+                                            ProgramOwner::Scene,
+                                            cascadedSurface,
+                                            preparedSurfaceValues,
+                                            listEverySurfaceVariant()));
+    else
+        programs.add(describePrecompilation("surface",
+                                            ProgramOwner::Scene,
+                                            surface,
+                                            preparedSurfaceValues,
+                                            listEverySurfaceVariant()));
 
-    return count;
+    programs.add(describePrecompilation(
+        "sky", ProgramOwner::Blocks, sky, preparedSkyValues, listEverySkyVariant()));
+
+    auto castShadows = cascaded ? cascadedShadowMap.isEnabled()
+                                      && cascadedShadowMap.getNumCascades() > 0
+                                : shadowMap.isEnabled();
+
+    if (castShadows)
+        programs.add(describePrecompilation("casters",
+                                            ProgramOwner::Blocks,
+                                            cascaded ? cascadeCasters.getProgram()
+                                                     : casters.getProgram(),
+                                            {},
+                                            {}));
+
+    return programs;
 }
 
 void BlocksSceneView::addInstance(SceneMesh mesh,
@@ -341,6 +388,7 @@ void BlocksSceneView::preparePipelines(GPU::Frame& frame)
     auto skyValues = GPU::OverrideValues {};
     Blocks::setToneCurve(skyValues, key.toneCurve);
     sky.prepare(background, skyValues);
+    preparedSkyValues = skyValues;
 
     preparedKey = key;
 }

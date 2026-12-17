@@ -108,7 +108,10 @@ which fetch eacp themselves share one copy.
   `BlenderSupportBlocksTests` (`Tests/BlocksTests.cpp`, CPU;
   `Tests/BlocksRenderTests.cpp`, GPU, skipped without a device) writes PNGs
   to `<build>/Tests/GoldenOutput/Blocks/`, and `BlocksScene --check` renders
-  headlessly.
+  headlessly, failing unless the blocks' programs and its own loaded
+  precompiled (every listed variant) where the build has that target's
+  `<target>-shaders` tool (`BLENDER_BLOCKS_PRECOMPILED`,
+  `BLOCKS_SCENE_PRECOMPILED`).
 - `blender-support-render` links `blender-support-blocks` and builds on it
   (the blocks are added first, and are built whether or not
   `BLENDER_SUPPORT_BUILD_RENDER` is on): its instance buffers hold

@@ -458,7 +458,11 @@ frames headlessly and verifies them, with no window.
 - **BlocksScene**: a scene built from `blender-support-blocks` rather than
   opened from a file: instanced cubes and spheres on a ground, shadowed,
   hazed and under a gradient sky, with the camera turning round it.
-  `--cascades` shadows the whole field with cascaded shadows.
+  `--cascades` shadows the whole field with cascaded shadows. Its `--check`
+  renders both kinds and also fails unless every program it drew with (the
+  blocks' casters and sky, and its own surface) loaded precompiled, with
+  every variant its shader set lists, wherever the build precompiles
+  shaders.
 
 The apps also build for the web (Emscripten and WebGPU), where files come in
 through the browser's chooser and drops on the canvas, and for iOS and
@@ -607,6 +611,7 @@ pass `-DBLENDER_SUPPORT_BUILD_RENDER=OFF` to leave out
 `blender-support-render`, the PBR renderer, with the demos and the test suite
 that use it. `blender-support`, `blender-support-blocks`, `BlocksScene` and
 their tests still build.
+
 Render tests compare against golden images per backend in `Tests/Goldens/`.
 Run them with `BLENDER_SUPPORT_UPDATE_GOLDENS=1` to rewrite the goldens.
 `BlenderSupportBlocksTests` checks the blocks on the CPU and renders

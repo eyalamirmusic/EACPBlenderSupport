@@ -19,3 +19,13 @@ eacp_add_precompiled_shaders(BlocksScene
             SceneShaderSet.cpp
             SceneSurfaceProgram.cpp
         LINK blender-support-blocks)
+
+# --check fails unless every program it draws with loaded precompiled, for each
+# shader set this build compiles ahead of time: the library's and the app's.
+if (TARGET blender-support-blocks-shaders)
+    target_compile_definitions(BlocksScene PRIVATE BLENDER_BLOCKS_PRECOMPILED=1)
+endif ()
+
+if (TARGET BlocksScene-shaders)
+    target_compile_definitions(BlocksScene PRIVATE BLOCKS_SCENE_PRECOMPILED=1)
+endif ()

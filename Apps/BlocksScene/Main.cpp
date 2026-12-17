@@ -1,6 +1,5 @@
 #include "BlocksSceneView.h"
 
-#include <BlenderSupportBlocks/Program/BlockVariants.h>
 #include <eacp/Core/App/Args.h>
 #include <eacp/Core/Utils/Console.h>
 #include <eacp/Core/Utils/Format.h>
@@ -29,20 +28,80 @@ struct OrbitingSceneView final : BlocksSceneDemo::BlocksSceneView
     }
 };
 
-// Reported, not checked: whether the surface came precompiled, and how many of
-// the overrides SceneShaderSet.cpp lists for it would.
-std::string
-    describeSurfacePrecompilation(const BlocksSceneDemo::BlocksSceneView& view)
-{
-    namespace Blocks = BlenderSupport::Blocks;
+using BlocksSceneDemo::ProgramOwner;
+using BlocksSceneDemo::ProgramPrecompilation;
 
-    auto variants = Blocks::makeBlockVariants(Blocks::listAllShadowFilters(),
-                                              Blocks::listAllToneCurves());
-    return eacp::Strings::format(
-        "surface {}, {} of {} variants precompiled",
-        view.isSurfacePrecompiled() ? "precompiled" : "compiled from source",
-        view.countPrecompiledSurfaceVariants(variants),
-        variants.size());
+// Whether this build compiled each owner's shader set ahead of time: not
+// where eacp precompiles nothing (cross-compiling for iOS, Android or the
+// web, or EACP_PRECOMPILE_SHADERS off), where every program compiles from
+// source and nothing is required.
+constexpr bool doesBuildPrecompileBlocksShaders()
+{
+#if defined(BLENDER_BLOCKS_PRECOMPILED)
+    return true;
+#else
+    return false;
+#endif
+}
+
+constexpr bool doesBuildPrecompileSceneShaders()
+{
+#if defined(BLOCKS_SCENE_PRECOMPILED)
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool isPrecompilationRequiredFor(ProgramOwner owner)
+{
+    if (owner == ProgramOwner::Blocks)
+        return doesBuildPrecompileBlocksShaders();
+
+    return doesBuildPrecompileSceneShaders();
+}
+
+std::string describeProgramPrecompilation(const ProgramPrecompilation& program)
+{
+    auto loaded = program.loadedPrecompiled ? "precompiled" : "compiled from source";
+
+    if (program.numVariants == 0)
+        return eacp::Strings::format("{} {}", program.name, loaded);
+
+    return eacp::Strings::format("{} {} ({} of {} variants precompiled)",
+                                 program.name,
+                                 loaded,
+                                 program.numPrecompiledVariants,
+                                 program.numVariants);
+}
+
+// Every program the frame drew with must have loaded precompiled, with every
+// variant its owner's shader set lists, wherever the build precompiles that
+// owner's set: one that compiled from source is a set that missed it.
+bool checkProgramsArePrecompiled(const BlocksSceneDemo::BlocksSceneView& view)
+{
+    auto passed = true;
+    auto described = std::string {};
+
+    for (const auto& program: view.describeDrawnProgramPrecompilation())
+    {
+        auto required = isPrecompilationRequiredFor(program.owner);
+        auto failed = required && !program.isFullyPrecompiled();
+        passed = passed && !failed;
+        described += eacp::Strings::format("{}{}{}",
+                                           described.empty() ? "" : ", ",
+                                           describeProgramPrecompilation(program),
+                                           failed ? " - FAILED" : "");
+    }
+
+    eacp::Console::print(
+        eacp::Strings::format("BlocksScene --check: {}", described));
+
+    if (!passed)
+        eacp::Console::print("BlocksScene --check: a program this build "
+                             "precompiles compiled from source");
+
+    return passed;
 }
 
 bool checkSingleMap()
@@ -59,14 +118,14 @@ bool checkSingleMap()
     const auto& scenePass = view.getScenePass();
     eacp::Console::print(eacp::Strings::format(
         "BlocksScene --check: {} instances in {} draws, {} culled; {} shadow "
-        "casters; {}",
+        "casters",
         scenePass.numInstances,
         scenePass.runs.size(),
         scenePass.numCulled,
-        view.getShadowPass().numInstances,
-        describeSurfacePrecompilation(view)));
+        view.getShadowPass().numInstances));
 
-    return scenePass.numCulled > 0 && !scenePass.runs.empty();
+    auto precompiled = checkProgramsArePrecompiled(view);
+    return scenePass.numCulled > 0 && !scenePass.runs.empty() && precompiled;
 }
 
 bool checkCascades()
@@ -98,13 +157,11 @@ bool checkCascades()
                                          pass.numCulled);
     }
 
-    eacp::Console::print(
-        eacp::Strings::format("BlocksScene --check: {} cascades ({}); {}",
-                              map.getNumCascades(),
-                              casters,
-                              describeSurfacePrecompilation(view)));
+    eacp::Console::print(eacp::Strings::format(
+        "BlocksScene --check: {} cascades ({})", map.getNumCascades(), casters));
 
-    return everyCascadeCasts;
+    auto precompiled = checkProgramsArePrecompiled(view);
+    return everyCascadeCasts && precompiled;
 }
 
 int runCheck()
