@@ -744,7 +744,7 @@ declared shader that still compiles a variant logs the defines no set lists.
 New `isPrecompiled(OverrideValues)` on `ShaderProgram`/`ComputeProgram` and
 `ShaderLibrary::isPrecompiled(PipelineConstants)`. Here: `PbrFeatures` and a new
 `ShadowCasterFeatures` moved into header-only `Shaders/ShaderFeatures.h`, and
-`Shaders/PrecompiledVariants.h` lists the 29 PbrShader sets and 1 caster set
+`Shaders/PrecompiledVariants.h` lists the 29 (now 34, below) PbrShader sets and 1 caster set
 (instanced) that the apps' `--check` runs and the full test suite draw with
 (harvested by instrumenting `Renderer::shaderFor`/`ShadowRenderer::casterFor`).
 `Tests/CMakeLists.txt` now uses `PROJECT_SOURCE_DIR` for asset paths, so the
@@ -759,6 +759,22 @@ synthetic sets. eacp: GPUCodegenTests 388/387/389 and GPUTests 888/871/896
 D3D12 blobs, 960 KB (was 127 KB), so about +830 KB; the shader tool still runs
 in 3.9 s. No change on linux/macOS. A user model with a feature combination
 outside the list still compiles that variant once at run time on D3D12.
+
+*After merging the three branches (2026-12-16, main 67b1ea0, eacp develop
+04e703b, which has #519):* the variant list was re-collected on linux the same
+way, now also running the Viewer's `--check` on every bundled and Khronos
+sample. Transmission adds no value set of its own, but five were missing, from
+Avocado, AnimatedMorphCube, MorphStressTest and TransmissionRoughnessTest, so
+the list is now 34 PbrShader sets and still 1 caster set. Drawing with
+`--shadows` would add 22 more PbrShader sets and 3 caster sets (alpha-masked,
+skinned, morphed); they are left out, so a model shown with shadows on in the
+Viewer may still compile its variant once at run time on D3D12. Fresh Debug builds of main, eacp fetched from GitHub: ctest
+51/52 (`Viewer.liveLinkBlender` skipped), render suite 109/109, and every
+app's `--check` (the Viewer on each bundled and sample model) pass on studio
+(Metal), linux (Vulkan) and win-desktop (D3D12, built with
+`EACP_SHADER_WARNINGS_AS_ERRORS=1`, no shader warnings); web ctest 64/64 on
+studio. On win-desktop the only "no shader set lists its override values"
+lines are the `PrecompiledShaders` group's 5 deliberate ones.
 
 *Real transmission (2026-12-16, branch `phase8-transmission`, merged into
 main):*
@@ -808,12 +824,12 @@ no shader warnings).
   goldens and branches `fix-fxc-pow-warnings`, `phase8-shadersets`,
   `phase6-litroom` and `web-checks`; their worktrees are removed. Later the
   same day: `phase8-materials-polish`, `phase8-transmission` and
-  `phase8-d3d12-variants`.
+  `phase8-d3d12-variants`; their worktrees and the `~/Code/BlenderD3D12Workspace`
+  workspace are removed too.
 - The web lane is green on main: eacp's WebGPU sampler fix
   ([eacp#518](https://github.com/eyalamirmusic/eacp/pull/518)) is merged into
-  develop, and the web ctest passes 61/61 on studio, shadows, instancing and
-  the material extensions included (62/62 on `phase8-materials-polish`, with
-  `MaterialShowcaseExtensionsHeadless`). Visual checks in a browser, Firefox and
+  develop, and the web ctest passes 64/64 on studio, shadows, instancing, the
+  material extensions and `MaterialShowcaseExtensionsHeadless` included. Visual checks in a browser, Firefox and
   Safari are still to do.
 - FXC X3571 `pow` warnings in `PbrShader` on D3D12: fixed and merged.
 - D3D12 override variants are precompiled (merged from `phase8-d3d12-variants`;
