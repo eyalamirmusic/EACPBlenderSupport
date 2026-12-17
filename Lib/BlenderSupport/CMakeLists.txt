@@ -87,6 +87,12 @@ target_link_libraries(blender-support
 
 set_default_target_setting(blender-support)
 add_ide_sources(blender-support)
+eacp_enable_unity_build(blender-support)
+
+# Each keeps a private stb_image implementation, so they stay out of the unity
+# batches, as eacp's ImageStb.cpp does.
+set_source_files_properties(Import/ImageDecode.cpp Lighting/HdrImage.cpp
+        PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 
 # blender_bundle_assets, for this project's apps and any that add the library.
 include("${PROJECT_SOURCE_DIR}/CMake/BundleAssets.cmake")

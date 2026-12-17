@@ -31,7 +31,7 @@ std::string outputTail(const std::string& output)
     return "..." + text.substr(text.size() - reportedOutputLength);
 }
 
-ImportResult failure(std::string message)
+ImportResult blendFailure(std::string message)
 {
     auto result = ImportResult {};
     result.error = std::move(message);
@@ -66,20 +66,20 @@ struct BlendExportJob
     ImportResult finish(const Processes::ProcessResult& run) const
     {
         if (!run.launched)
-            return failure(
+            return blendFailure(
                 Strings::format("Could not start Blender at {}", blender.str()));
 
         if (!run.exited || run.exitCode != 0)
-            return failure(
+            return blendFailure(
                 Strings::format("Blender failed to export {} (exit {}): {}",
                                 blend.fileName(),
                                 run.exitCode,
                                 outputTail(run.output)));
 
         if (!Files::isFile(output))
-            return failure(Strings::format("Blender wrote no model for {}: {}",
-                                           blend.fileName(),
-                                           outputTail(run.output)));
+            return blendFailure(Strings::format("Blender wrote no model for {}: {}",
+                                                blend.fileName(),
+                                                outputTail(run.output)));
 
         auto imported = importGltf(output);
 
@@ -157,7 +157,7 @@ ImportResult importBlend(const FilePath& blend, const BlendImportOptions& option
     auto prepared = prepareJob(blend, options);
 
     if (auto* error = std::get_if<std::string>(&prepared))
-        return failure(*error);
+        return blendFailure(*error);
 
     auto job = std::get<std::shared_ptr<BlendExportJob>>(prepared);
     return job->finish(Processes::run(job->command));
@@ -171,7 +171,7 @@ Threads::Async<ImportResult> importBlendAsync(const FilePath& blend,
 
     if (auto* error = std::get_if<std::string>(&prepared))
     {
-        promise.resolve(failure(*error));
+        promise.resolve(blendFailure(*error));
         return promise.get();
     }
 
@@ -181,7 +181,7 @@ Threads::Async<ImportResult> importBlendAsync(const FilePath& blend,
         .then([job, promise](const Processes::ProcessResult& run)
               { promise.resolve(job->finish(run)); },
               [promise](const std::string& error)
-              { promise.resolve(failure(error)); });
+              { promise.resolve(blendFailure(error)); });
 
     return promise.get();
 }

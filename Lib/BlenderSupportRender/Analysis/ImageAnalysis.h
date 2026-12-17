@@ -25,6 +25,9 @@ float rgbDistance(const Graphics::Color& a, const Graphics::Color& b);
 // The mean of red, green and blue.
 float brightness(const Graphics::Color& colour);
 
+// Both valid and of the same width and height.
+bool sameSize(const Graphics::Image& a, const Graphics::Image& b);
+
 // An inclusive box of pixels, rows counted from the top.
 struct PixelBox
 {

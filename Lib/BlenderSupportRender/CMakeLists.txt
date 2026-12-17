@@ -27,6 +27,7 @@ target_link_libraries(blender-support-render PUBLIC blender-support eacp-gpu)
 
 set_default_target_setting(blender-support-render)
 add_ide_sources(blender-support-render)
+eacp_enable_unity_build(blender-support-render)
 
 # The shader tool reads the headers but cannot link this library, whose
 # embedded blobs are the tool's output.

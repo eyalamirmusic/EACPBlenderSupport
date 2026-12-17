@@ -18,4 +18,10 @@ std::string importMaterials(const cgltf_data&, Model&, const FilePath& directory
 std::string importMeshes(const cgltf_data&, Model&);
 std::string importScene(const cgltf_data&, Model&);
 std::string importAnimations(const cgltf_data&, Model&);
+
+template <typename T>
+int indexOf(const T* item, const T* array)
+{
+    return item ? static_cast<int>(item - array) : -1;
+}
 } // namespace BlenderSupport::Detail

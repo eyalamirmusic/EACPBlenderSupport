@@ -75,12 +75,6 @@ std::string readInstances(const cgltf_node& source, Node& node, Model& model)
     return {};
 }
 
-template <typename T>
-int indexOf(const T* item, const T* array)
-{
-    return item ? static_cast<int>(item - array) : -1;
-}
-
 Vec3 vector3(const float* v)
 {
     return {v[0], v[1], v[2]};

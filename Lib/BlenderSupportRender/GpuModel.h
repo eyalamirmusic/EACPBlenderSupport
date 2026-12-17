@@ -211,6 +211,11 @@ struct GpuModel
     bool isValid() const;
 };
 
+bool hasTexture(const GpuModel& model, const GpuTextureSlot& slot);
+
+// The slot's sampler, or the model's default where the slot names none.
+const GPU::Sampler& samplerFor(const GpuModel& model, const GpuTextureSlot& slot);
+
 // Points the program's instance slot at the batch's transforms, or at the
 // model's identity transform for a single draw (batch null).
 void setInstanceTransforms(GPU::ShaderProgram& program,

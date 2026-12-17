@@ -4,12 +4,6 @@ namespace BlenderSupport::Detail
 {
 namespace
 {
-template <typename T>
-int indexOf(const T* item, const T* array)
-{
-    return item ? static_cast<int>(item - array) : -1;
-}
-
 Interpolation interpolationOf(cgltf_interpolation_type type)
 {
     switch (type)

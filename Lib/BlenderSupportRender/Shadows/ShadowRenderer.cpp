@@ -18,19 +18,6 @@ namespace
 {
 constexpr auto recordWidth = 4;
 
-bool hasTexture(const GpuModel& model, const GpuTextureSlot& slot)
-{
-    return slot.texture >= 0 && slot.texture < model.textures.size()
-           && model.textures[slot.texture].isValid();
-}
-
-const GPU::Sampler& samplerFor(const GpuModel& model, const GpuTextureSlot& slot)
-{
-    auto valid = slot.sampler >= 0 && slot.sampler < model.samplers.size()
-                 && model.samplers[slot.sampler].isValid();
-    return valid ? model.samplers[slot.sampler] : model.defaultSampler;
-}
-
 bool castsShadow(const ShadowCaster& caster)
 {
     const auto& primitive = *caster.primitive;

@@ -17,19 +17,6 @@ HostVec3 hostVec3(const Vec3& value)
     return HostVec3 {value.x, value.y, value.z};
 }
 
-bool hasTexture(const GpuModel& model, const GpuTextureSlot& slot)
-{
-    return slot.texture >= 0 && slot.texture < model.textures.size()
-           && model.textures[slot.texture].isValid();
-}
-
-const GPU::Sampler& samplerFor(const GpuModel& model, const GpuTextureSlot& slot)
-{
-    auto valid = slot.sampler >= 0 && slot.sampler < model.samplers.size()
-                 && model.samplers[slot.sampler].isValid();
-    return valid ? model.samplers[slot.sampler] : model.defaultSampler;
-}
-
 const GPU::Texture& textureFor(const GpuModel& model, const GpuTextureSlot& slot)
 {
     return hasTexture(model, slot) ? model.textures[slot.texture]

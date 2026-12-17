@@ -682,6 +682,19 @@ GpuInstanceTransform GpuInstanceTransform::of(const Mat4& instanceMatrix)
             normal.column(2)};
 }
 
+bool hasTexture(const GpuModel& model, const GpuTextureSlot& slot)
+{
+    return slot.texture >= 0 && slot.texture < model.textures.size()
+           && model.textures[slot.texture].isValid();
+}
+
+const GPU::Sampler& samplerFor(const GpuModel& model, const GpuTextureSlot& slot)
+{
+    auto valid = slot.sampler >= 0 && slot.sampler < model.samplers.size()
+                 && model.samplers[slot.sampler].isValid();
+    return valid ? model.samplers[slot.sampler] : model.defaultSampler;
+}
+
 void setInstanceTransforms(GPU::ShaderProgram& program,
                            const GpuModel& model,
                            const InstanceBatch* batch)

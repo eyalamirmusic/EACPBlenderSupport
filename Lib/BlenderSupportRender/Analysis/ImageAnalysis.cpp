@@ -9,17 +9,17 @@ namespace BlenderSupport::Render
 {
 namespace
 {
-bool sameSize(const Graphics::Image& a, const Graphics::Image& b)
-{
-    return a.isValid() && b.isValid() && a.width() == b.width()
-           && a.height() == b.height();
-}
-
 float pixelCount(const Graphics::Image& image)
 {
     return static_cast<float>(std::max(image.width() * image.height(), 1));
 }
 } // namespace
+
+bool sameSize(const Graphics::Image& a, const Graphics::Image& b)
+{
+    return a.isValid() && b.isValid() && a.width() == b.width()
+           && a.height() == b.height();
+}
 
 bool isNearRgb(const Graphics::Color& actual,
                const Graphics::Color& expected,

@@ -1,4 +1,5 @@
 #include "ImageComparison.h"
+#include "ImageAnalysis.h"
 
 #include <eacp/Core/Utils/Console.h>
 #include <eacp/Core/Utils/Environment.h>
@@ -35,12 +36,6 @@ int pixelError(const Color& actual, const Color& expected, int& sum)
     }
 
     return largest;
-}
-
-bool sameSize(const Image& a, const Image& b)
-{
-    return a.isValid() && b.isValid() && a.width() == b.width()
-           && a.height() == b.height();
 }
 
 FilePath

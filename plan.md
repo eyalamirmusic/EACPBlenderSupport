@@ -261,7 +261,7 @@ or Khronos PBR Neutral, plus exposure).
   assets are reproducible and reviewable, after building any missing source `.blend`
   from its script (`make_two_bone_rig.py` → `TwoBoneRig.blend`; `--regenerate` rebuilds
   them all). Run as `python3 Tools/blender/rebuild_assets.py [--blender <path>]` where
-  Blender is installed (the MacBook so far, §13 Q4). Each export records
+  Blender is installed (the MacBook, studio and win, §13 Q4). Each export records
   `asset.extras.blenderVersion`.
 - `measure_live_link.py --viewer <Viewer>`: times save-in-Blender → Viewer reload end to
   end (headless Blender + add-on + `live_link_saves.py`, `Viewer --check-live-link`);
@@ -660,12 +660,11 @@ box-filter passes instead of `generateMipmaps`).
     `n + 1` times (`live_link_saves.py`), and fails if any save takes 2 s or
     more to reach the Viewer. Without Blender it exits 77, which ctest
     reports as skipped.
-  - Still open: none of the build boxes has Blender installed. It is on this
-    MacBook only, so the real-Blender tests and `Viewer.liveLinkBlender` were
-    run on studio against a temporary copy of the MacBook's Blender.app
-    (`BLENDER_SUPPORT_BLENDER`), since removed; on linux and win they skip.
-    The add-on has not been clicked through in Blender's GUI (panel layout,
-    Install from Disk).
+  - Still open: linux has no Blender (§13 Q4: Fedora's 5.3.0 needs
+    `sudo dnf install blender`), so the real-Blender tests skip there.
+    studio and win have Blender 5.3.1, and `Viewer.liveLinkBlender` passes on
+    both. The add-on has not been clicked through in Blender's GUI (panel
+    layout, Install from Disk).
 
 ### Phase 8: extensions and polish (pick by need)
 - [x] KHR_materials_emissive_strength / clearcoat / transmission / ior / specular / unlit
@@ -912,8 +911,10 @@ group's 5 "no shader set lists its override values" lines); web ctest 64/64
 on studio. eacp develop 04e703b.
 
 ### Housekeeping and loose ends
-- Blender 5.3.1 is on the MacBook only (§13 Q4); the build boxes skip the
-  real-Blender tests unless `BLENDER_SUPPORT_BLENDER` points at a copy.
+- Blender 5.3.1 is on the MacBook, studio and win (§13 Q4). linux has none
+  and still skips the real-Blender tests. Installing it there needs
+  `sudo dnf install blender`, which gives Fedora's 5.3.0. mbp-win-arm also
+  has none.
 - The live-link add-on has not been clicked through in Blender's GUI yet.
 - Merged into main on 2026-12-16: the 14 Metal/D3D12 `ExtensionGolden`
   goldens and branches `fix-fxc-pow-warnings`, `phase8-shadersets`,
@@ -1004,17 +1005,32 @@ and merged into main (§11 Phase 5 and 8).
    glTF-Sample-Viewer does; exposure brings scenes into range.
 4. **Blender availability:** which boxes have Blender (version)? Needed for
    `rebuild_assets.py`, `.blend` opening and the live-link tests.
-   *Answer (checked again 2026-12-16):* Blender **5.3.1** (built 2026-12-08,
-   glTF exporter "Khronos glTF Blender I/O v5.3.43") is installed on the
-   **MacBook** only, at `/Applications/Blender.app`. studio, linux and win still
-   have none (no `/Applications/Blender*.app` or Spotlight hit on studio,
-   nothing on PATH, `/opt` or flatpak on linux, no `C:/Program Files/Blender
-   Foundation` or winget package on win). The assets were rebuilt with the
-   MacBook's Blender, and the real-Blender tests ran on studio against a
-   temporary copy of it. For those tests to run on their own, install
-   Blender on studio as well (`/Applications`, where `findBlender`,
-   `rebuild_assets.py` and `measure_live_link.py` look), or point
-   `BLENDER_SUPPORT_BLENDER` at one.
+   *Answer (updated 2026-12-16):* Blender **5.3.1** (built 2026-12-08,
+   glTF exporter "Khronos glTF Blender I/O v5.3.43") is installed on:
+   - **MacBook**: `/Applications/Blender.app`.
+   - **studio**: `/Applications/Blender.app`, a copy of the MacBook's (signature
+     valid). `findBlender` and both scripts find it there.
+   - **win**: `C:/Program Files/Blender Foundation/Blender 5.3/blender.exe`, from
+     the official x64 MSI (SHA256 matched the published `blender-5.3.1.sha256`,
+     Authenticode signed by Blender Foundation). `findBlender` looks there
+     itself. The scripts look only at `BLENDER_SUPPORT_BLENDER`, PATH and
+     `/Applications`, so the machine-level `BLENDER_SUPPORT_BLENDER` points at
+     it. Both `ssh win` and `ssh win-desktop` see it.
+   - **linux**: none yet. blender.org has no Linux arm64 build and Flathub has
+     no aarch64 `org.blender.Blender`. Fedora's `blender` 5.3.0-3.fc45 is the
+     only aarch64 option, and it needs 25 shared libraries and Python modules
+     that are not installed, so it needs `sudo dnf install blender`. That is
+     5.3.0, not 5.3.1.
+   - **mbp-win-arm**: not installed. The VM was stopped. The official
+     `blender-5.3.1-windows-arm64.msi` is the one to use.
+
+   On studio and win-desktop, `BlenderLocator`, `BlendImport`, `RealBlender`
+   (which really ran Blender, with no "skipped" line) and
+   `Viewer.liveLinkBlender` passed. The live-link reload took 266 ms on
+   average (worst 301 ms) on studio and 293 ms on average (worst 363 ms) on
+   win. `rebuild_assets.py`, run into a temporary folder, wrote `LitRoom.glb`
+   and `TwoBoneRig.glb` byte-identical to the committed assets on both
+   machines.
 5. **Render goldens:** per-backend goldens committed to the repo, or tolerance-only
    structural checks plus manual comparison?
    *Decided (Phase 3):* both. Structural checks stay, and `Golden/*` tests in
