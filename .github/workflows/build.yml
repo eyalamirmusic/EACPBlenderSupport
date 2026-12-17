@@ -278,8 +278,12 @@ jobs:
   # the demos and the render suite compile in the job after this one, off
   # this lane's critical path.
   build-ios:
-    name: iOS Simulator
+    name: iOS Simulator (boot ${{ matrix.boot }})
     runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        boot: [after-build, early]
     permissions:
       contents: read
       actions: write
@@ -289,13 +293,26 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Boot the simulator in the background
+        if: matrix.boot == 'early'
+        run: |
+          (
+            echo "[$(date -u +%T)] finding a simulator"
+            udid=$(xcrun simctl list devices available --json | jq -r \
+              '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+            echo "[$(date -u +%T)] booting $udid"
+            xcrun simctl boot "$udid"
+            echo "[$(date -u +%T)] boot returned"
+            echo "$udid" > "$RUNNER_TEMP/simulator-udid"
+          ) > "$RUNNER_TEMP/simulator-boot.log" 2>&1 &
+
       - name: Set up the compiler cache
         uses: hendrikmuhs/ccache-action@f09c25b45002a07be2955cbe52e8cee55643f89d # v1.2.24
         with:
           key: ios-simulator
           max-size: 1G
           evict-old-files: job
-          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || github.head_ref == 'ci/faster-tests' }}
+          save: ${{ matrix.boot == 'after-build' && (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.head_ref == 'ci/faster-tests') }}
 
       - name: Prune this lane's older compiler caches
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -346,11 +363,18 @@ jobs:
         timeout-minutes: 15
         run: |
           stamp() { echo "[$(date -u +%T)] $*"; }
-          stamp "finding a simulator"
-          SIMULATOR_UDID=$(xcrun simctl list devices available --json | jq -r \
-            '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
-          stamp "booting $SIMULATOR_UDID"
-          xcrun simctl boot "$SIMULATOR_UDID"
+          if [ "${{ matrix.boot }}" = early ]; then
+            stamp "waiting for the background boot"
+            until [ -s "$RUNNER_TEMP/simulator-udid" ]; do sleep 1; done
+            cat "$RUNNER_TEMP/simulator-boot.log"
+            SIMULATOR_UDID=$(cat "$RUNNER_TEMP/simulator-udid")
+          else
+            stamp "finding a simulator"
+            SIMULATOR_UDID=$(xcrun simctl list devices available --json | jq -r \
+              '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+            stamp "booting $SIMULATOR_UDID"
+            xcrun simctl boot "$SIMULATOR_UDID"
+          fi
           stamp "waiting for its launchd"
           until xcrun simctl spawn "$SIMULATOR_UDID" launchctl list > /dev/null 2>&1; do
             sleep 1
@@ -398,44 +422,6 @@ jobs:
 
       - name: Build
         run: cmake --build build --config RelWithDebInfo -- -sdk iphonesimulator
-
-  # Temporary: times a first boot of the runner's own iPhone against one
-  # simctl create makes, to pick between them.
-  ios-boot-experiment:
-    name: iOS boot experiment (${{ matrix.device }})
-    runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        device: [premade, fresh]
-    steps:
-      - name: Time the boot
-        timeout-minutes: 15
-        run: |
-          stamp() { echo "[$(date -u +%T)] $*"; }
-          xcrun simctl list runtimes available
-          if [ "${{ matrix.device }}" = fresh ]; then
-            runtime=$(xcrun simctl list runtimes available --json | jq -r \
-              '[.runtimes[] | select(.platform == "iOS")] | last | .identifier')
-            devtype=$(xcrun simctl list runtimes available --json | jq -r \
-              '[.runtimes[] | select(.platform == "iOS")] | last
-               | [.supportedDeviceTypes[] | select(.name | startswith("iPhone"))] | last | .identifier')
-            stamp "creating $devtype on $runtime"
-            udid=$(xcrun simctl create ci-iphone "$devtype" "$runtime")
-          else
-            udid=$(xcrun simctl list devices available --json | jq -r \
-              '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
-          fi
-          stamp "booting $udid"
-          xcrun simctl boot "$udid"
-          stamp "boot returned"
-          until xcrun simctl spawn "$udid" launchctl list > /dev/null 2>&1; do sleep 1; done
-          stamp "spawn works"
-          xcrun simctl bootstatus "$udid" > /dev/null
-          stamp "bootstatus finished"
-          xcrun simctl bootstatus "$udid" -d | tail -40
-          xcrun simctl shutdown "$udid"
-          stamp "shut down"
 
   # Everything this project builds for Android, through the NDK's clang: the
   # library, the four demos and both suites. The configure also writes the
@@ -573,6 +559,7 @@ jobs:
         run: cmake --build build
 
       # The headless-Chrome entries spend much of their time starting Chrome
-      # and waiting on it, so three times the runner's cores run at once.
+      # and waiting on it, so twice the runner's cores run at once. Three
+      # times as many starve SwiftShader and time the headless entries out.
       - name: Test
-        run: ctest --test-dir build --output-on-failure -j 12 --timeout 300
+        run: ctest --test-dir build --output-on-failure -j 8 --timeout 300
