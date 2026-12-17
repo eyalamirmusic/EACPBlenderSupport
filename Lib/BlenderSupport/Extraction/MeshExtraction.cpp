@@ -207,7 +207,8 @@ private:
     void placeBakedMeshesAtTheOrigin()
     {
         for (int index = 0; index < meshes.size(); ++index)
-            meshes[index].placements.add(MeshPlacement {groupNodes[index]});
+            meshes[index].placements.add(
+                MeshPlacement {groupNodes[index], {}, false});
     }
 
     void placeDraw(const MeshDraw& draw)

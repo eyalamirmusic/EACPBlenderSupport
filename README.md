@@ -29,6 +29,40 @@ within that directory (the working directory by default) or within the file's
 parent directory for path-based imports. Embedded data URIs also work.
 `importModel` picks the importer from the file's extension.
 
+## Meshes for a game's own renderer
+
+A game that draws with its own shaders and vertex layout takes the triangles
+out with `extractMeshes` (`Extraction/MeshExtraction.h`), with no GPU: one
+`ExtractedMesh` per material by default, each a set of flat arrays (only the
+attributes asked for) and `uint32_t` indices, with its bounds, its bounding
+radius around the origin, its material's name and its colour.
+
+```cpp
+auto options = BlenderSupport::MeshExtractionOptions {};
+options.attributes.uv0 = true;
+options.colours = BlenderSupport::VertexColours::FromMesh;
+options.palette.setSrgbColour("Hay", {0.93f, 0.78f, 0.35f, 1.f});
+
+auto meshes = BlenderSupport::extractMeshes(model, options);
+const auto* hay = BlenderSupport::findExtractedMesh(meshes, "Hay");
+```
+
+- `transforms`: `BakeIntoVertices` (the default) applies each node's world
+  matrix and `EXT_mesh_gpu_instancing` instances to the vertices, reversing the
+  winding under a mirror; `KeepAsPlacements` leaves the vertices in their
+  mesh's space and lists every node (and instance) that draws the mesh as a
+  `MeshPlacement`, for a game that instances it.
+- `grouping`: `OnePerMaterial` merges the primitives that share a material
+  (across the scene when baked, within a mesh when kept), `OnePerPrimitive`
+  keeps them apart, `OneForEverything` puts every material in one mesh.
+- `colours`: none, the mesh's `COLOR_0`, the material's colour, or both
+  multiplied. The material's colour is the `MaterialPalette`'s for its name
+  when it has one, else its base colour, so a game can recolour a model by
+  material name.
+
+`Extraction/MaterialColours.h` has the sRGB conversions, each material's base
+colour in linear and sRGB (`listMaterialColours`), and `findMaterialIndex`.
+
 ## glTF extensions
 
 | Extension | Support |
