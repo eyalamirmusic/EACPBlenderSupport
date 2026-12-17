@@ -28,10 +28,12 @@ CPMAddPackage(
         DOWNLOAD_ONLY YES
         ${import_fetch_quiet})
 
-# v1.3. Only the decoder sources are compiled (EXT/KHR_meshopt_compression).
+# Past v1.3, at #1111: v1.3 takes MSVC's NEON intrinsics under clang-cl on
+# ARM64, which lld-link cannot resolve. Only the decoder sources are compiled
+# (EXT/KHR_meshopt_compression).
 CPMAddPackage(
         NAME meshoptimizer
         GITHUB_REPOSITORY zeux/meshoptimizer
-        GIT_TAG 9e1f07b159d3cb777f1c67ed31fc11fd117986f4
+        GIT_TAG 8547fc321b782a2235dfc14c65a346a640544cd8
         DOWNLOAD_ONLY YES
         ${import_fetch_quiet})
