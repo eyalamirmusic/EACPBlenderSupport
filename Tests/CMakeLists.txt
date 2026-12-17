@@ -50,6 +50,7 @@ if (EACP_HAS_GPU)
                 EnvironmentRenderTests.cpp
                 GoldenImages.cpp
                 GoldenRenderTests.cpp
+                GoldenScenes.cpp
                 InstancingRenderTests.cpp
                 KhronosMaterialRenderTests.cpp
                 MaterialExtensionRenderTests.cpp
