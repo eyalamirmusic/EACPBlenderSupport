@@ -1,0 +1,441 @@
+name: Build
+
+# Mirrors eacp's .github/workflows/build.yml (same lanes, runners, actions,
+# ccache and unity build setup), adapted to this repository: eacp is fetched
+# by CPM from its develop branch, the WebView module is off (CMake/Findeacp.cmake),
+# and the suites are BlenderSupportTests, BlenderSupportRenderTests and the
+# demos' headless --check entries.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A shader compiler's warning fails the lane: in eacp's build-time shader tool
+# and as a ShaderCompilationError at run time.
+env:
+  EACP_SHADER_WARNINGS_AS_ERRORS: '1'
+
+# A new push to a pull request cancels the run it supersedes. A push to main
+# gets a group of its own, so none of those is ever cancelled or left pending
+# behind another.
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Universal Binary
+            os: macos-latest
+            cache-key: macos-universal
+            cmake-flags: '-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"'
+          - name: Linux GCC
+            os: ubuntu-latest
+            cache-key: linux-gcc
+            cmake-flags: '-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++'
+          - name: Linux Clang
+            os: ubuntu-latest
+            cache-key: linux-clang
+            cmake-flags: '-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++'
+          # The one Linux lane with a Vulkan device: Mesa's lavapipe. The two
+          # lanes above have no ICD, so the render suite self-skips there and
+          # the demos' --check entries, which fail without a device, are left
+          # out of their test step.
+          - name: Linux Clang Vulkan
+            os: ubuntu-latest
+            cache-key: linux-clang
+            vulkan: true
+            cmake-flags: '-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++'
+          - name: Windows MSVC
+            os: windows-latest
+            cache-key: windows-msvc-x64
+            msvc-arch: x64
+            cmake-flags: ''
+          - name: Windows Clang
+            os: windows-latest
+            cache-key: windows-clang-x64
+            msvc-arch: x64
+            clang-cl: x64
+            cmake-flags: ''
+          # eacp's ARM64 lanes pass -DEACP_BUILD_WEBVIEW=OFF; this project
+          # turns the WebView off on every lane already.
+          - name: Windows MSVC ARM64
+            os: windows-11-arm
+            cache-key: windows-msvc-arm64
+            msvc-arch: arm64
+            cmake-flags: ''
+          - name: Windows Clang ARM64
+            os: windows-11-arm
+            cache-key: windows-clang-arm64
+            msvc-arch: arm64
+            clang-cl: ARM64
+            cmake-flags: ''
+
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+
+    # actions: write lets a main push delete its lane's older caches.
+    permissions:
+      contents: read
+      actions: write
+
+    # EACP_HEADLESS keeps windows off a Linux runner with no session.
+    # EACP_VK_SOFTWARE picks the CPU Vulkan device, which on a runner is the
+    # only one there is.
+    #
+    # CCACHE_DEPEND: ccache hashes the source and the include files the
+    # compiler's own dependency output names (-MD, /showIncludes) instead of
+    # running the preprocessor a second time, so a miss costs the compile and
+    # nothing more.
+    env:
+      CCACHE_DEPEND: '1'
+      EACP_HEADLESS: ${{ startsWith(matrix.os, 'ubuntu') && '1' || '' }}
+      EACP_VK_SOFTWARE: ${{ matrix.vulkan && '1' || '' }}
+
+    steps:
+      - uses: actions/checkout@v6
+
+      # The ccache action's binary install unpacks ccache's zip with `unzip`
+      # through Git's sh, and Git for Windows 2.56.1, on the newer Windows
+      # images, no longer ships one (hendrikmuhs/ccache-action#487). Where it
+      # is missing, a stand-in of that name runs Windows' own bsdtar.
+      - name: Provide unzip for the compiler cache install
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          if command -v unzip; then exit 0; fi
+          shim="$(cygpath -u "$RUNNER_TEMP")/unzip-shim"
+          mkdir -p "$shim"
+          printf '#!/bin/sh\nexec /c/Windows/System32/tar.exe -xf "$1" -C "$3"\n' \
+            > "$shim/unzip"
+          chmod +x "$shim/unzip"
+          cygpath -w "$shim" >> "$GITHUB_PATH"
+
+      # A ccache per compiler and architecture, kept in the Actions cache (the
+      # two Linux Clang lanes compile identical objects and share one). Only a
+      # push to main saves, and the eviction keeps each saved cache to what
+      # this build touched; every other run restores main's. The Windows x64
+      # image carries Strawberry Perl's ccache 4.9.1 on PATH, so Windows lanes
+      # install ccache's own current release instead.
+      - name: Set up the compiler cache
+        uses: hendrikmuhs/ccache-action@f09c25b45002a07be2955cbe52e8cee55643f89d # v1.2.24
+        with:
+          key: ${{ matrix.cache-key }}
+          max-size: 1G
+          evict-old-files: job
+          install: ${{ runner.os == 'Windows' && 'binary' || 'detect' }}
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      # Each main push saves a new entry per lane and nothing removes the old
+      # ones. The cache is restored by now and the job's post step saves this
+      # run's, so keeping the newest one leaves two per lane. A failed prune
+      # never fails the lane.
+      - name: Prune this lane's older compiler caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: ccache-${{ matrix.cache-key }}-
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --key "$CACHE_PREFIX" \
+            --ref refs/heads/main --sort created_at --order desc --limit 100 \
+            --json id,key \
+            --jq '.[] | select(.key | test("^" + env.CACHE_PREFIX + "[0-9]{4}-")) | .id' \
+            | tail -n +2 | while read -r id; do
+              gh cache delete --repo "$GITHUB_REPOSITORY" "$id"
+            done
+
+      # What eacp's Linux backend links or generates code with: Wayland,
+      # xkbcommon, libdecor and wayland-scanner, XCB, and FreeType, HarfBuzz
+      # and fontconfig. WebKitGTK and the font packages eacp's own lanes add
+      # are left out: the WebView is off here and nothing here tests text.
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libcurl4-openssl-dev clang \
+            libwayland-dev wayland-protocols libwayland-bin libxkbcommon-dev \
+            libdecor-0-dev pkg-config \
+            libxcb1-dev libxcb-xkb-dev libxkbcommon-x11-dev \
+            libxcb-randr0-dev libxcb-xfixes0-dev libxcb-cursor-dev \
+            libxcb-icccm4-dev libxcb-xinput-dev libxcb-xtest0-dev \
+            libfreetype-dev libharfbuzz-dev libfontconfig-dev
+
+      # Nothing links the loader or lavapipe - volk opens libvulkan.so.1 at
+      # runtime - so this is the Vulkan lane's alone.
+      - name: Install the Vulkan runtime
+        if: matrix.vulkan
+        run: sudo apt-get install -y mesa-vulkan-drivers libvulkan1 vulkan-tools
+
+      # Before the build: NanoTest discovers cases by running every test
+      # binary with --list-tests at build time, so a lane whose ICD never
+      # arrived would fail there with nothing useful to say.
+      - name: Show the Vulkan device
+        if: matrix.vulkan
+        run: vulkaninfo --summary
+
+      - name: Set up MSVC environment
+        if: runner.os == 'Windows'
+        uses: egor-tensin/vs-shell@54e4148eac794e4580591c2e0b7750f14b7891fc # v2
+        with:
+          arch: ${{ matrix.msvc-arch }}
+
+      # The clang-cl that ships inside Visual Studio, not whichever one is first
+      # on PATH: an MSVC STL newer than the image's standalone LLVM refuses to
+      # compile (STL1000). CMake takes CC and CXX as the compilers on a first
+      # configure.
+      - name: Use Visual Studio's clang-cl
+        if: matrix.clang-cl
+        run: |
+          $clang = "$env:VCINSTALLDIR\Tools\Llvm\${{ matrix.clang-cl }}\bin\clang-cl.exe"
+          if (-not (Test-Path $clang)) { throw "No clang-cl at $clang" }
+          & $clang --version
+          "CC=$clang" >> $env:GITHUB_ENV
+          "CXX=$clang" >> $env:GITHUB_ENV
+
+      # EACP_CI_BUILD is eacp's switch for its CI flag set: it forces
+      # EACP_UNITY_BUILD on, which eacp's libraries and this project's
+      # (eacp_enable_unity_build) follow, and leaves the PCH off, which ccache
+      # cannot cache. ccache is the launcher for every language the lane
+      # compiles, Objective-C++ on macOS among them. Windows embeds debug info
+      # in each object (/Z7): the default /Zi writes one PDB per target, which
+      # no per-object cache can restore. No target uses C++20 modules, so the
+      # scan pass is off. Warnings are errors on every lane.
+      - name: Configure
+        run: >
+          cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DEACP_CI_BUILD=ON
+          -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+          -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ${{ runner.os == 'macOS' && '-DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache' || '' }}
+          ${{ runner.os == 'Windows' && '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded' || '' }}
+          ${{ matrix.cmake-flags }}
+
+      - name: Build
+        run: cmake --build build
+
+      # Every ctest step gives a test without a TIMEOUT of its own 300 s, so a
+      # hung suite fails the lane in minutes. The Linux lanes without a device
+      # leave out the demos' --check entries, which fail rather than skip
+      # without one. Viewer.liveLinkBlender skips (77) on every lane: no
+      # runner has Blender.
+      - name: Test
+        run: >
+          ctest --test-dir build --output-on-failure -j 4 --timeout 300
+          ${{ runner.os == 'Linux' && !matrix.vulkan && '-E "^(Viewer|MaterialShowcase|AnimatedCharacter|LitScene)\."' || '' }}
+
+      # A test binary that crashes on macOS logs only its signal; the stack is
+      # in the report ReportCrash writes, so a failed lane keeps those.
+      - name: Upload macOS crash reports
+        if: failure() && runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-reports-macos
+          path: |
+            ~/Library/Logs/DiagnosticReports/*.ips
+            ~/Library/Logs/DiagnosticReports/*.crash
+          if-no-files-found: warn
+
+      # Render images written by failed golden comparisons, for any lane.
+      - name: Upload golden output
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-output-${{ matrix.cache-key }}${{ matrix.vulkan && '-vulkan' || '' }}
+          path: build/Tests/GoldenOutput
+          if-no-files-found: ignore
+
+      # The Vulkan 1.0 barrier, timestamp and submit calls a device without
+      # VK_KHR_synchronization2 takes, on render passes: the combination a
+      # Mali-G71 runs.
+      - name: Test the render suite on legacy barriers
+        if: matrix.vulkan
+        env:
+          EACP_VK_RENDER_PASSES: '1'
+          EACP_VK_LEGACY_SYNC: '1'
+        run: build/Tests/BlenderSupportRenderTests
+
+      # lavapipe is a 1.3 device; this forces the render-pass path a Vulkan 1.1
+      # device takes, so both paths stay covered.
+      - name: Test the render suite on render passes
+        if: matrix.vulkan
+        env:
+          EACP_VK_RENDER_PASSES: '1'
+        run: build/Tests/BlenderSupportRenderTests
+
+  build-ios:
+    name: iOS Simulator
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Configure
+        run: >
+          cmake -G Xcode -B build
+          -DCMAKE_SYSTEM_NAME=iOS
+          -DCMAKE_OSX_SYSROOT=iphonesimulator
+          -DCMAKE_OSX_ARCHITECTURES=arm64
+          -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
+          -DEACP_CI_BUILD=ON
+          -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+
+      - name: Build
+        run: cmake --build build --config RelWithDebInfo -- -sdk iphonesimulator
+
+      # The simulator boots here, after the build: booting it alongside the
+      # build stalled the Xcode generator's compiler checks behind
+      # CoreSimulator. simctl launch does not relay the app's exit code, so
+      # the step reads NanoTest's summary line; a run that never exits hits
+      # the timeout. The suite reads its assets from the source and build
+      # trees, which the simulator shares with the host.
+      - name: Test BlenderSupportTests in the simulator
+        timeout-minutes: 20
+        run: |
+          SIMULATOR_UDID=$(xcrun simctl list devices available --json | jq -r \
+            '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl boot "$SIMULATOR_UDID"
+          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+          xcrun simctl install "$SIMULATOR_UDID" \
+            build/Tests/RelWithDebInfo-iphonesimulator/BlenderSupportTests.app
+          xcrun simctl launch --console-pty "$SIMULATOR_UDID" com.eacpblendersupport.tests \
+            | tee blender-support-tests.log
+          grep -Eq '^[0-9]+ passed, 0 failed' blender-support-tests.log
+
+  # Everything this project builds for Android, through the NDK's clang: the
+  # library, the four demos and both suites. The configure also writes the
+  # Android Studio project, so the Gradle templates are exercised; nothing
+  # runs it, and nothing runs the suites (Run<suite>OnAndroid needs a device
+  # or an emulator).
+  build-android:
+    name: Android arm64-v8a
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: 30.0.16248370
+
+    steps:
+      - uses: actions/checkout@v6
+
+      # The runner's SDK carries sdkmanager and a few older NDKs, and names
+      # one of them in ANDROID_NDK_HOME; the configure names the one it
+      # installed.
+      - name: Install Ninja, the NDK and a platform
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "platforms;android-35"
+
+      - name: Configure
+        run: cmake -G Ninja -B build -DCMAKE_SYSTEM_NAME=Android -DEACP_ANDROID_NDK_VERSION=$NDK_VERSION -DCMAKE_BUILD_TYPE=RelWithDebInfo -DEACP_CI_BUILD=ON -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+
+      # What a configure that names nothing picks through
+      # CMake/AndroidToolchain.cmake: the newest NDK and the newest platform in
+      # the SDK, with no NDK variable to point elsewhere.
+      - name: Configure with the newest NDK and platform
+        run: |
+          unset ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK
+          cmake -G Ninja -B build-floating -DCMAKE_SYSTEM_NAME=Android -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+          grep -A2 "compileSdk" build-floating/AndroidStudio/Viewer/build.gradle.kts
+
+      - name: Build
+        run: cmake --build build
+
+  # The web target: Emscripten's wasm32. BlenderSupportTests runs under node,
+  # one ctest entry per group; the render suite stands down there (node has no
+  # WebGPU device). The demos' <app>Headless smokes, the Viewer<sample>
+  # entries and the WebGolden.<scene> comparisons run in headless Chrome on
+  # its SwiftShader WebGPU adapter. Debug, as eacp's web lane: an optimised
+  # web build prints none of Emscripten's ASSERTIONS the app entries fail on.
+  build-web:
+    name: Web Emscripten
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    env:
+      CCACHE_DEPEND: '1'
+      CCACHE_COMPILERCHECK: string:emscripten-7.0.0
+      EMSCRIPTEN_VERSION: 7.0.0
+
+    steps:
+      - uses: actions/checkout@v6
+
+      # em++ is a script emsdk writes afresh on every run, so ccache's default
+      # compiler check, its modification time, would miss every object;
+      # CCACHE_COMPILERCHECK names the release instead. Keep the two versions
+      # above in step with eacp's web lane.
+      - name: Set up the compiler cache
+        uses: hendrikmuhs/ccache-action@f09c25b45002a07be2955cbe52e8cee55643f89d # v1.2.24
+        with:
+          key: web-emscripten
+          max-size: 1G
+          evict-old-files: job
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Prune this lane's older compiler caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: ccache-web-emscripten-
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --key "$CACHE_PREFIX" \
+            --ref refs/heads/main --sort created_at --order desc --limit 100 \
+            --json id,key \
+            --jq '.[] | select(.key | test("^" + env.CACHE_PREFIX + "[0-9]{4}-")) | .id' \
+            | tail -n +2 | while read -r id; do
+              gh cache delete --repo "$GITHUB_REPOSITORY" "$id"
+            done
+
+      # The suites link JSPI for their nested pump, which node has unflagged
+      # from 25; emsdk's own node is 24 and the image's older still, so the
+      # test node is named at configure rather than searched for.
+      - name: Set up node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+
+      # emsdk at the release tag, installing the same release. The image's
+      # google-chrome is the browser configure finds for the headless entries.
+      - name: Install Ninja and Emscripten
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+          git clone --depth 1 --branch "$EMSCRIPTEN_VERSION" https://github.com/emscripten-core/emsdk.git "$HOME/emsdk"
+          "$HOME/emsdk/emsdk" install "$EMSCRIPTEN_VERSION"
+          "$HOME/emsdk/emsdk" activate "$EMSCRIPTEN_VERSION"
+          echo "EMSDK=$HOME/emsdk" >> "$GITHUB_ENV"
+          "$HOME/emsdk/upstream/emscripten/em++" --version
+          google-chrome --version
+
+      # The emdawnwebgpu port eacp-gpu uses: its sources, fetched on first
+      # use, and the library built from them. Keyed on the release alone.
+      - name: Cache the Emscripten ports
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: emscripten-ports-${{ env.EMSCRIPTEN_VERSION }}
+          path: |
+            ~/emsdk/upstream/emscripten/cache/ports
+            ~/emsdk/upstream/emscripten/cache/sysroot/lib/wasm32-emscripten/libemdawnwebgpu-*
+
+      - name: Configure
+        run: >
+          cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Debug -DEACP_CI_BUILD=ON
+          -DCMAKE_TOOLCHAIN_FILE="$EMSDK/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake"
+          -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+          -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DEACP_WEB_TEST_NODE="$(command -v node)"
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -j 4 --timeout 300
