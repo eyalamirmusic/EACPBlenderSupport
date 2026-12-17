@@ -56,12 +56,16 @@ required extension" error. Any other extension a file only uses loads with an
 
 - **Transmission** refracts a blurred copy of the opaque scene drawn behind
   the surface, as glTF-Sample-Viewer does, so glass shows the objects and the
-  sky behind it, rougher glass more blurred. Punctual lights in front of it
-  still transmit nothing, unlike glTF-Sample-Viewer. When the scene is drawn
-  into a caller's own render pass (`Renderer::drawScene`) there is no copy,
-  and glass shows only the environment.
+  sky behind it, rougher glass more blurred. Punctual lights pass through it
+  with glTF-Sample-Viewer's approximation: a GGX lobe around the light's
+  mirror image in the surface, so a light behind glass shows through it and
+  a light in front makes rough glass glow. Opaque objects behind the glass
+  that block a light are not taken into account; a light in front is
+  shadowed as the glass surface is. When the scene is drawn into a caller's
+  own render pass (`Renderer::drawScene`) there is no copy, and glass shows
+  only the environment.
 - **Volume** attenuates over the thickness factor and texture, scaled by the
-  node's scale, but not by the scale of `EXT_mesh_gpu_instancing` instances.
+  node's scale and that of its `EXT_mesh_gpu_instancing` instances.
 - **Extension textures** (specular, clearcoat, transmission and thickness maps)
   share one texture array per material. Each map is resampled to the size of
   the largest, at most 2048 on a side, and sampled with linear filtering and
