@@ -228,7 +228,7 @@ jobs:
       - name: Test
         run: >
           ctest --test-dir build --output-on-failure -j 4 --timeout 300
-          ${{ runner.os == 'Linux' && !matrix.vulkan && '-E "^(Viewer|MaterialShowcase|AnimatedCharacter|LitScene)\."' || '' }}
+          ${{ runner.os == 'Linux' && !matrix.vulkan && '-E "^(Viewer|MaterialShowcase|AnimatedCharacter|LitScene|BlocksScene)\."' || '' }}
 
       # A test binary that crashes on macOS logs only its signal; the stack is
       # in the report ReportCrash writes, so a failed lane keeps those.
