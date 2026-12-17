@@ -11,9 +11,9 @@
 // A small scene assembled from blender-support-blocks the way a game would:
 // meshes in the compact 24-byte layout (a ground quad built here, a cube and a
 // sphere extracted from models), one instance list with a per-instance colour
-// and look, culled per pass, a shadow map, the stylised lighting, haze and the
-// gradient sky, all in passes this view opens. The BlocksScene app shows it;
-// BlocksRenderTests checks it.
+// and look, culled per pass, a shadow map or cascaded shadows, the stylised
+// lighting, haze and the gradient sky, all in passes this view opens. The
+// BlocksScene app shows it; BlocksRenderTests checks it.
 namespace BlocksSceneDemo
 {
 namespace Blocks = BlenderSupport::Blocks;
@@ -31,9 +31,19 @@ enum class SceneMesh
     Sphere
 };
 
+// One shadow map fitted round the middle of the scene, or cascades reaching
+// from the camera to the far rows.
+enum class SceneShadowKind
+{
+    SingleMap,
+    Cascades
+};
+
 struct SceneSettings final
 {
+    SceneShadowKind shadowKind = SceneShadowKind::SingleMap;
     Blocks::ShadowMapSettings shadows;
+    Blocks::CascadedShadowMapSettings cascades;
     Blocks::ToneCurve toneCurve = Blocks::ToneCurve::SoftShoulderGamma;
     bool cullInstances = true;
 };
@@ -57,9 +67,17 @@ public:
 
     Mat4 getViewProjection(float aspect) const;
     Vec3 getEye() const;
+    BlenderSupport::SceneCamera getCamera() const;
 
-    // Where on the ground the pillar's shadow falls, halfway up it.
+    // Where on the ground the pillar's shadow falls, halfway up it, or of
+    // what is `height` up it.
     Vec3 getPillarShadowPoint() const;
+    Vec3 getPillarShadowPointAtHeight(float height) const;
+    // Where a post far down the field, beyond what the single map covers,
+    // shades the wall behind it.
+    Vec3 getFarWallShadowPoint() const;
+    // How far along the view a point is: what picks its cascade.
+    float getViewDepthOf(const Vec3& point) const;
     // Ground nothing shades.
     static Vec3 getOpenGroundPoint() { return {2.5f, 0.f, 8.f}; }
     static Vec3 getFarGroundPoint() { return {0.f, 0.f, -70.f}; }
@@ -76,12 +94,31 @@ public:
 
     const Blocks::PreparedInstances& getScenePass() const { return scenePass; }
     const Blocks::PreparedInstances& getShadowPass() const { return shadowPass; }
+    const Blocks::PreparedInstances& getCascadePass(int cascade) const
+    {
+        return cascadePasses[cascade];
+    }
+
+    const Blocks::CascadedShadowMap& getCascadedShadowMap() const
+    {
+        return cascadedShadowMap;
+    }
+
+    // Whether the last frame's surface program came precompiled for the
+    // overrides it was prepared with.
+    bool isSurfacePrecompiled() const;
+    // How many of these overrides the shown surface program has precompiled:
+    // all of them on Metal and Vulkan, those its shader set listed on D3D12.
+    int countPrecompiledSurfaceVariants(
+        const Vector<GPU::OverrideValues>& variants) const;
 
 private:
     void addInstance(SceneMesh mesh, const Mat4& model, const SceneInstance& look);
+    void addPillar(const Vec3& base, float height, float width);
     void placeInstances();
     void preparePipelines(GPU::Frame& frame);
     void drawShadows(GPU::Frame& frame);
+    void drawCascadedShadows(GPU::Frame& frame, float aspect);
 
     SceneSettings settings;
     Blocks::StylisedLight light;
@@ -97,9 +134,14 @@ private:
     Blocks::PreparedInstances scenePass;
     Blocks::PreparedInstances shadowPass;
 
+    Vector<Blocks::PreparedInstances> cascadePasses;
+
     Blocks::ShadowMap shadowMap;
     Blocks::ShadowCasters<Blocks::PositionNormalVertex> casters;
+    Blocks::CascadedShadowMap cascadedShadowMap;
+    Blocks::ShadowCasters<Blocks::PositionNormalVertex> cascadeCasters;
     SceneSurfaceProgram surface;
+    CascadedSceneSurfaceProgram cascadedSurface;
     Blocks::GradientSkyProgram sky;
 
     struct PipelineKey final
@@ -108,10 +150,12 @@ private:
 
         GPU::PixelFormat colourFormat = GPU::PixelFormat::BGRA8Unorm;
         int sampleCount = 0;
+        SceneShadowKind shadowKind = SceneShadowKind::SingleMap;
         Blocks::ShadowFilter filter = Blocks::ShadowFilter::Off;
         Blocks::ToneCurve toneCurve = Blocks::ToneCurve::None;
     };
 
     std::optional<PipelineKey> preparedKey;
+    GPU::OverrideValues preparedSurfaceValues;
 };
 } // namespace BlocksSceneDemo

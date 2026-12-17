@@ -337,6 +337,12 @@ if (EMSCRIPTEN)
                 RUN_FOR 3 ARGUMENTS --extensions)
     endif ()
 
+    # The cascaded shadows: a depth array sampled with a comparison on WebGPU.
+    if (TARGET BlocksScene)
+        eacp_web_add_app_tests(BlocksScene NAME BlocksSceneCascades
+                RUN_FOR 3 ARGUMENTS --cascades)
+    endif ()
+
     # LitScene's web build embeds the room, so its smoke run draws its sun,
     # spot and point light shadows rather than the stand-in grid.
     if (TEST LitSceneHeadless)

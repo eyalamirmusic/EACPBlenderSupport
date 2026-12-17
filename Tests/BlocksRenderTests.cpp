@@ -88,9 +88,24 @@ SceneSettings settingsWithFilter(Blocks::ShadowFilter filter)
     return settings;
 }
 
+SceneSettings settingsWithCascades(Blocks::ShadowFilter filter)
+{
+    auto settings = SceneSettings {};
+    settings.shadowKind = SceneShadowKind::Cascades;
+    settings.cascades.filter = filter;
+    return settings;
+}
+
 Image renderScene(BlocksSceneView& view)
 {
     return view.renderImage(imageWidth, imageHeight);
+}
+
+// Ground beside a shadow point, across the shadow from it: lit whatever
+// cascade reads it.
+Vec3 besideTheShadow(const Vec3& point, float side)
+{
+    return point + Vec3 {0.35f, 0.f, -0.5f} * (side * 2.f);
 }
 } // namespace
 } // namespace BlocksRenderTests
@@ -299,4 +314,170 @@ auto tToneCurves = test("BlocksRender/theToneCurveIsAPipelineOverride") = []
           "gamma encoding brightens the picture");
     check(averageBrightness(aces) > averageBrightness(linear));
     check(averageBrightness(neutral) > averageBrightness(linear));
+};
+
+auto tCascadesNearAndFar = test("BlocksRender/cascadesShadeNearAndFar") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto unshadowedView =
+        BlocksSceneView {settingsWithCascades(Blocks::ShadowFilter::Off)};
+    auto unshadowed = renderScene(unshadowedView);
+
+    auto cascadedView =
+        BlocksSceneView {settingsWithCascades(Blocks::ShadowFilter::Taps16)};
+    auto cascaded = renderScene(cascadedView);
+
+    auto singleMapView = BlocksSceneView {};
+    auto singleMap = renderScene(singleMapView);
+
+    saveForInspection(cascaded, "Cascades");
+    saveForInspection(singleMap, "CascadesSingleMapForComparison");
+
+    auto nearPoint = cascadedView.getPillarShadowPoint();
+    auto farPoint = cascadedView.getFarWallShadowPoint();
+    auto openPoint = BlocksSceneView::getOpenGroundPoint();
+
+    auto litNear = brightnessAt(unshadowed, unshadowedView, nearPoint);
+    auto litFar = brightnessAt(unshadowed, unshadowedView, farPoint);
+    auto shadedNear = brightnessAt(cascaded, cascadedView, nearPoint);
+    auto shadedFar = brightnessAt(cascaded, cascadedView, farPoint);
+    auto singleMapFar = brightnessAt(singleMap, singleMapView, farPoint);
+
+    check(litNear - shadedNear > 0.1f,
+          eacp::Strings::format(
+              "the near pillar's shadow {:.3f} -> {:.3f}", litNear, shadedNear));
+    check(litFar - shadedFar > 0.05f,
+          eacp::Strings::format(
+              "the far post's shadow {:.3f} -> {:.3f}", litFar, shadedFar));
+    check(std::abs(brightnessAt(cascaded, cascadedView, openPoint)
+                   - brightnessAt(unshadowed, unshadowedView, openPoint))
+              < 0.02f,
+          "open ground keeps its light");
+    check(std::abs(singleMapFar - litFar) < 0.02f,
+          eacp::Strings::format("the single map does not reach the far wall: {:.3f}",
+                                singleMapFar));
+
+    const auto& map = cascadedView.getCascadedShadowMap();
+    check(map.getNumCascades() == Blocks::maxCascades);
+
+    for (int cascade = 0; cascade < map.getNumCascades(); ++cascade)
+        check(cascadedView.getCascadePass(cascade).numInstances > 0,
+              eacp::Strings::format("cascade {} draws casters", cascade));
+
+    check(cascadedView.getCascadePass(0).numCulled > 0,
+          "the nearest cascade culls what is outside it");
+    check(cascadedView.getViewDepthOf(farPoint) > map.getCascade(2).farDistance,
+          "the far shadow is read from the last cascade");
+};
+
+auto tCascadeSelection = test("BlocksRender/theCascadeIsPickedByViewDepth") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto probe = BlocksSceneView {};
+    auto nearPoint = probe.getPillarShadowPoint();
+    auto farPoint = probe.getFarWallShadowPoint();
+    auto farDepth = probe.getViewDepthOf(farPoint);
+
+    auto unshadowedView =
+        BlocksSceneView {settingsWithCascades(Blocks::ShadowFilter::Off)};
+    auto unshadowed = renderScene(unshadowedView);
+    auto litNear = brightnessAt(unshadowed, unshadowedView, nearPoint);
+    auto litFar = brightnessAt(unshadowed, unshadowedView, farPoint);
+
+    auto shortSettings = settingsWithCascades(Blocks::ShadowFilter::Taps9);
+    shortSettings.cascades.shadowDistance = farDepth - 12.f;
+    shortSettings.cascades.blendBand = 0.f;
+    auto shortView = BlocksSceneView {shortSettings};
+    auto shortReach = renderScene(shortView);
+    saveForInspection(shortReach, "CascadesShortReach");
+
+    check(litNear - brightnessAt(shortReach, shortView, nearPoint) > 0.1f,
+          "the near shadow is inside the cascades");
+    check(std::abs(brightnessAt(shortReach, shortView, farPoint) - litFar) < 0.02f,
+          "past the last cascade everything is lit");
+    check(shortView.getViewDepthOf(farPoint)
+              > shortView.getCascadedShadowMap().getCascade(3).farDistance,
+          "the far wall is past the last cascade");
+
+    auto oneSettings = settingsWithCascades(Blocks::ShadowFilter::Taps9);
+    oneSettings.cascades.numCascades = 1;
+    oneSettings.cascades.shadowDistance = farDepth + 12.f;
+    auto oneView = BlocksSceneView {oneSettings};
+    auto oneCascade = renderScene(oneView);
+    saveForInspection(oneCascade, "CascadesOne");
+
+    check(oneView.getCascadedShadowMap().getNumCascades() == 1);
+    check(litNear - brightnessAt(oneCascade, oneView, nearPoint) > 0.1f,
+          "one cascade shades near");
+    check(litFar - brightnessAt(oneCascade, oneView, farPoint) > 0.05f, "and far");
+};
+
+auto tCascadeSeam = test("BlocksRender/aShadowAcrossASplitShowsNoSeam") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto probe = BlocksSceneView {};
+    auto camera = probe.getCamera();
+    auto lowPoint = probe.getPillarShadowPointAtHeight(1.6f);
+    auto highPoint = probe.getPillarShadowPointAtHeight(3.4f);
+    auto split =
+        (probe.getViewDepthOf(lowPoint) + probe.getViewDepthOf(highPoint)) * 0.5f;
+
+    check(probe.getViewDepthOf(lowPoint) < split - 0.2f
+              && probe.getViewDepthOf(highPoint) > split + 0.2f,
+          "the two points lie either side of the split");
+
+    auto unshadowedView =
+        BlocksSceneView {settingsWithCascades(Blocks::ShadowFilter::Off)};
+    auto unshadowed = renderScene(unshadowedView);
+
+    for (auto blendBand: {0.f, 0.25f})
+    {
+        auto settings = settingsWithCascades(Blocks::ShadowFilter::Taps16);
+        settings.cascades.numCascades = 2;
+        settings.cascades.splitBlend = 0.f;
+        settings.cascades.shadowDistance = 2.f * split - camera.nearPlane;
+        settings.cascades.blendBand = blendBand;
+
+        auto view = BlocksSceneView {settings};
+        auto image = renderScene(view);
+        auto name = eacp::Strings::format("CascadeSeam{}",
+                                          static_cast<int>(blendBand * 100.f));
+        saveForInspection(image, name);
+
+        auto firstEnd = view.getCascadedShadowMap().getCascade(0).farDistance;
+        check(std::abs(firstEnd - split) < 0.01f,
+              eacp::Strings::format("{}: the split falls mid-shadow", name));
+
+        auto low = brightnessAt(image, view, lowPoint);
+        auto high = brightnessAt(image, view, highPoint);
+        auto litLow = brightnessAt(unshadowed, unshadowedView, lowPoint);
+        auto litHigh = brightnessAt(unshadowed, unshadowedView, highPoint);
+
+        check(litLow - low > 0.1f && litHigh - high > 0.1f,
+              eacp::Strings::format("{}: shaded either side, {:.3f} -> {:.3f} and "
+                                    "{:.3f} -> {:.3f}",
+                                    name,
+                                    litLow,
+                                    low,
+                                    litHigh,
+                                    high));
+        check(std::abs((litLow - low) - (litHigh - high)) < 0.06f,
+              eacp::Strings::format("{}: as dark either side", name));
+
+        for (auto point: {lowPoint, highPoint})
+            for (auto side: {-1.f, 1.f})
+            {
+                auto beside = besideTheShadow(point, side);
+                check(std::abs(brightnessAt(image, view, beside)
+                               - brightnessAt(unshadowed, unshadowedView, beside))
+                          < 0.02f,
+                      eacp::Strings::format("{}: lit beside the shadow", name));
+            }
+    }
 };

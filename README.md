@@ -111,7 +111,7 @@ into a pass the caller opened.
 | `Mesh/` | Vertex layouts from 20 to 32 bytes (`PositionNormalVertex`, `PackedPositionNormalVertex`, `PositionNormalColourVertex`, `PositionNormalUvVertex`), or a game's own; `GpuMesh` and `uploadMesh` from an `ExtractedMesh` |
 | `Culling/` | `Frustum`, `BoundingSphere` |
 | `Instances/` | `InstanceLists` (each mesh's instances this frame), `InstanceStreams` (one pass's instances on the GPU), `drawInstances` |
-| `Shadows/` | `ShadowMap`, `fitOrthographicShadow`, `ShadowCasters`, and `ShadowReceiverUniforms` with `sampleShadow` for a game's fragment shader |
+| `Shadows/` | `ShadowMap`, `fitOrthographicShadow`, `ShadowCasters`, and `ShadowReceiverUniforms` with `sampleShadow` for a game's fragment shader; `CascadedShadowMap`, `fitShadowCascades` and `CascadedShadowReceiverUniforms` for a view that reaches further than one map covers |
 | `Shading/` | `Shading::` functions (lambert, wrapped diffuse, specular, rim, hemisphere ambient, haze, value noise, `shadeStylised`), `ToneCurve`, and the uniform groups in `SceneUniforms.h` |
 | `Sky/` | `GradientSkyProgram`: a gradient and a sun glow behind everything |
 | `Quality/` | `QualityGovernor`, a level picked from the GPU's frame times |
@@ -129,10 +129,25 @@ into a pass the caller opened.
   the shadow casters share, and slot 2 the game's own per-instance struct.
   Each pass makes one arena write per stream, binds the program once and
   makes one instanced draw per mesh.
+- **Cascaded shadows.** `CascadedShadowMap` splits the view from the camera's
+  near plane to `shadowDistance` into up to four cascades with
+  `BlenderSupport::cascadeSplits`, fits each slice's bounding sphere
+  (`cascadeSliceSphere`, the same however the camera turns) with
+  `fitOrthographicShadow`, snapped to whole texels, and keeps one layer per
+  cascade in a depth 2D array, which Metal, Vulkan, D3D12 and WebGPU all
+  sample with a hardware comparison. A game opens `beginCasterPass(frame,
+  cascade)` for each, culls with `getCasterFrustum(cascade)` and draws with
+  the same `ShadowCasters`. In the shader, `sampleShadow` on
+  `CascadedShadowReceiverUniforms` picks the cascade by the receiver's view
+  depth, filters it as a single map is filtered, and over the last
+  `blendBand` of each slice fades into the next cascade (past the last, into
+  full light). It reads the same `blocksShadowFilter` override, so it adds
+  no variants of its own.
 
 `Apps/BlocksScene` is the worked example a game would follow: its view
-assembles every block in passes it opens, and `SceneShaderSet.cpp` lists its
-program's D3D12 variants.
+assembles every block in passes it opens, with one shadow map or, with
+`--cascades`, cascaded shadows over the whole field, and `SceneShaderSet.cpp`
+lists its programs' D3D12 variants.
 
 ## Compact exports
 
@@ -440,6 +455,7 @@ frames headlessly and verifies them, with no window.
 - **BlocksScene**: a scene built from `blender-support-blocks` rather than
   opened from a file: instanced cubes and spheres on a ground, shadowed,
   hazed and under a gradient sky, with the camera turning round it.
+  `--cascades` shadows the whole field with cascaded shadows.
 
 The apps also build for the web (Emscripten and WebGPU), where files come in
 through the browser's chooser and drops on the canvas, and for iOS and

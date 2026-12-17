@@ -12,12 +12,6 @@ namespace
 {
 constexpr auto halfPi = std::numbers::pi_v<float> * 0.5f;
 
-struct Sphere
-{
-    Vec3 centre;
-    float radius = 0.f;
-};
-
 Vec3 upFor(const Vec3& direction)
 {
     return std::abs(direction.y) > 0.99f ? Vec3 {0.f, 0.f, 1.f}
@@ -31,40 +25,12 @@ Vec3 boundsCorner(const Bounds& bounds, int corner)
             corner & 4 ? bounds.maximum.z : bounds.minimum.z};
 }
 
-// The smallest sphere around the slice [nearDistance, farDistance] of a
-// symmetric frustum: its centre on the view axis, equidistant from a near
-// and a far corner unless that would put it past the far plane. Built from
-// the lens alone, so it is the same however the camera is turned.
-Sphere sliceSphere(const SceneCamera& camera,
-                   float aspectRatio,
-                   float nearDistance,
-                   float farDistance)
-{
-    auto tanHalf = std::tan(camera.verticalFov * 0.5f);
-    auto diagonal = tanHalf * std::sqrt(1.f + aspectRatio * aspectRatio);
-    auto nearOffset = nearDistance * diagonal;
-    auto farOffset = farDistance * diagonal;
-    auto depth = std::max(farDistance - nearDistance, 1e-6f);
-
-    auto along = (farDistance * farDistance - nearDistance * nearDistance
-                  + farOffset * farOffset - nearOffset * nearOffset)
-                 / (2.f * depth);
-    along = std::clamp(along, nearDistance, farDistance);
-
-    auto toNear = along - nearDistance;
-    auto toFar = farDistance - along;
-    auto radius = std::max(std::sqrt(toNear * toNear + nearOffset * nearOffset),
-                           std::sqrt(toFar * toFar + farOffset * farOffset));
-
-    return {camera.eye + camera.forward() * along, radius};
-}
-
 float snapped(float value, float step)
 {
     return std::floor(value / step) * step;
 }
 
-ShadowCascade fitCascade(const Sphere& sphere,
+ShadowCascade fitCascade(const CascadeSliceSphere& sphere,
                          const Mat4& lightView,
                          const Bounds& sceneBounds,
                          int mapSize,
@@ -180,6 +146,30 @@ float shadowDistanceFor(const SceneCamera& camera,
     return std::max(reach, camera.nearPlane * 2.f);
 }
 
+CascadeSliceSphere cascadeSliceSphere(const SceneCamera& camera,
+                                      float aspectRatio,
+                                      float nearDistance,
+                                      float farDistance)
+{
+    auto tanHalf = std::tan(camera.verticalFov * 0.5f);
+    auto diagonal = tanHalf * std::sqrt(1.f + aspectRatio * aspectRatio);
+    auto nearOffset = nearDistance * diagonal;
+    auto farOffset = farDistance * diagonal;
+    auto depth = std::max(farDistance - nearDistance, 1e-6f);
+
+    auto along = (farDistance * farDistance - nearDistance * nearDistance
+                  + farOffset * farOffset - nearOffset * nearOffset)
+                 / (2.f * depth);
+    along = std::clamp(along, nearDistance, farDistance);
+
+    auto toNear = along - nearDistance;
+    auto toFar = farDistance - along;
+    auto radius = std::max(std::sqrt(toNear * toNear + nearOffset * nearOffset),
+                           std::sqrt(toFar * toFar + farOffset * farOffset));
+
+    return {camera.eye + camera.forward() * along, radius};
+}
+
 Mat4 directionalLightView(const Vec3& direction)
 {
     auto travel = normalize(direction);
@@ -202,7 +192,7 @@ Vector<ShadowCascade> fitDirectionalCascades(const SceneCamera& camera,
 
     for (int i = 0; i + 1 < splits.size(); ++i)
     {
-        auto sphere = sliceSphere(camera, aspect, splits[i], splits[i + 1]);
+        auto sphere = cascadeSliceSphere(camera, aspect, splits[i], splits[i + 1]);
         cascades.add(fitCascade(
             sphere, lightView, sceneBounds, settings.mapSize, splits[i + 1]));
     }

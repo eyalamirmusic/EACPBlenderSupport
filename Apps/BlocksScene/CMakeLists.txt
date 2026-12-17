@@ -4,7 +4,7 @@ eacp_add_app(BlocksScene
         SceneSurfaceProgram.cpp
         BUNDLE_ID com.eacpblendersupport.blocksscene
         DISPLAY_NAME "Blocks Scene"
-        DESCRIPTION "A scene assembled from blender-support-blocks: instanced meshes, a shadow map, stylised lighting, haze and a gradient sky.")
+        DESCRIPTION "A scene assembled from blender-support-blocks: instanced meshes, a shadow map or cascaded shadows, stylised lighting, haze and a gradient sky.")
 
 target_link_libraries(BlocksScene PRIVATE blender-support-blocks)
 set_target_properties(BlocksScene PROPERTIES MACOSX_BUNDLE TRUE)

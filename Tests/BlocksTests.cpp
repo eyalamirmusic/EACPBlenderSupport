@@ -38,6 +38,43 @@ Vec3 projected(const Mat4& viewProjection, const Vec3& point)
     return clip.xyz() * (1.f / clip.w);
 }
 
+SceneCamera cameraLooking(const Vec3& eye, const Vec3& target)
+{
+    auto camera = SceneCamera {};
+    camera.view = Mat4::lookAt(eye, target, {0.f, 1.f, 0.f});
+    camera.eye = eye;
+    camera.verticalFov = 0.9f;
+    camera.nearPlane = 0.1f;
+    camera.farPlane = 200.f;
+    return camera;
+}
+
+Vec3 sunward()
+{
+    return normalize(Vec3 {0.5f, 0.9f, 0.35f});
+}
+
+// The corners of the view frustum's slice between two distances.
+Array<Vec3, 8> frustumSliceCorners(const SceneCamera& camera,
+                                   float aspect,
+                                   float nearDistance,
+                                   float farDistance)
+{
+    auto inverse = camera.view.inverted();
+    auto tanHalf = std::tan(camera.verticalFov * 0.5f);
+    auto corners = Array<Vec3, 8> {};
+
+    for (int index = 0; index < 8; ++index)
+    {
+        auto distance = index & 4 ? farDistance : nearDistance;
+        auto x = (index & 1 ? 1.f : -1.f) * distance * tanHalf * aspect;
+        auto y = (index & 2 ? 1.f : -1.f) * distance * tanHalf;
+        corners[index] = transformPoint(inverse, Vec3 {x, y, -distance});
+    }
+
+    return corners;
+}
+
 QualityGovernor::Settings quickGovernorSettings()
 {
     auto settings = QualityGovernor::Settings {};
@@ -290,6 +327,168 @@ auto tShadowSettings = test("BlocksShadows/settingsChangesBumpTheGeneration") = 
     auto pipeline = map.makeCasterPipeline();
     check(pipeline.depth && pipeline.depthWrite);
     check(nearlyEqual(pipeline.depthBias.slopeScale, 4.f, 1e-6f));
+};
+
+auto tCascadeSplits = test("BlocksCascades/slicesFollowTheShadowMathsSplits") = []
+{
+    auto camera = cameraLooking({0.f, 3.f, 10.f}, {0.f, 0.f, -20.f});
+    auto settings = CascadedShadowMapSettings {};
+    settings.shadowDistance = 60.f;
+    settings.blendBand = 0.2f;
+
+    auto fits = fitShadowCascades(camera, 1.5f, sunward(), settings);
+    auto splits = cascadeSplits(camera.nearPlane, 60.f, 4, settings.splitBlend);
+
+    check(fits.size() == 4);
+
+    for (int index = 0; index < fits.size(); ++index)
+    {
+        const auto& fit = fits[index];
+        check(nearlyEqual(fit.nearDistance, splits[index], 1e-4f));
+        check(nearlyEqual(fit.farDistance, splits[index + 1], 1e-4f));
+        check(nearlyEqual(fit.blendStartDistance,
+                          fit.farDistance
+                              - 0.2f * (fit.farDistance - fit.nearDistance),
+                          1e-4f),
+              "the receivers fade over the slice's last fifth");
+        check(index == 0 || fit.texelWorldSize > fits[index - 1].texelWorldSize,
+              "farther cascades spread their texels wider");
+    }
+
+    settings.numCascades = 9;
+    check(fitShadowCascades(camera, 1.5f, sunward(), settings).size() == maxCascades,
+          "never more than the receiver reads");
+
+    settings.numCascades = 2;
+    settings.shadowDistance = 0.f;
+    auto reachingFar = fitShadowCascades(camera, 1.5f, sunward(), settings);
+    check(reachingFar.size() == 2);
+    check(nearlyEqual(reachingFar[1].farDistance, camera.farPlane, 1e-3f),
+          "no distance reaches the far plane");
+};
+
+auto tCascadeCoverage = test("BlocksCascades/eachCascadeHoldsItsWholeSlice") = []
+{
+    auto camera = cameraLooking({2.f, 4.f, 12.f}, {-3.f, 0.f, -30.f});
+    auto aspect = 16.f / 9.f;
+    auto settings = CascadedShadowMapSettings {};
+    auto fits = fitShadowCascades(camera, aspect, sunward(), settings);
+
+    for (const auto& fit: fits)
+        for (const auto& corner:
+             frustumSliceCorners(camera, aspect, fit.nearDistance, fit.farDistance))
+        {
+            auto clip = projected(fit.viewProjection, corner);
+            check(std::abs(clip.x) <= 1.f + 1e-3f && std::abs(clip.y) <= 1.f + 1e-3f
+                      && clip.z >= 0.f && clip.z <= 1.f,
+                  "a corner of the slice is inside its cascade");
+
+            auto casterAbove = corner + sunward() * (settings.casterReach * 0.9f);
+            auto casterClip = projected(fit.viewProjection, casterAbove);
+            check(casterClip.z >= 0.f,
+                  "a caster within reach toward the light is in depth");
+        }
+};
+
+auto tCascadeStability =
+    test("BlocksCascades/cascadesHoldStillAsTheCameraMoves") = []
+{
+    auto settings = CascadedShadowMapSettings {};
+    settings.size = 1024;
+    auto fixedPoint = Vec3 {0.5f, 0.f, -6.f};
+    auto aspect = 1.5f;
+
+    auto start = fitShadowCascades(cameraLooking({0.f, 3.f, 8.f}, {0.f, 0.f, -10.f}),
+                                   aspect,
+                                   sunward(),
+                                   settings);
+    auto turned = fitShadowCascades(cameraLooking({0.f, 3.f, 8.f}, {9.f, 0.f, -6.f}),
+                                    aspect,
+                                    sunward(),
+                                    settings);
+
+    for (int index = 0; index < start.size(); ++index)
+        check(nearlyEqual(
+                  start[index].texelWorldSize, turned[index].texelWorldSize, 1e-5f),
+              "turning keeps each cascade's size");
+
+    auto texelsOf = [&](const ShadowCascadeFit& fit)
+    {
+        auto at = projected(fit.viewProjection, fixedPoint);
+        auto size = static_cast<float>(settings.size);
+        return Vec2 {(at.x * 0.5f + 0.5f) * size, (at.y * 0.5f + 0.5f) * size};
+    };
+
+    for (int step = 1; step <= 4; ++step)
+    {
+        auto offset = 0.013f * static_cast<float>(step);
+        auto moved = fitShadowCascades(
+            cameraLooking({offset, 3.f, 8.f}, {offset, 0.f, -10.f}),
+            aspect,
+            sunward(),
+            settings);
+
+        for (int index = 0; index < start.size(); ++index)
+        {
+            auto shift = texelsOf(moved[index]) - texelsOf(start[index]);
+            check(nearlyEqual(shift.x, std::round(shift.x), 5e-3f)
+                      && nearlyEqual(shift.y, std::round(shift.y), 5e-3f),
+                  "a fixed point stays on the cascade's texel grid");
+        }
+    }
+};
+
+auto tCascadeSettings = test("BlocksCascades/settingsChangesBumpTheGeneration") = []
+{
+    auto map = CascadedShadowMap {};
+    auto generation = map.getGeneration();
+    auto settings = map.getSettings();
+
+    settings.filter = ShadowFilter::Taps9;
+    settings.shadowDistance = 120.f;
+    settings.blendBand = 0.3f;
+    map.setSettings(settings);
+    check(map.getGeneration() == generation,
+          "the filter, reach and blend are uniforms and overrides");
+
+    settings.numCascades = 3;
+    map.setSettings(settings);
+    check(map.getGeneration() == generation + 1, "fewer cascades make a new target");
+
+    settings.size = 1024;
+    map.setSettings(settings);
+    check(map.getGeneration() == generation + 2);
+
+    settings.depthBiasConstant = 3.f;
+    map.setSettings(settings);
+    check(map.getGeneration() == generation + 3);
+
+    settings.filter = ShadowFilter::Off;
+    map.setSettings(settings);
+    check(!map.isEnabled());
+    check(map.getGeneration() == generation + 4);
+};
+
+auto tCascadeFit = test("BlocksCascades/fittingAroundACameraSetsTheViewAxis") = []
+{
+    auto camera = cameraLooking({0.f, 2.f, 5.f}, {0.f, 2.f, -5.f});
+    auto map = CascadedShadowMap {};
+    map.fitAround(camera, 1.f, sunward());
+
+    check(map.getNumCascades() == maxCascades);
+
+    const auto& axis = map.getViewDepthAxis();
+    auto depthOf = [&](const Vec3& point)
+    { return point.x * axis.x + point.y * axis.y + point.z * axis.z + axis.w; };
+
+    check(nearlyEqual(depthOf({0.f, 2.f, -15.f}), 20.f, 1e-4f));
+    check(nearlyEqual(depthOf({3.f, -1.f, 5.f}), 0.f, 1e-4f));
+
+    auto frustum = map.getCasterFrustum(0);
+    check(frustum.getNumPlanes() == 4, "the sides only");
+    check(frustum.containsSphere(map.getCascade(0).slice));
+    check(!frustum.containsSphere(map.getCascade(3).slice.centre, 0.1f),
+          "the far slice lies outside the nearest cascade");
 };
 
 auto tGeometry = test("BlocksMeshes/extractedMeshesTakeAnyVertexLayout") = []

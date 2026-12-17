@@ -99,6 +99,12 @@ which fetch eacp themselves share one copy.
   `EACP_SHADER_SET`. Uniform groups visit under `blocks`-prefixed names so
   they merge into one uniform block; instances come in two streams,
   `InstanceTransform` at slot 1 and the game's own struct at slot 2.
+  `CascadedShadowMap` keeps its cascades as layers of one depth 2D array
+  (the layout every backend samples with a comparison), splits them with
+  `BlenderSupport`'s `cascadeSplits` and `cascadeSliceSphere`, and its
+  receiver reads the same `blocksShadowFilter` override, so it adds no
+  variants; a game lists a cascaded program with the same
+  `makeBlockVariants`.
   `BlenderSupportBlocksTests` (`Tests/BlocksTests.cpp`, CPU;
   `Tests/BlocksRenderTests.cpp`, GPU, skipped without a device) writes PNGs
   to `<build>/Tests/GoldenOutput/Blocks/`, and `BlocksScene --check` renders

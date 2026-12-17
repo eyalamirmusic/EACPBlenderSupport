@@ -49,8 +49,8 @@ struct ShadowMapSettings final
 // A directional light's single orthographic shadow map: a depth target that
 // any instanced batch can be drawn into (ShadowCasters), fitted around a
 // focus each frame, and sampled by the game's own shaders
-// (ShadowReceiverUniforms, sampleShadow). Cascades are not yet built here;
-// blender-support-render's ShadowRenderer has them.
+// (ShadowReceiverUniforms, sampleShadow). For a view that reaches further
+// than one map covers well, CascadedShadowMap splits it into cascades.
 class ShadowMap final
 {
 public:

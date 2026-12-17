@@ -48,6 +48,45 @@ constexpr auto sixteenTaps = std::to_array<Tap>({
 });
 } // namespace
 
+GPU::Float averageShadowComparisons(
+    ComposedProgram& program,
+    const GPU::Int& filter,
+    const GPU::Float2& uv,
+    const GPU::Float& radius,
+    const std::function<GPU::Float(const GPU::Float2&)>& compareAt)
+{
+    using namespace eacp::GPU;
+
+    auto litAt = [&](const Tap& tap)
+    {
+        auto offset = float2(radius * tap[0], radius * tap[1]);
+        return compareAt(uv + offset);
+    };
+
+    auto averageOf = [&](const auto& taps)
+    {
+        auto sum = litAt(taps[0]);
+
+        for (std::size_t index = 1; index < taps.size(); ++index)
+            sum = sum + litAt(taps[index]);
+
+        return sum * (1.f / static_cast<float>(taps.size()));
+    };
+
+    auto lit = program.var(1.f);
+
+    program.ifThen(filter == static_cast<int>(ShadowFilter::Single),
+                   [&] { lit = compareAt(uv); });
+    program.ifThen(filter == static_cast<int>(ShadowFilter::Taps4),
+                   [&] { lit = averageOf(fourTaps); });
+    program.ifThen(filter == static_cast<int>(ShadowFilter::Taps9),
+                   [&] { lit = averageOf(nineTaps); });
+    program.ifThen(filter == static_cast<int>(ShadowFilter::Taps16),
+                   [&] { lit = averageOf(sixteenTaps); });
+
+    return lit.get();
+}
+
 GPU::Float sampleShadow(ComposedProgram& program,
                         const ShadowReceiverUniforms& shadow,
                         const GPU::Int& filter,
@@ -65,38 +104,15 @@ GPU::Float sampleShadow(ComposedProgram& program,
     auto inside = step(0.f, uv.x()) * step(uv.x(), 1.f) * step(0.f, uv.y())
                   * step(uv.y(), 1.f) * step(reference, 1.f);
 
-    auto litAt = [&](const Tap& tap)
-    {
-        auto offset = float2(radius * tap[0], radius * tap[1]);
-        return sampleCompareLevel(shadow.map, uv + offset, reference);
-    };
-
-    auto averageOf = [&](const auto& taps)
-    {
-        auto sum = litAt(taps[0]);
-
-        for (std::size_t index = 1; index < taps.size(); ++index)
-            sum = sum + litAt(taps[index]);
-
-        return sum * (1.f / static_cast<float>(taps.size()));
-    };
+    auto compareAt = [&](const Float2& at)
+    { return sampleCompareLevel(shadow.map, at, reference); };
 
     auto lit = program.var(1.f);
 
     program.ifThen(
         filter > 0 && inside > 0.5f,
         [&]
-        {
-            program.ifThen(filter == static_cast<int>(ShadowFilter::Single),
-                           [&]
-                           { lit = sampleCompareLevel(shadow.map, uv, reference); });
-            program.ifThen(filter == static_cast<int>(ShadowFilter::Taps4),
-                           [&] { lit = averageOf(fourTaps); });
-            program.ifThen(filter == static_cast<int>(ShadowFilter::Taps9),
-                           [&] { lit = averageOf(nineTaps); });
-            program.ifThen(filter == static_cast<int>(ShadowFilter::Taps16),
-                           [&] { lit = averageOf(sixteenTaps); });
-        });
+        { lit = averageShadowComparisons(program, filter, uv, radius, compareAt); });
 
     return lit.get();
 }

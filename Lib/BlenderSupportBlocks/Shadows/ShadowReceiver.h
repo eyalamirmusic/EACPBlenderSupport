@@ -3,6 +3,8 @@
 #include "../Program/ComposedProgram.h"
 #include "ShadowMap.h"
 
+#include <functional>
+
 // Sampling a ShadowMap from a game's own fragment shader:
 //
 //   ShadowReceiverUniforms shadow;                    // a program member
@@ -72,6 +74,17 @@ struct ShadowReceiverUniforms final
     // world units.
     GPU::Uniform<GPU::Float4> parameters;
 };
+
+// The filter's taps around `uv`, each a depth comparison compareAt makes there,
+// averaged: one tap for Single, the 4-, 9- or 16-tap set spread over `radius`
+// (in uv) for the others, 1 for Off. Every receiver shares it, whatever its
+// map's layout; only the taps the filter override names are emitted live.
+GPU::Float averageShadowComparisons(
+    ComposedProgram& program,
+    const GPU::Int& filter,
+    const GPU::Float2& uv,
+    const GPU::Float& radius,
+    const std::function<GPU::Float(const GPU::Float2&)>& compareAt);
 
 // 1 where the key light reaches `world`, 0 in full shadow, 1 outside the map
 // and with the filter Off. `normal` is the surface's unit normal, which the
