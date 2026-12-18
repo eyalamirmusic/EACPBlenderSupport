@@ -1,5 +1,7 @@
 #include "TraceDenoiser.h"
 
+#include "../Program/ShaderHelpers.h"
+
 #include <algorithm>
 #include <cstdlib>
 
@@ -10,11 +12,6 @@ namespace
 using namespace eacp::GPU;
 
 constexpr float splineTaps[] = {3.f / 8.f, 1.f / 4.f, 1.f / 16.f};
-
-Float luminanceOf(const Float3& colour)
-{
-    return colour.x() * 0.2126f + colour.y() * 0.7152f + colour.z() * 0.0722f;
-}
 
 Buffer zeroedRecords(int count)
 {

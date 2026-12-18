@@ -2,16 +2,14 @@
 
 #include "SpecularBrdf.h"
 
+#include <eacp/Core/Maths/Constants.h>
+
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 
 namespace EACPModels
 {
-namespace
-{
-constexpr auto pi = std::numbers::pi_v<float>;
-} // namespace
+using eacp::Maths::pi;
 
 float charlieDistribution(float nDotH, float roughness)
 {

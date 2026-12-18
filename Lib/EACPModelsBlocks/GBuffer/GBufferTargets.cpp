@@ -1,5 +1,7 @@
 #include "GBufferTargets.h"
 
+#include "../Textures/TargetSizes.h"
+
 namespace EACPModels::Blocks
 {
 namespace
@@ -13,12 +15,6 @@ GPU::Texture makeTarget(int width, int height, bool withDepth)
     descriptor.renderTarget = true;
     descriptor.depth = withDepth;
     return GPU::Device::shared().makeTexture(descriptor, nullptr);
-}
-
-bool hasSize(const std::optional<GPU::Texture>& texture, int width, int height)
-{
-    return texture.has_value() && texture->isValid() && texture->width() == width
-           && texture->height() == height;
 }
 } // namespace
 

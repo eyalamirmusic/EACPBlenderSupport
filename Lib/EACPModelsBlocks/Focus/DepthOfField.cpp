@@ -1,5 +1,7 @@
 #include "DepthOfField.h"
 
+#include "../Textures/TargetSizes.h"
+
 #include <algorithm>
 
 namespace EACPModels::Blocks
@@ -7,12 +9,6 @@ namespace EACPModels::Blocks
 namespace
 {
 constexpr auto resultFormat = GPU::TextureFormat::RGBA16Float;
-
-bool hasSize(const std::optional<GPU::Texture>& texture, int width, int height)
-{
-    return texture.has_value() && texture->isValid() && texture->width() == width
-           && texture->height() == height;
-}
 } // namespace
 
 DepthOfField::DepthOfField() = default;

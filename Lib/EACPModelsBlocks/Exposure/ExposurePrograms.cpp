@@ -1,5 +1,7 @@
 #include "ExposurePrograms.h"
 
+#include "../Program/ShaderHelpers.h"
+
 namespace EACPModels::Blocks
 {
 using namespace eacp::GPU;
@@ -7,16 +9,6 @@ using namespace eacp::GPU;
 namespace
 {
 constexpr auto measureGrid = 4;
-
-Float luminanceOf(const Float3& colour)
-{
-    return colour.x() * 0.2126f + colour.y() * 0.7152f + colour.z() * 0.0722f;
-}
-
-TextureSampling smoothClamped()
-{
-    return {TextureFilter::Linear, TextureAddressMode::Clamp};
-}
 
 TextureSampling exactClamped()
 {

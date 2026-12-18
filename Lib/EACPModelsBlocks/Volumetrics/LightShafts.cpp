@@ -1,6 +1,7 @@
 #include "LightShafts.h"
 
 #include "../Shadows/ShadowTargets.h"
+#include "../Textures/TargetSizes.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,12 +11,6 @@ namespace EACPModels::Blocks
 namespace
 {
 constexpr auto shaftFormat = GPU::TextureFormat::RGBA16Float;
-
-bool hasSize(const std::optional<GPU::Texture>& texture, int width, int height)
-{
-    return texture.has_value() && texture->isValid() && texture->width() == width
-           && texture->height() == height;
-}
 
 GPU::Texture makeTarget(int width, int height)
 {

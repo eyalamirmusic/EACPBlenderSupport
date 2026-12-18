@@ -7,7 +7,7 @@ namespace EACPModels::Blocks
 {
 namespace
 {
-constexpr auto levelFormat = GPU::TextureFormat::RGBA16Float;
+constexpr auto luminanceLevelFormat = GPU::TextureFormat::RGBA16Float;
 constexpr auto adaptedFormat = GPU::TextureFormat::R32Float;
 
 GPU::Texture makeTarget(int size, GPU::TextureFormat format)
@@ -90,8 +90,8 @@ bool AutoExposure::prepare()
 {
     if (!measureProgram)
     {
-        measureProgram = makePrepared<LuminanceMeasureProgram>(levelFormat);
-        reduceProgram = makePrepared<LuminanceReduceProgram>(levelFormat);
+        measureProgram = makePrepared<LuminanceMeasureProgram>(luminanceLevelFormat);
+        reduceProgram = makePrepared<LuminanceReduceProgram>(luminanceLevelFormat);
         adaptProgram = makePrepared<ExposureAdaptProgram>(adaptedFormat);
     }
 
@@ -112,7 +112,7 @@ bool AutoExposure::prepare()
 
     for (auto size = luminanceMeasureSize; size >= 1; size /= 2)
     {
-        auto level = makeTarget(size, levelFormat);
+        auto level = makeTarget(size, luminanceLevelFormat);
 
         if (!level.isValid())
         {
