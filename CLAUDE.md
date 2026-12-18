@@ -177,7 +177,11 @@ which fetch eacp themselves share one copy.
   downstream projects have it too) embeds it through eacp's ResEmbed.
   `blender_export_assets` (`CMake/BlenderExport.cmake`, its build and test
   steps in `CMake/BlenderExport/`) exports `.blend` and generator sources at
-  build time where Blender is found and uses the committed `.glb` otherwise;
+  build time where Blender is found and uses the committed `.glb` otherwise
+  (`ENCODERS basisu`, as the Vault's KTX2 textures need, also wants
+  Basis Universal's `basisu` at the release `CMake/Basisu.cmake` pins,
+  built once per machine by `cmake -P Tools/basisu/BuildBasisu.cmake`, and
+  records its version in the provenance);
   `blender_add_export_freshness_tests(<target>)`, called where tests are
   defined, registers the committed files' freshness tests. The provenance it records is read by `readAssetProvenance`
   (`Files/AssetProvenance.h`). Keep the two sides' hashing in step.

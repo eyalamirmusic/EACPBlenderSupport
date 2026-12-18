@@ -306,6 +306,35 @@ void initialiseBasisTranscoder()
     (void) initialised;
 }
 
+struct BasisTarget
+{
+    BlockFormat format = BlockFormat::BC7;
+    basist::transcoder_texture_format transcoded =
+        basist::transcoder_texture_format::cTFBC7_RGBA;
+};
+
+bool isUastcChannelLayout(const basist::ktx2_transcoder& transcoder,
+                          basist::ktx2_df_channel_id layout)
+{
+    return transcoder.is_uastc() && transcoder.get_dfd_channel_id0() == layout;
+}
+
+BasisTarget basisTargetFor(const basist::ktx2_transcoder& transcoder)
+{
+    using Transcoded = basist::transcoder_texture_format;
+
+    if (transcoder.is_hdr())
+        return {BlockFormat::BC6H, Transcoded::cTFBC6H};
+
+    if (isUastcChannelLayout(transcoder, basist::KTX2_DF_CHANNEL_UASTC_RRRG))
+        return {BlockFormat::BC5, Transcoded::cTFBC5_RG};
+
+    if (isUastcChannelLayout(transcoder, basist::KTX2_DF_CHANNEL_UASTC_RRR))
+        return {BlockFormat::BC4, Transcoded::cTFBC4_R};
+
+    return {};
+}
+
 std::optional<ImageData> transcodeBasis(Span<const std::uint8_t> bytes)
 {
     if (bytes.getSize() > std::numeric_limits<std::uint32_t>::max())
@@ -318,10 +347,7 @@ std::optional<ImageData> transcodeBasis(Span<const std::uint8_t> bytes)
         || !transcoder.start_transcoding())
         return std::nullopt;
 
-    auto hdr = transcoder.is_hdr();
-    auto format = hdr ? BlockFormat::BC6H : BlockFormat::BC7;
-    auto target = hdr ? basist::transcoder_texture_format::cTFBC6H
-                      : basist::transcoder_texture_format::cTFBC7_RGBA;
+    auto [format, target] = basisTargetFor(transcoder);
     auto width = static_cast<int>(transcoder.get_width());
     auto height = static_cast<int>(transcoder.get_height());
     auto levelCount = static_cast<int>(transcoder.get_levels());

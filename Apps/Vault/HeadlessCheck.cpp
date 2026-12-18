@@ -374,6 +374,11 @@ int runCheck(const std::optional<FilePath>& file,
            "the fly-through focused on an exhibit");
     expect(checkPrecompiled(view), "programs loaded as the build compiled them");
 
+    auto importMilliseconds =
+        Time::millisecondsPerRun(0, 3, [] { std::ignore = importVault(); });
+    Console::print(Strings::format(
+        "  Vault.glb imported, textures transcoded: {:.1f} ms", importMilliseconds));
+
     view.followFlyThrough();
     auto milliseconds = Time::millisecondsPerRun(
         2, 10, [&] { std::ignore = view.renderToImage(1.f); });

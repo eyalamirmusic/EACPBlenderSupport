@@ -361,6 +361,54 @@ auto tBasis = test("Ktx2/basisPayloadsTranscodeToBc7") = []
     }
 };
 
+// The UASTC picture with its data format descriptor naming another channel
+// layout (KHR_DF_CHANNEL_UASTC_*), as an encoder does for one- and
+// two-channel data.
+Bytes uastcRedWithChannels(std::uint8_t channels)
+{
+    constexpr auto dfdOffsetField = 48;
+    constexpr auto firstChannel = 31;
+
+    auto file = decodedBase64(uastcRed);
+    auto dfd = static_cast<std::size_t>(file[dfdOffsetField])
+               | static_cast<std::size_t>(file[dfdOffsetField + 1]) << 8;
+    auto& channel = file[dfd + firstChannel];
+    channel = static_cast<std::uint8_t>((channel & 0xF0) | channels);
+    return file;
+}
+
+auto tUastcRrrg = test("Ktx2/uastcRrrgTranscodesToBc5") = []
+{
+    constexpr std::uint8_t rrrg = 5;
+    auto image = readFile(uastcRedWithChannels(rrrg));
+    check(image && image->compressed);
+    if (!image || !image->compressed)
+        return;
+
+    check(image->compressed->format == BlockFormat::BC5);
+    auto pixels = rgbaPixels(*image);
+    check(pixels.getSize() == 8 * 8 * 4);
+    if (pixels.getSize() == 8 * 8 * 4)
+        check(near(pixels[0], 200, 8) && pixels[1] == 255 && pixels[2] == 0,
+              "red as x, alpha as y");
+};
+
+auto tUastcRrr = test("Ktx2/uastcRrrTranscodesToBc4") = []
+{
+    constexpr std::uint8_t rrr = 4;
+    auto image = readFile(uastcRedWithChannels(rrr));
+    check(image && image->compressed);
+    if (!image || !image->compressed)
+        return;
+
+    check(image->compressed->format == BlockFormat::BC4);
+    auto pixels = rgbaPixels(*image);
+    check(pixels.getSize() == 8 * 8 * 4);
+    if (pixels.getSize() == 8 * 8 * 4)
+        check(near(pixels[0], 200, 8) && pixels[1] == 0 && pixels[2] == 0,
+              "red alone");
+};
+
 auto tDecodeImage = test("ImageDecode/ktx2KeepsBlocks") = []
 {
     auto file = ktx2File({}, threeLevelChain());

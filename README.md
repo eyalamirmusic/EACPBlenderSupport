@@ -402,7 +402,7 @@ same steps are free functions for a single `Primitive`
 | `EXT_meshopt_compression`, `KHR_meshopt_compression` | Decoded at import; the `fallback` buffer is never loaded |
 | `EXT_mesh_gpu_instancing` | Translation, rotation and scale per instance, drawn as GPU instances; custom attributes are ignored with a warning |
 | `MSFT_lod` | Read into `Model::levelOfDetailChains`, with the `MSFT_screencoverage` thresholds in the node's extras; see [Levels of detail](#levels-of-detail) |
-| `KHR_texture_basisu` | KTX2 images: Basis Universal (ETC1S, UASTC) transcoded to BC7 (UASTC HDR to BC6H), and BC1 to BC7 levels kept as they are, uncompressed or Zstandard/zlib supercompressed; uploaded compressed where the device has BC and decoded to RGBA8 on the CPU where it has not. The PNG or JPEG fallback is used where the KTX2 image cannot be read |
+| `KHR_texture_basisu` | KTX2 images: Basis Universal (ETC1S, UASTC) transcoded by the channels their data format descriptor names, UASTC RRRG (a normal map's x and y) to BC5, UASTC RRR to BC4 and anything else to BC7 (UASTC HDR to BC6H), and BC1 to BC7 levels kept as they are, uncompressed or Zstandard/zlib supercompressed; uploaded compressed where the device has BC and decoded to RGBA8 on the CPU where it has not. The PNG or JPEG fallback is used where the KTX2 image cannot be read |
 | `KHR_xmp`, `KHR_xmp_json_ld` | Ignored silently (metadata only) |
 | `KHR_draco_mesh_compression`, `EXT_texture_webp` | Not supported: export without Draco, and with PNG or JPEG textures |
 
@@ -607,9 +607,13 @@ frames headlessly and verifies them, with no window.
   node's `eacpRectLight` extras) lights the vitrine, spotlights with soft
   shadows (each light's `shadowRadius`) the exhibits, and a neon sign
   glows on the back wall. Every surface's textures (albedo, normal, ORM,
-  height) are baked by the generator and stored as block-compressed KTX2
-  (`KHR_texture_basisu`: BC7, BC5 for normals, full mip chains, sampled
-  anisotropically). It draws with everything the renderer has on:
+  height) are baked by the generator and stored as Basis Universal KTX2
+  (`KHR_texture_basisu`, required: ETC1S albedo, UASTC normals marked
+  two-channel, UASTC with rate-distortion optimisation and Zstandard for
+  ORM and height, full mip chains), encoded with `basisu` (so exporting
+  the vault needs it as well as Blender; see `ENCODERS` below) and
+  transcoded on load to BC7, BC5 for the normals and BC4 for the height
+  maps, sampled anisotropically. It draws with everything the renderer has on:
   temporal antialiasing, auto-exposure under an exposure compensation
   that keeps it night, colour grading (cool shadows, warm highlights),
   bloom, multiscatter specular and shadows, and the ray-traced effects
@@ -741,6 +745,18 @@ blender_add_export_freshness_tests(MyGame)
   `--selected-only`. They are recorded as given, so changing any of them,
   or writing the same one differently, exports again and makes a committed
   file stale.
+- `ENCODERS basisu` says the generator also runs Basis Universal's `basisu`
+  encoder (as `Assets/src/Vault.py` does for its KTX2 textures), at the
+  release `CMake/Basisu.cmake` pins, the one the loader transcodes with
+  (v2_50, `basisu` 2.50.0). It is not built with the project:
+  `cmake -P Tools/basisu/BuildBasisu.cmake` builds it once per machine
+  into `~/.local/share/eacp-models/basisu-v2_50/bin/basisu`
+  (`%LOCALAPPDATA%\eacp-models\basisu-v2_50\bin\basisu.exe` on Windows).
+  It is found as the `BASISU_EXECUTABLE` cache variable, else the
+  `EACP_MODELS_BASISU` environment variable, else that location, else
+  `basisu` on `PATH`, and must report the pinned version; the generator
+  gets it as `EACP_MODELS_BASISU`. Where it is not found the committed
+  `.glb` is used, as where Blender is not.
 
 ### Provenance and stale assets
 
@@ -754,6 +770,7 @@ Each export records in `asset.extras.eacpProvenance`:
 | `dependenciesSha256` | SHA-256 of a `<name> <SHA-256>` line per `DEPENDS` file, in order; empty for none |
 | `exportScriptSha256` | the SHA-256 of `export_gltf.py` |
 | `options` | the `OPTIONS` given |
+| `encoders` | `<tool> <version>` per `ENCODERS` entry, as `basisu 2.50.0`; absent for none |
 | `blenderVersion` | the Blender that exported it |
 
 Text files (`.py`, `.txt`, `.json`, `.c`, `.cc`, `.cpp`, `.h`, `.hpp`,
@@ -765,7 +782,7 @@ for each committed `.glb` that `blender_export_assets(<target> ...)` calls
 before it exported (those with an `OUTPUT_DIR`), a ctest entry,
 `BlenderAssetFreshness.<target>.<name>`, that needs no Blender and fails
 when the `.glb` does not record its source's, dependencies' and options'
-current hashes, saying which differ. It is a call of its own so that the
+current hashes and its encoders' pinned versions, saying which differ. It is a call of its own so that the
 tests are registered where the project defines its tests (after
 `enable_testing()`, under the project's own tests option), while the export
 can stay beside the library or app that embeds the assets: a library that
@@ -774,7 +791,8 @@ call's `FRESHNESS_TEST` keyword still registers the same tests at once, in
 the calling directory, for existing callers.
 
 `blender_add_asset_freshness_test(NAME <test> ASSET <glb> SOURCE <file>
-[DEPENDS ...] [OPTIONS ...] [CHECK_EXPORTER])` registers one directly.
+[DEPENDS ...] [OPTIONS ...] [ENCODERS ...] [CHECK_EXPORTER])` registers one
+directly.
 `CHECK_EXPORTER` also fails a test when `export_gltf.py` has changed since,
 which is off by default so that updating this library does not fail a
 project's tests before its assets are exported again.

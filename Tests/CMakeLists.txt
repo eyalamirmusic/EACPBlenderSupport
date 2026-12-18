@@ -119,6 +119,10 @@ blender_add_asset_freshness_test(NAME BlenderExport.otherOptionsFail
         ASSET "${build_export_directory}/Box.glb"
         SOURCE "${build_export_directory}/Box.py"
         OPTIONS --selected-only)
+blender_add_asset_freshness_test(NAME BlenderExport.otherEncodersFail
+        ASSET "${build_export_directory}/Box.glb"
+        SOURCE "${build_export_directory}/Box.py"
+        ENCODERS basisu)
 blender_add_asset_freshness_test(NAME BlenderExport.otherDependenciesFail
         ASSET "${build_export_directory}/Box.glb"
         SOURCE "${build_export_directory}/Box.py"
@@ -136,6 +140,8 @@ set_tests_properties(BlenderExport.staleSourceFails PROPERTIES
         PASS_REGULAR_EXPRESSION "Box\\.glb is stale: its sourceSha256 differ")
 set_tests_properties(BlenderExport.otherOptionsFail PROPERTIES
         PASS_REGULAR_EXPRESSION "Box\\.glb is stale: its options differ")
+set_tests_properties(BlenderExport.otherEncodersFail PROPERTIES
+        PASS_REGULAR_EXPRESSION "Box\\.glb is stale: its encoders differ")
 set_tests_properties(BlenderExport.otherDependenciesFail PROPERTIES
         PASS_REGULAR_EXPRESSION "its dependenciesSha256 differ")
 set_tests_properties(BlenderExport.otherExporterFails PROPERTIES
