@@ -103,6 +103,16 @@ inline eacp::Vector<ShadowCasterFeatures> precompiledShadowCasterVariants()
     return {{.instances = true}};
 }
 
+// The prepass draws the tests and demos make with temporal antialiasing on.
+inline eacp::Vector<GBufferFeatures> precompiledGBufferVariants()
+{
+    return {{.metallicRoughnessTexture = true},
+            {.instances = true},
+            {.skinning = true},
+            {.morphTargets = true},
+            {.baseColourTexture = true, .alphaMasked = true}};
+}
+
 // One tone curve per Tonemapper.
 inline eacp::Vector<GPU::OverrideValues> precompiledTonemapVariants()
 {

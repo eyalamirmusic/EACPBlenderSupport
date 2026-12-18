@@ -1,6 +1,7 @@
 #include <EACPModelsRender/EACPModelsRender.h>
 #include <EACPModelsRender/Environment/IblShaders.h>
 #include <EACPModelsRender/Environment/SkyShader.h>
+#include <EACPModelsRender/Shaders/GBufferShader.h>
 #include <EACPModelsRender/PbrBinding.h>
 #include <EACPModelsRender/Shaders/OverlayShader.h>
 #include <EACPModelsRender/Shaders/PbrShader.h>
@@ -206,6 +207,25 @@ auto tListedVariants =
 
     check(countPrecompiledVariants<PbrShader>(pbr) == pbr.size());
     check(countPrecompiledVariants<ShadowCasterShader>(casters) == casters.size());
+};
+
+auto tGBufferVariants =
+    test("PrecompiledShaders/everyGBufferVariantLoadsWithoutCompiling") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto variants = precompiledGBufferVariants();
+    variants.add(GBufferFeatures {});
+
+    for (const auto& features: variants)
+    {
+        auto shader = GBufferShader {};
+        shader.prepare(EACPModels::Blocks::GBufferTargets::makePipeline(),
+                       features.overrides());
+        check(shader.pipeline().isValid());
+        check(shader.isPrecompiled(features.overrides()));
+    }
 };
 
 auto tTonemapCurves =

@@ -119,6 +119,10 @@ into a pass the caller opened.
 | `Shading/` | `Shading::` functions (lambert, wrapped diffuse, specular, rim, hemisphere ambient, haze, value noise, `shadeStylised`), `ToneCurve`, and the uniform groups in `SceneUniforms.h` |
 | `Sky/` | `GradientSkyProgram`: a gradient and a sun glow behind everything |
 | `Bloom/` | `Bloom`, a physically based bloom (13-tap downsample with a Karis average on the first level, tent upsample) in half-size RGBA16Float levels it owns; `BloomCompositeUniforms` with `composeBloom` for a game's present program, or `BloomCompositeProgram`; `BloomSettings` |
+| `GBuffer/` | `GBufferTargets`, a thin G-buffer of two RGBA16Float targets (world normal and roughness; motion in uv, view depth and coverage) and their depth, and `makeGBufferTexels` with `motionInUv` for a game's prepass program |
+| `Temporal/` | `TemporalAntialiasing`, a resolve that blends the scene with its reprojected history (`TemporalResolveProgram`); `getTemporalJitter`, `getJitteredProjection`, `getMotionInUv`; `TemporalSettings` |
+| `Exposure/` | `AutoExposure`, the scene's mean log luminance measured and adapted on the GPU into a 1 x 1 texture; `ExposureUniforms` with `exposureOf` for a game's present program; `AutoExposureSettings`, `adaptLuminance` |
+| `Grading/` | `ColourGradingUniforms` with `applyColourGrading` (contrast, saturation, lift, gamma, gain) for a game's present program; `ColourGradingSettings`, `gradeColour` |
 | `Quality/` | `QualityGovernor`, a level picked from the GPU's frame times |
 
 - **Variants.** A program's only variants are two pipeline overrides,
@@ -188,6 +192,34 @@ into a pass the caller opened.
   Kaplanyan's widening of the roughness by the normal's screen-space
   variance, `Shading::antialiasedRoughness` in the blocks) is off by
   default: it calms sparkle but broadens and brightens thin glossy metal.
+- **Temporal antialiasing.** `TemporalAntialiasing::beginFrame` gives the
+  frame's sub-pixel jitter (Halton 2, 3, `jitterSampleCount` positions),
+  which `getJitteredProjection` adds to the projection both the G-buffer and
+  the scene are drawn through. The G-buffer's motion is measured through
+  the projection without the jitter, from last frame's transforms, so a
+  still scene has none. `resolve(frame, hdrScene, motion, settings)` reads
+  last frame's result where each pixel's nearest neighbour came from
+  (Catmull-Rom), clips it to the box the current 3x3 neighbourhood spans in
+  YCoCg, and blends `currentWeight` of the new frame in, both weighted by
+  1 / (1 + luma). A resize, `resetHistory()` or a history that falls off the
+  screen shows the current frame alone. Everything stays within WebGPU's
+  default limits: two 8-byte targets in the prepass, three textures in the
+  resolve. The PBR renderer turns it on with
+  `RenderOptions::temporalAntialiasing.enabled` (and draws the G-buffer
+  alone with `RenderOptions::gBuffer`); it resolves before auto-exposure and
+  bloom, and works beside MSAA. Its prepass (`GBufferShader`) writes the
+  geometric normal, the roughness and motion from last frame's node
+  matrices, joint palettes and camera; morph targets move with this frame's
+  weights in both, so their own motion is not in it.
+- **Auto-exposure and grading.** `AutoExposure::render` measures the HDR
+  scene's mean log2 luminance (clamped to `minLuminance`..`maxLuminance`)
+  into a 64 x 64 level, halves it to 1 x 1 and eases last frame's value
+  towards it (`brighteningSpeed`, `darkeningSpeed`, `deltaSeconds`), all on
+  the GPU; the present program's exposure is then `key / adapted`, times its
+  own. `ColourGradingUniforms` grades the display colour after the tone
+  curve. Disabled, both leave the picture exactly as it was. The PBR
+  renderer has them as `RenderOptions::autoExposure` (with `exposure` as the
+  compensation) and `RenderOptions::colourGrading`.
 
 `Apps/BlocksScene` is the worked example a game would follow: its view
 assembles every block in passes it opens, with one shadow map or, with
@@ -480,8 +512,9 @@ frames headlessly and verifies them, with no window.
   environment. Every model it opens reloads when the file changes, and
   `--live-link` follows the `Tools/blender/eacp_live_link.py` Blender add-on,
   which exports on every save. Keys: `S` shadows, `B` sky or clear
-  background, `L` unlit, `T` tonemapper, `G` bloom, `=`/`-` exposure,
-  `Space` play or pause, `N` next clip.
+  background, `L` unlit, `T` tonemapper, `G` bloom, `A` temporal
+  antialiasing, `E` auto-exposure, `=`/`-` exposure, `Space` play or pause,
+  `N` next clip.
 - **MaterialShowcase**: a metallic × roughness grid of spheres, and a gallery
   of the `KHR_materials_*` extensions: one column each for emissive_strength,
   unlit, ior, specular, clearcoat, transmission and volume, each sweeping its
@@ -518,7 +551,8 @@ frames headlessly and verifies them, with no window.
   sun, whose emission is strong enough to carry it, glow warmly while the
   lamp-lit desk and the dark corners stay clean. `Space` pause, `F` the
   fly-through or an orbit camera (`FlyThroughCamera`, which LitScene
-  shares), `S` shadows, `G` bloom, `=`/`-` exposure. Its `--check` renders
+  shares), `S` shadows, `G` bloom, `A` temporal antialiasing, `=`/`-`
+  exposure. Its `--check` renders
   eight frames spread over the camera's path, with and without bloom, and
   fails on a load error, a black or blown-out frame, a still scene, a
   seam, or bloom that darkens any pixel, hazes the frame or its dark

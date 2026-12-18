@@ -6,6 +6,11 @@ target_sources(eacp-models-blocks PRIVATE
         Bloom/BloomComposite.cpp
         Bloom/BloomPrograms.cpp
         Culling/Frustum.cpp
+        Exposure/AutoExposure.cpp
+        Exposure/ExposurePrograms.cpp
+        Exposure/ExposureSettings.cpp
+        GBuffer/GBufferTargets.cpp
+        Grading/ColourGrading.cpp
         Instances/InstanceLists.cpp
         Instances/InstanceStreams.cpp
         Mesh/GpuMesh.cpp
@@ -22,6 +27,9 @@ target_sources(eacp-models-blocks PRIVATE
         Shadows/ShadowTargets.cpp
         Shadows/SpotShadowMaps.cpp
         Sky/GradientSkyProgram.cpp
+        Temporal/TemporalAntialiasing.cpp
+        Temporal/TemporalJitter.cpp
+        Temporal/TemporalResolveProgram.cpp
         Textures/ImageTextures.cpp
         Textures/TextureArrays.cpp)
 
@@ -43,11 +51,13 @@ eacp_add_precompiled_shaders(eacp-models-blocks
             Shaders/BlocksShaderSet.cpp
             Bloom/BloomComposite.cpp
             Bloom/BloomPrograms.cpp
+            Exposure/ExposurePrograms.cpp
             Shading/Shading.cpp
             Shadows/CascadedShadowReceiver.cpp
             Shadows/LocalShadowReceivers.cpp
             Shadows/ShadowReceiver.cpp
             Sky/GradientSkyProgram.cpp
+            Temporal/TemporalResolveProgram.cpp
         LINK eacp-models)
 
 if (TARGET eacp-models-blocks-shaders)

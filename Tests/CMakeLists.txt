@@ -187,6 +187,7 @@ if (TARGET eacp-models-render)
                 RenderTests.cpp
                 ShadowRenderTests.cpp
                 SkinningRenderTests.cpp
+                TemporalRenderTests.cpp
                 TouchNavigationTests.cpp
                 TransmissionRenderTests.cpp
             TARGETS eacp-models-render eacp-test-support)
@@ -218,6 +219,7 @@ if (TARGET eacp-models-blocks)
                 BlocksTests.cpp
                 BlocksRenderTests.cpp
                 BlocksTextureTests.cpp
+                TemporalTests.cpp
                 "${PROJECT_SOURCE_DIR}/Apps/BlocksScene/BlocksSceneView.cpp"
                 "${PROJECT_SOURCE_DIR}/Apps/BlocksScene/SceneSurfaceProgram.cpp"
             TARGETS eacp-models-blocks)
@@ -361,6 +363,13 @@ if (EMSCRIPTEN)
     if (TARGET MaterialShowcase)
         eacp_web_add_app_tests(MaterialShowcase NAME MaterialShowcaseExtensions
                 RUN_FOR 3 ARGUMENTS --extensions)
+    endif ()
+
+    # The G-buffer prepass, temporal resolve and auto-exposure passes within
+    # WebGPU's default limits.
+    if (TARGET Viewer)
+        eacp_web_add_app_tests(Viewer NAME ViewerTemporal
+                RUN_FOR 3 ARGUMENTS --temporal)
     endif ()
 
     # The cascaded shadows: a depth array sampled with a comparison on WebGPU.

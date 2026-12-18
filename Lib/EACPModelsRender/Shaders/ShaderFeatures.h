@@ -67,6 +67,31 @@ struct PbrFeatures
     }
 };
 
+// The GBufferShader variant a prepass draw needs, as PbrFeatures is PbrShader's.
+struct GBufferFeatures
+{
+    bool baseColourTexture = false;
+    bool metallicRoughnessTexture = false;
+    bool alphaMasked = false;
+    bool skinning = false;
+    bool morphTargets = false;
+    bool instances = false;
+
+    bool operator==(const GBufferFeatures&) const = default;
+
+    GPU::OverrideValues overrides() const
+    {
+        auto values = GPU::OverrideValues {};
+        values.set("hasBaseColourTexture", baseColourTexture);
+        values.set("hasMetallicRoughnessTexture", metallicRoughnessTexture);
+        values.set("alphaMasked", alphaMasked);
+        values.set("hasSkinning", skinning);
+        values.set("hasMorphTargets", morphTargets);
+        values.set("hasInstances", instances);
+        return values;
+    }
+};
+
 // The ShadowCasterShader variant a caster needs, as PbrFeatures is PbrShader's.
 struct ShadowCasterFeatures
 {

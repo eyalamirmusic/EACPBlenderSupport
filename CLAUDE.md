@@ -22,7 +22,8 @@ dependency fetched through CPM, never vendored or edited here.
 - `Lib/EACPModelsBlocks` — the `eacp-models-blocks` static library,
   namespace `EACPModels::Blocks`: pieces a game builds its own renderer
   from (`Program`, `Mesh`, `Culling`, `Instances`, `Shadows`, `Shading`,
-  `Sky`, `Quality`, `Bloom`). `Apps/BlocksScene` assembles them as a game would.
+  `Sky`, `Quality`, `Bloom`, `GBuffer`, `Temporal`, `Exposure`, `Grading`).
+  `Apps/BlocksScene` assembles them as a game would.
 - `Lib/EACPModelsRender` — the `eacp-models-render` PBR renderer, namespace
   `EACPModels::Render`, included as `<EACPModelsRender/EACPModelsRender.h>`.
 - `Apps/Viewer` — the `Viewer` demo: a `GPU::GPUView` in a window.
@@ -135,7 +136,13 @@ which fetch eacp themselves share one copy.
   own) with `Blocks::makeShadowCasterPipeline`, and `PbrShader` reads its
   `ShadowRecords` buffer through the blocks' lookups with `pbrShadowFilter`
   (`Taps9`) fixed, so it adds no variants. Keep shadow maths and lookups in
-  the blocks, not here. Its shader tool links the blocks too.
+  the blocks, not here. Its shader tool links the blocks too. With temporal
+  antialiasing (or `RenderOptions::gBuffer`) it draws `GBufferShader` into
+  the blocks' `GBufferTargets` first, with motion from the previous frame's
+  transforms it keeps, then resolves through the blocks'
+  `TemporalAntialiasing`; `TonemapShader` reads the blocks' `AutoExposure`
+  and colour grading through uniforms, which add no variants. Keep the
+  jitter, resolve, exposure and grading maths in the blocks.
 - New sources go in the module's `CMakeLists.txt` under `target_sources(...)`.
   Platform-specific ones carry the platform as a suffix, as in eacp:
   `Thing-Linux.cpp`, `-Windows`, `-macOS`, `-Apple` (`.mm` for Objective-C++).

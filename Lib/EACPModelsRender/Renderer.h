@@ -14,6 +14,10 @@
 
 #include <EACPModels/Scene/SceneCamera.h>
 #include <EACPModelsBlocks/Bloom/Bloom.h>
+#include <EACPModelsBlocks/Exposure/AutoExposure.h>
+#include <EACPModelsBlocks/GBuffer/GBufferTargets.h>
+#include <EACPModelsBlocks/Grading/ColourGrading.h>
+#include <EACPModelsBlocks/Temporal/TemporalAntialiasing.h>
 #include <eacp/GPU/GPU.h>
 #include <eacp/Graphics/Graphics.h>
 
@@ -26,6 +30,7 @@ namespace Graphics = eacp::Graphics;
 
 struct TonemapShader;
 struct ResolveExpandShader;
+struct GBufferShader;
 
 struct RenderOptions
 {
@@ -83,6 +88,27 @@ struct RenderOptions
     // The blocks' physically based bloom, added to the HDR target before
     // the tonemap; off by default (bloom.enabled), and free while off.
     Blocks::BloomSettings bloom;
+
+    // The blocks' temporal antialiasing: the scene is drawn through a
+    // jittered projection and blended with its history, reprojected through
+    // the G-buffer's motion, before bloom and the tonemap. Off by default.
+    // It works beside MSAA, but replaces most of what MSAA is for, so a view
+    // using it is best drawn with sampleCount 1. It needs frames drawn one
+    // after another: a cut calls Renderer::resetTemporalHistory().
+    Blocks::TemporalSettings temporalAntialiasing;
+
+    // Draws the thin G-buffer prepass (Renderer::gBuffer()) even without
+    // temporal antialiasing, which turns it on by itself.
+    bool gBuffer = false;
+
+    // The blocks' auto-exposure, measured from the scene after temporal
+    // antialiasing and before bloom; `exposure` above then scales what it
+    // chooses, as an exposure compensation. Off by default.
+    Blocks::AutoExposureSettings autoExposure;
+
+    // The blocks' colour grading of the display colour, after the tone curve.
+    // Off by default.
+    Blocks::ColourGradingSettings colourGrading;
 };
 
 // The scene pass's draw calls and the instances they drew: an instanced node
@@ -186,6 +212,24 @@ struct Renderer
     // The bloom chain the last render() drew; no result with bloom off.
     const Blocks::Bloom& bloom() const;
 
+    // The thin G-buffer the last render() drew before the scene, with
+    // options.gBuffer or temporal antialiasing on (GBufferShader): world
+    // normal and roughness, and motion and view depth, at the HDR target's
+    // size. Not valid while neither is on.
+    const Blocks::GBufferTargets& gBuffer() const;
+
+    // The temporal antialiasing the last render() resolved; no result while
+    // it is off.
+    const Blocks::TemporalAntialiasing& temporalAntialiasing() const;
+
+    // The auto-exposure the last render() measured; no result while it is off.
+    const Blocks::AutoExposure& autoExposure() const;
+
+    // Forgets the previous frames: the next render() shows its own frame
+    // alone, with no motion, and takes the exposure it measures as it is.
+    // render() does this by itself when the model or the size changes.
+    void resetTemporalHistory();
+
 private:
     enum class ScenePart
     {
@@ -235,7 +279,36 @@ private:
         bool operator==(const TonemapKey&) const = default;
     };
 
+    struct GBufferKey
+    {
+        GPU::PrimitiveTopology topology = GPU::PrimitiveTopology::Triangles;
+        GPU::CullMode cullMode = GPU::CullMode::Back;
+        GPU::Winding frontFace = GPU::Winding::CounterClockwise;
+        GBufferFeatures features;
+
+        bool operator==(const GBufferKey&) const = default;
+    };
+
+    struct GBufferEntry
+    {
+        GBufferKey key;
+        OwningPointer<GBufferShader> shader;
+    };
+
+    // What the frame before this one drew with, for the G-buffer's motion:
+    // its view-projection without the jitter, and each DrawInstance's world
+    // matrix and, when skinned, joint palette.
+    struct PreviousFrame
+    {
+        const GpuModel* model = nullptr;
+        bool valid = false;
+        Mat4 viewProjection;
+        Vector<Mat4> worldMatrices;
+        Vector<Vector<Mat4>> palettes;
+    };
+
     PbrShader& shaderFor(const PipelineKey& key);
+    GBufferShader& gBufferShaderFor(const GBufferKey& key);
     TonemapShader& tonemapShaderFor(const TonemapKey& key);
     const GPU::Texture& hdrTargetFor(const HdrTargetKey& key);
 
@@ -253,6 +326,21 @@ private:
                  GPU::PixelFormat colorFormat,
                  int sampleCount,
                  const RenderOptions& options);
+
+    void drawGBuffer(GPU::Frame& frame,
+                     const GpuModel& model,
+                     const SceneCamera& camera,
+                     const RenderOptions& options,
+                     const ModelDeformation& deformation,
+                     int width,
+                     int height);
+
+    void rememberFrame(const GpuModel& model,
+                       const SceneCamera& camera,
+                       const ModelDeformation& deformation,
+                       float aspect);
+
+    Mat4 jitteredProjection(const SceneCamera& camera, float aspect) const;
 
     void drawScenePart(GPU::RenderPass& pass,
                        const GpuModel& model,
@@ -288,5 +376,14 @@ private:
     SceneColourPyramid sceneColourPyramid;
     Blocks::Bloom bloomChain;
     SceneDraws sceneDraws;
+
+    // The offset render() moves the projection by for temporal
+    // antialiasing, in clip space; zero outside render() and with it off.
+    Vec2 projectionJitter;
+    Vector<GBufferEntry> gBufferPipelines;
+    Blocks::GBufferTargets gBufferTargets;
+    Blocks::TemporalAntialiasing temporal;
+    Blocks::AutoExposure exposureChain;
+    PreviousFrame previousFrame;
 };
 } // namespace EACPModels::Render

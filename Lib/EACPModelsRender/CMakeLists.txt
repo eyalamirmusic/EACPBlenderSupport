@@ -8,6 +8,7 @@ target_sources(eacp-models-render PRIVATE
         Environment/EnvironmentLighting.cpp
         Environment/SkyRenderer.cpp
         FlyThroughCamera.cpp
+        GBufferBinding.cpp
         GpuModel.cpp
         Input/OrbitControls.cpp
         Input/TouchNavigation.cpp

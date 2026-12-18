@@ -1,5 +1,7 @@
 #include "Renderer.h"
 
+#include "GBufferBinding.h"
+#include "Shaders/GBufferShader.h"
 #include "Shaders/PbrShader.h"
 #include "Shaders/ResolveExpandShader.h"
 #include "Shaders/TonemapShader.h"
@@ -405,6 +407,26 @@ PbrShader& Renderer::shaderFor(const PipelineKey& key)
     return *pointer;
 }
 
+GBufferShader& Renderer::gBufferShaderFor(const GBufferKey& key)
+{
+    for (auto& entry: gBufferPipelines)
+    {
+        if (entry.key == key)
+            return *entry.shader;
+    }
+
+    auto shader = makeOwned<GBufferShader>();
+    auto desc = Blocks::GBufferTargets::makePipeline();
+    desc.topology = key.topology;
+    desc.cullMode = key.cullMode;
+    desc.frontFace = key.frontFace;
+    shader->prepare(desc, key.features.overrides());
+
+    auto* pointer = shader.get();
+    gBufferPipelines.add(GBufferEntry {key, std::move(shader)});
+    return *pointer;
+}
+
 TonemapShader& Renderer::tonemapShaderFor(const TonemapKey& key)
 {
     auto& entry = tonemapShaders[key.withBloom ? 1 : 0];
@@ -593,6 +615,15 @@ void Renderer::render(GPU::Frame& frame,
 
     resolveWeight = weight;
 
+    if (previousFrame.model != &model)
+    {
+        resetTemporalHistory();
+        previousFrame.model = &model;
+    }
+
+    auto jitter = temporal.beginFrame(width, height, options.temporalAntialiasing);
+    projectionJitter = Blocks::getJitterInClipSpace(jitter, width, height);
+
     auto casters = options.shadows.enabled ? shadowCasters(model, deformation)
                                            : Vector<ShadowCaster> {};
     shadowMaps.render(frame,
@@ -601,6 +632,18 @@ void Renderer::render(GPU::Frame& frame,
                       camera,
                       static_cast<float>(width) / static_cast<float>(height),
                       options.shadows);
+
+    auto drawsGBuffer = options.gBuffer || options.temporalAntialiasing.enabled;
+
+    if (drawsGBuffer)
+    {
+        drawGBuffer(frame, model, camera, options, deformation, width, height);
+    }
+    else
+    {
+        gBufferTargets.release();
+        previousFrame.valid = false;
+    }
 
     auto drawPart = [&](const GPU::RenderPassDescriptor& descriptor,
                         ScenePart part,
@@ -640,23 +683,207 @@ void Renderer::render(GPU::Frame& frame,
                  copied ? &sceneColourPyramid : nullptr);
     }
 
-    const auto& scene = expandedScene(frame, target);
+    const auto* scene = &expandedScene(frame, target);
     resolveWeight = 0.f;
 
-    auto withBloom = bloomChain.render(frame, scene, options.bloom);
+    if (const auto* motion = gBufferTargets.getMotion();
+        motion != nullptr
+        && temporal.resolve(frame, *scene, *motion, options.temporalAntialiasing))
+        scene = temporal.getResult();
+
+    exposureChain.render(frame, *scene, options.autoExposure);
+    auto withBloom = bloomChain.render(frame, *scene, options.bloom);
 
     auto& tonemap = tonemapShaderFor({GPU::pixelFormatFor(frame.drawableFormat()),
                                       std::max(options.targetSampleCount, 1),
                                       options.tonemapper,
                                       withBloom});
-    tonemap.hdrImage = scene;
+    tonemap.hdrImage = *scene;
     tonemap.exposure = options.exposure;
+    exposureChain.setUniforms(
+        tonemap.autoExposure, 1.f, *scene, options.autoExposure);
+    tonemap.grading.set(options.colourGrading);
 
     if (withBloom)
         bloomChain.setComposite(tonemap.bloom, options.bloom.intensity);
 
-    auto pass = frame.beginPass();
-    pass.draw(tonemap);
+    {
+        auto pass = frame.beginPass();
+        pass.draw(tonemap);
+    }
+
+    if (drawsGBuffer)
+        rememberFrame(model,
+                      camera,
+                      deformation,
+                      static_cast<float>(width) / static_cast<float>(height));
+
+    projectionJitter = {};
+}
+
+Mat4 Renderer::jitteredProjection(const SceneCamera& camera, float aspect) const
+{
+    auto projection = camera.projection(aspect);
+
+    if (projectionJitter.x == 0.f && projectionJitter.y == 0.f)
+        return projection;
+
+    return Mat4::translation({projectionJitter.x, projectionJitter.y, 0.f})
+           * projection;
+}
+
+void Renderer::drawGBuffer(GPU::Frame& frame,
+                           const GpuModel& model,
+                           const SceneCamera& camera,
+                           const RenderOptions& options,
+                           const ModelDeformation& deformation,
+                           int width,
+                           int height)
+{
+    if (!gBufferTargets.prepare(width, height))
+    {
+        previousFrame.valid = false;
+        return;
+    }
+
+    auto aspect = static_cast<float>(width) / static_cast<float>(height);
+    auto current = camera.projection(aspect) * camera.view;
+    auto jittered = jitteredProjection(camera, aspect) * camera.view;
+    auto hasPrevious =
+        previousFrame.valid
+        && previousFrame.worldMatrices.size() == model.instances.size();
+    auto previousViewProjection =
+        hasPrevious ? previousFrame.viewProjection : current;
+
+    const auto fallbackMaterial = GpuMaterial {};
+    auto lists = collectDrawLists(
+        model, camera.view, fallbackMaterial, deformation, false, options.unlit);
+
+    struct StreamedPalettes
+    {
+        GPU::BufferRange current;
+        GPU::BufferRange previous;
+        bool mirrored = false;
+        bool written = false;
+    };
+
+    auto palettes = Vector<StreamedPalettes> {};
+    palettes.resize(model.instances.size(), StreamedPalettes {});
+
+    auto indexOf = [&](const DrawInstance& instance)
+    { return static_cast<int>(&instance - model.instances.data()); };
+
+    auto palettesFor = [&](const DrawInstance& instance) -> const StreamedPalettes&
+    {
+        auto index = indexOf(instance);
+        auto& entry = palettes[index];
+
+        if (!entry.written)
+        {
+            auto palette = mergedPalette(
+                instance.restPalette, deformation.skinPalette(instance.nodeIndex));
+            const auto* previous =
+                hasPrevious ? &previousFrame.palettes[index] : nullptr;
+            auto previousUsable =
+                previous != nullptr && previous->size() == palette.size();
+
+            entry.current = streamPalette(palette);
+            entry.previous =
+                previousUsable ? streamPalette(*previous) : entry.current;
+            entry.mirrored = palette[0].linearDeterminant() < 0.f;
+            entry.written = true;
+        }
+
+        return entry;
+    };
+
+    auto pass = gBufferTargets.beginPass(frame);
+
+    for (const auto& item: lists.opaque)
+    {
+        const auto& instance = *item.instance;
+        const auto& primitive = *item.primitive;
+        const auto& material = *item.material;
+        const auto* palette = item.skinned ? &palettesFor(instance) : nullptr;
+        auto paletteMirrored = palette != nullptr && palette->mirrored;
+        auto batchMirrored = item.batch != nullptr && item.batch->mirrored;
+        auto mirrored = (item.pose.mirrored != paletteMirrored) != batchMirrored;
+
+        auto key = GBufferKey {};
+        key.topology = primitive.topology;
+        key.cullMode =
+            material.doubleSided ? GPU::CullMode::None : GPU::CullMode::Back;
+        key.frontFace =
+            mirrored ? GPU::Winding::Clockwise : GPU::Winding::CounterClockwise;
+        key.features = gBufferFeaturesFor(
+            model, material, primitive, item.skinned, item.batch != nullptr);
+
+        auto& shader = gBufferShaderFor(key);
+        auto index = indexOf(instance);
+        shader.modelMatrix = item.pose.worldMatrix;
+        shader.previousModelMatrix =
+            hasPrevious ? previousFrame.worldMatrices[index] : item.pose.worldMatrix;
+        shader.normalMatrix = item.pose.normalMatrix;
+        shader.viewProjection = jittered;
+        shader.currentViewProjection = current;
+        shader.previousViewProjection = previousViewProjection;
+
+        bindGBufferMaterial(shader, model, material, primitive);
+        bindGBufferJointMatrices(
+            shader,
+            model,
+            palette != nullptr ? std::optional {palette->current} : std::nullopt,
+            palette != nullptr ? std::optional {palette->previous} : std::nullopt);
+        bindGBufferMorphTargets(
+            shader, model, primitive, morphWeightsFor(instance, deformation));
+        setInstanceTransforms(shader, model, item.batch);
+        pass.bind(shader, *primitive.vertexBuffer);
+        drawPrimitive(pass, shader, primitive, item.batch);
+    }
+}
+
+void Renderer::rememberFrame(const GpuModel& model,
+                             const SceneCamera& camera,
+                             const ModelDeformation& deformation,
+                             float aspect)
+{
+    previousFrame.model = &model;
+    previousFrame.valid = gBufferTargets.isValid();
+    previousFrame.viewProjection = camera.projection(aspect) * camera.view;
+    previousFrame.worldMatrices.clear();
+    previousFrame.palettes.clear();
+
+    for (const auto& instance: model.instances)
+    {
+        previousFrame.worldMatrices.add(poseOf(instance, deformation).worldMatrix);
+        previousFrame.palettes.add(
+            instance.isSkinned()
+                ? mergedPalette(instance.restPalette,
+                                deformation.skinPalette(instance.nodeIndex))
+                : Vector<Mat4> {});
+    }
+}
+
+const Blocks::GBufferTargets& Renderer::gBuffer() const
+{
+    return gBufferTargets;
+}
+
+const Blocks::TemporalAntialiasing& Renderer::temporalAntialiasing() const
+{
+    return temporal;
+}
+
+const Blocks::AutoExposure& Renderer::autoExposure() const
+{
+    return exposureChain;
+}
+
+void Renderer::resetTemporalHistory()
+{
+    temporal.resetHistory();
+    exposureChain.resetHistory();
+    previousFrame.valid = false;
 }
 
 void Renderer::drawSky(GPU::RenderPass& pass,
@@ -713,7 +940,7 @@ void Renderer::drawScenePart(GPU::RenderPass& pass,
                             / static_cast<float>(pass.targetHeight())
                       : 1.f;
     auto viewMatrix = camera.view;
-    auto projection = camera.projection(aspect);
+    auto projection = jitteredProjection(camera, aspect);
     auto viewProjection = projection * viewMatrix;
     auto cameraPosition = camera.eye;
     auto drawsShadows = options.shadows.enabled && shadowMaps.hasMaps();
