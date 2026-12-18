@@ -612,23 +612,30 @@ frames headlessly and verifies them, with no window.
   anisotropically). It draws with everything the renderer has on:
   temporal antialiasing, auto-exposure under an exposure compensation
   that keeps it night, colour grading (cool shadows, warm highlights),
-  bloom, multiscatter specular and shadows. `VaultLook.h` picks a quality
-  tier per platform (full on desktops; reduced, with smaller shadow maps
-  and a shorter bloom chain, on the web, phones and software rasterizers),
-  and `enableRayTracedEffects` there is where the ray-traced reflections,
-  shadows and ambient occlusion, light shafts and depth of field join.
-  `Space` pause, `F` the fly-through or an orbit camera (a drag orbits, a
-  double click or double tap returns to the fly-through), `1`–`6` an
-  exhibit close up, `R` the whole vault, `S` shadows, `G` bloom, `A`
-  temporal antialiasing, `E` auto-exposure, `C` colour grading, `=`/`-`
-  exposure. Its `--check` renders six frames spread over the camera's
-  path, each settled over eight frames as the app draws them, and fails
-  on a load error, a missing light or layered material, an image that is
-  not block-compressed, a black, blown-out or unchanging frame, or any
-  program (the renderer's pipelines, the blocks' temporal, exposure and
-  bloom passes, and the trace kernels) that compiled from source where the
-  build precompiles its shader set. `EACPModelsRenderTests` holds a golden
-  image of each exhibit close up (`VaultGolden/*`).
+  bloom, multiscatter specular and shadows, and the ray-traced effects
+  (`enableRayTracedEffects`): reflections in the marble floor and the
+  vitrine, ray-traced shadows (the ceiling panel's included) and ambient
+  occlusion, light shafts in a faint haze under the sculpture's spot, and a
+  gentle depth of field (50 mm at f/4) that the fly-through focuses on the
+  exhibit in the middle of the picture, pulling focus as the camera turns;
+  the orbit camera keeps everything sharp. `VaultLook.h` picks a quality
+  tier per platform (full on desktops; reduced, with smaller shadow maps,
+  a shorter bloom chain and the `Reduced` ray tracing tier, on the web,
+  phones and software rasterizers). `Space` pause, `F` the fly-through or
+  an orbit camera (a drag orbits, a double click or double tap returns to
+  the fly-through), `1`–`6` an exhibit close up, `R` the whole vault, `S`
+  shadows, `G` bloom, `A` temporal antialiasing, `E` auto-exposure, `C`
+  colour grading, `T` ray tracing, `H` the haze, `D` depth of field,
+  `=`/`-` exposure. Its `--check` renders six frames spread over the
+  camera's path, each settled over eight frames as the app draws them, and
+  fails on a load error, a missing light or layered material, an image
+  that is not block-compressed, a black, blown-out or unchanging frame, a
+  frame that was not ray traced, hazed and focused, or any program (the
+  renderer's pipelines, the blocks' temporal, exposure, bloom, light-shaft
+  and depth-of-field passes, and the trace kernels) that compiled from
+  source where the build precompiles its shader set.
+  `EACPModelsRenderTests` holds a golden image of each exhibit close up
+  (`VaultGolden/*`), ray traced.
 - **BlocksScene**: a scene built from `eacp-models-blocks` rather than
   opened from a file: instanced cubes and spheres on a ground, shadowed,
   hazed and under a gradient sky, with the camera turning round it.

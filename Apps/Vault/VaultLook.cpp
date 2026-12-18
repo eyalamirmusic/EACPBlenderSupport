@@ -55,6 +55,33 @@ Blocks::BloomSettings vaultBloom(VaultQuality quality)
     return bloom;
 }
 
+// A faint dust in the air, enough to show the first spot's beam where the
+// camera looks across it without fogging the room: the march ends past the
+// far wall.
+Blocks::LightShaftSettings vaultLightShafts(VaultQuality quality)
+{
+    auto shafts = Blocks::LightShaftSettings {};
+    shafts.enabled = true;
+    shafts.density = 0.04f;
+    shafts.anisotropy = 0.5f;
+    shafts.steps = quality == VaultQuality::Full ? 24 : 16;
+    shafts.maxDistance = 12.f;
+    return shafts;
+}
+
+// A 50 mm lens at f/4: the room behind an exhibit softens a little, never
+// more than a few pixels. The view focuses it on the exhibit in the middle
+// of the picture.
+Blocks::DepthOfFieldSettings vaultDepthOfField()
+{
+    auto focus = Blocks::DepthOfFieldSettings {};
+    focus.enabled = true;
+    focus.focalLength = 0.05f;
+    focus.fNumber = 4.f;
+    focus.maxRadiusPixels = 6.f;
+    return focus;
+}
+
 ShadowSettings vaultShadows(VaultQuality quality)
 {
     auto shadows = ShadowSettings {};
@@ -100,13 +127,25 @@ RenderOptions makeVaultOptions(VaultQuality quality)
     return options;
 }
 
-void enableRayTracedEffects(RenderOptions&, VaultQuality) {}
+void enableRayTracedEffects(RenderOptions& options, VaultQuality quality)
+{
+    options.rtReflections = true;
+    options.rtShadows = true;
+    options.rtAo = true;
+    options.rtAoRadius = 0.5f;
+    options.rayTracingTier = Blocks::makeRayTracingTier(
+        quality == VaultQuality::Full ? Blocks::RayTracingProfile::Full
+                                      : Blocks::RayTracingProfile::Reduced);
+    options.lightShafts = vaultLightShafts(quality);
+    options.depthOfField = vaultDepthOfField();
+}
 
 RenderOptions makeStillVaultOptions(VaultQuality quality)
 {
     auto options = makeVaultOptions(quality);
     options.temporalAntialiasing.enabled = false;
     options.autoExposure.enabled = false;
+    options.depthOfField.enabled = false;
     options.exposure = stillExposure;
     return options;
 }

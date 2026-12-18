@@ -36,17 +36,19 @@ VaultQuality qualityForThisDevice();
 // textures come with the asset.
 RenderOptions makeVaultOptions(VaultQuality quality);
 
-// The step the ray-traced effects join: reflections on the marble and the
-// vitrine, ray-traced spot shadows and ambient occlusion, light shafts under
-// the spots and depth of field on the close-ups, each a RenderOptions member
-// once the renderer has it, turned on here per tier (the web's reduced tier
-// at quarter-resolution rays and one bounce). Nothing to turn on yet.
+// The ray-traced effects: reflections on the marble and the vitrine,
+// ray-traced shadows (the ceiling panel's, which has no map, and two spots')
+// and ambient occlusion at the tier's ray tracing tier (Reduced traces a
+// quarter of the pixels), a faint haze for light shafts under the first
+// spot (the sculpture's), and a gentle depth of field whose focus the view
+// sets on the exhibit it looks at.
 void enableRayTracedEffects(RenderOptions& options, VaultQuality quality);
 
 // The same options with what carries state from one frame to the next
-// (temporal antialiasing and auto-exposure) off and the exposure fixed at
-// what auto-exposure settles on in the vault: what a single still, such as
-// a golden image, is drawn with.
+// (temporal antialiasing and auto-exposure) off, the exposure fixed at what
+// auto-exposure settles on in the vault and no depth of field, which needs a
+// focus: what a still, such as a golden image, is drawn with. The traced
+// effects' denoisers still settle over a few frames.
 RenderOptions makeStillVaultOptions(VaultQuality quality);
 
 // The night the vault sits in, which it has no window onto: a dim moonlit

@@ -1,5 +1,6 @@
 #include "VaultExhibits.h"
 
+#include <cmath>
 #include <numbers>
 
 namespace VaultDemo
@@ -84,5 +85,40 @@ std::optional<OrbitCamera> exhibitCamera(const Model& model,
     camera.nearPlane = closeUpNear;
     camera.farPlane = closeUpFar;
     return camera;
+}
+
+std::optional<float> exhibitFocusDistance(const Model& model,
+                                          Span<const Mat4> worlds,
+                                          const SceneCamera& camera)
+{
+    auto forward = camera.forward();
+    auto widestAngle = std::cos(camera.verticalFov * 0.5f);
+    auto best = std::optional<float> {};
+    auto bestAlignment = widestAngle;
+
+    for (const auto& exhibit: vaultExhibits())
+    {
+        auto centre = meshCentre(model, findNode(model, exhibit.node), worlds);
+
+        if (!centre)
+            continue;
+
+        auto offset = *centre - camera.eye;
+        auto distance = length(offset);
+
+        if (distance <= camera.nearPlane)
+            continue;
+
+        auto depth = Maths::dot(offset, forward);
+        auto alignment = depth / distance;
+
+        if (alignment > bestAlignment)
+        {
+            bestAlignment = alignment;
+            best = depth;
+        }
+    }
+
+    return best;
 }
 } // namespace VaultDemo

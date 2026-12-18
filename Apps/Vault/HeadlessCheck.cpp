@@ -4,11 +4,17 @@
 
 #include <EACPModelsBlocks/Bloom/BloomPrograms.h>
 #include <EACPModelsBlocks/Exposure/ExposurePrograms.h>
+#include <EACPModelsBlocks/Focus/DepthOfFieldPrograms.h>
 #include <EACPModelsBlocks/Temporal/TemporalResolveProgram.h>
 #include <EACPModelsBlocks/Trace/CameraRays.h>
 #include <EACPModelsBlocks/Trace/ComputeTraceKernels.h>
+#include <EACPModelsBlocks/Trace/HitShading.h>
+#include <EACPModelsBlocks/Trace/SurfaceRays.h>
 #include <EACPModelsBlocks/Trace/TraceComposite.h>
 #include <EACPModelsBlocks/Trace/TraceDenoiser.h>
+#include <EACPModelsBlocks/Trace/TraceResolve.h>
+#include <EACPModelsBlocks/Trace/TraceSurfaces.h>
+#include <EACPModelsBlocks/Volumetrics/LightShaftPrograms.h>
 #include <eacp/Core/Utils/Console.h>
 #include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Format.h>
@@ -140,8 +146,9 @@ LoadedProgram loadPass(const std::string& name, GPU::TextureFormat format)
 }
 
 // The blocks' programs the renderer runs around the scene (temporal
-// resolve, auto-exposure, bloom) and the trace kernels, which the vault's
-// ray-traced effects will run: prepared as their owners prepare them.
+// resolve, auto-exposure, bloom, light shafts, depth of field) and the trace
+// kernels the vault's ray-traced lighting runs: prepared as their owners
+// prepare them.
 Vector<LoadedProgram> loadBlocksPrograms()
 {
     using namespace EACPModels::Blocks;
@@ -162,6 +169,18 @@ Vector<LoadedProgram> loadBlocksPrograms()
         loadKernel<AtrousKernel>("AtrousKernel"),
         loadKernel<SignalToTextureKernel>("SignalToTextureKernel"),
         loadKernel<TraceCompositeKernel>("TraceCompositeKernel"),
+        loadKernel<GBufferSurfaceKernel>("GBufferSurfaceKernel"),
+        loadKernel<HitSurfaceKernel>("HitSurfaceKernel"),
+        loadKernel<ReflectionRayKernel>("ReflectionRayKernel"),
+        loadKernel<ShadowRayKernel>("ShadowRayKernel"),
+        loadKernel<OcclusionRayKernel>("OcclusionRayKernel"),
+        loadKernel<ReflectionShadingKernel>("ReflectionShadingKernel"),
+        loadKernel<RadianceResolveKernel>("RadianceResolveKernel"),
+        loadKernel<VisibilityResolveKernel>("VisibilityResolveKernel"),
+        loadKernel<TracedLightingComposeKernel>("TracedLightingComposeKernel"),
+        loadPass<LightShaftMarchProgram>("LightShaftMarchProgram", hdr),
+        loadPass<LightShaftCompositeProgram>("LightShaftCompositeProgram", hdr),
+        loadPass<DepthOfFieldProgram>("DepthOfFieldProgram", hdr),
     };
 }
 
@@ -347,6 +366,12 @@ int runCheck(const std::optional<FilePath>& file,
 
     expect(view.renderer.shadowFrame().hasMaps(),
            "the spot lights drew shadow maps");
+    expect(view.renderer.tracedLighting().result() != nullptr,
+           "reflections, shadows and occlusion were ray traced");
+    expect(view.renderer.lightShafts().getResult() != nullptr,
+           "the spots lit the haze");
+    expect(view.renderer.depthOfField().getResult() != nullptr,
+           "the fly-through focused on an exhibit");
     expect(checkPrecompiled(view), "programs loaded as the build compiled them");
 
     view.followFlyThrough();

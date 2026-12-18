@@ -4,6 +4,7 @@
 #include <eacp/Core/Utils/Format.h>
 #include <eacp/Core/Utils/Strings.h>
 
+#include <algorithm>
 #include <utility>
 
 namespace VaultDemo
@@ -164,6 +165,39 @@ void VaultView::followFlyThrough()
 void VaultView::cut()
 {
     renderer.resetTemporalHistory();
+    refocusAtOnce = true;
+}
+
+void VaultView::setRayTracing(bool on)
+{
+    options.rtReflections = on;
+    options.rtShadows = on;
+    options.rtAo = on;
+}
+
+// The fly-through pulls focus to the exhibit in the middle of the picture
+// over a fraction of a second, at once after a cut, and holds it while none
+// is; the orbit camera keeps everything sharp.
+void VaultView::focusOn(const SceneCamera& shown)
+{
+    constexpr auto focusPullPerSecond = 3.f;
+    auto& depthOfField = options.depthOfField;
+    depthOfField.enabled = wantsDepthOfField && camera.isFollowing();
+
+    if (!depthOfField.enabled)
+        return;
+
+    auto target = exhibitFocusDistance(vault.getModel(), vault.nodeWorlds(), shown);
+
+    if (!target)
+        return;
+
+    auto pull = std::min(focusPullPerSecond * secondsSinceLastFrame, 1.f);
+    depthOfField.focusDistance =
+        refocusAtOnce ? *target
+                      : depthOfField.focusDistance
+                            + (*target - depthOfField.focusDistance) * pull;
+    refocusAtOnce = false;
 }
 
 SceneCamera VaultView::currentCamera() const
@@ -205,6 +239,8 @@ void VaultView::useOrbitCamera()
 
 void VaultView::update(Threads::FrameTime time)
 {
+    secondsSinceLastFrame = static_cast<float>(std::max(time.delta, 0.0));
+
     if (time.delta > 0.0)
         options.autoExposure.deltaSeconds = static_cast<float>(time.delta);
 
@@ -217,8 +253,9 @@ void VaultView::update(Threads::FrameTime time)
 
 void VaultView::render(GPU::Frame& frame)
 {
-    renderer.render(
-        frame, vault.getGpuModel(), currentCamera(), options, vault.deformation());
+    auto shown = currentCamera();
+    focusOn(shown);
+    renderer.render(frame, vault.getGpuModel(), shown, options, vault.deformation());
 }
 
 void VaultView::mouseDown(const Graphics::MouseEvent& event)
@@ -278,6 +315,12 @@ void VaultView::keyDown(const Graphics::KeyEvent& event)
         options.autoExposure.enabled = !options.autoExposure.enabled;
     else if (event.keyCode == C)
         options.colourGrading.enabled = !options.colourGrading.enabled;
+    else if (event.keyCode == T)
+        setRayTracing(!options.anyRayTracing());
+    else if (event.keyCode == H)
+        options.lightShafts.enabled = !options.lightShafts.enabled;
+    else if (event.keyCode == D)
+        wantsDepthOfField = !wantsDepthOfField;
     else if (event.keyCode == Equals)
         options.exposure = stepExposure(options.exposure, 0.5f);
     else if (event.keyCode == Minus)
@@ -287,12 +330,15 @@ void VaultView::keyDown(const Graphics::KeyEvent& event)
 
     Console::print(Strings::format(
         "Vault: shadows {}, bloom {}, TAA {}, auto-exposure {}, grading {}, "
-        "exposure {:.2f}",
+        "ray tracing {}, haze {}, depth of field {}, exposure {:.2f}",
         onOff(options.shadows.enabled),
         onOff(options.bloom.enabled),
         onOff(options.temporalAntialiasing.enabled),
         onOff(options.autoExposure.enabled),
         onOff(options.colourGrading.enabled),
+        onOff(options.anyRayTracing()),
+        onOff(options.lightShafts.enabled),
+        onOff(wantsDepthOfField),
         options.exposure));
     updateTitle();
 }

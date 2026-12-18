@@ -11,8 +11,9 @@
 #include <optional>
 
 // One close-up per exhibit of the Vault demo's scene (Assets/Vault.glb), at
-// its pose at rest, drawn as the demo draws a still (makeStillVaultOptions):
-// each material in the light it is shown in, against Goldens/<backend>/.
+// its pose at rest, drawn as the demo draws a still (makeStillVaultOptions,
+// ray traced, a few frames for the denoisers to settle): each material in the
+// light it is shown in, against Goldens/<backend>/.
 namespace
 {
 using namespace nano;
@@ -21,6 +22,9 @@ using eacp::GPU::Device;
 
 constexpr auto goldenWidth = 256;
 constexpr auto goldenHeight = 192;
+
+// Enough frames for the ray-traced effects' denoisers to settle.
+constexpr auto settleFrames = 6;
 
 const Model* vaultModel()
 {
@@ -59,7 +63,11 @@ void checkExhibitGolden(int index)
         !eacp::getEnvFlag("EACP_MODELS_DRAWN_ENVIRONMENT_MIPS");
     view.renderer.setEnvironment(makeVaultEnvironment(environment));
 
-    auto image = view.renderImage(goldenWidth, goldenHeight);
+    auto image = eacp::Graphics::Image {};
+
+    for (int frame = 0; frame < settleFrames; ++frame)
+        image = view.renderImage(goldenWidth, goldenHeight);
+
     auto name = eacp::Strings::format("Vault{}", exhibit.name);
     check(image.isValid(), name);
     if (image.isValid())

@@ -27,9 +27,50 @@ inline PbrFeatures vaultTextured(PbrFeatures layer)
     return layer;
 }
 
-inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
+// The Vault demo's draws: shadowed, multiscatter, its texture sets on the
+// layered materials.
+inline eacp::Vector<PbrFeatures> vaultVariants()
 {
     return {
+        {.specularEnvironment = true, .shadows = true, .multiscatter = true},
+        {.specularEnvironment = true,
+         .shadows = true,
+         .clearcoat = true,
+         .multiscatter = true},
+        {.specularEnvironment = true,
+         .shadows = true,
+         .transmission = true,
+         .volume = true,
+         .multiscatter = true},
+        {.specularEnvironment = true,
+         .shadows = true,
+         .transmission = true,
+         .volume = true,
+         .dispersion = true,
+         .multiscatter = true},
+        {.specularEnvironment = true,
+         .shadows = true,
+         .transmission = true,
+         .iridescence = true,
+         .multiscatter = true},
+        vaultTextured({}),
+        vaultTextured({.clearcoat = true}),
+        vaultTextured({.sheen = true}),
+        vaultTextured({.anisotropy = true}),
+        vaultTextured({.iridescence = true}),
+        vaultTextured({.diffuseTransmission = true}),
+    };
+}
+
+inline PbrFeatures withTracedLighting(PbrFeatures features)
+{
+    features.tracedLighting = true;
+    return features;
+}
+
+inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
+{
+    auto variants = eacp::Vector<PbrFeatures> {
         {.specularEnvironment = true},
         {.baseColourTexture = true, .specularEnvironment = true},
         {.metallicRoughnessTexture = true, .specularEnvironment = true},
@@ -121,39 +162,19 @@ inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
         {.specularEnvironment = true, .clearcoat = true, .flakes = true},
         {.specularEnvironment = true, .multiscatter = true},
 
-        // The Vault demo: shadowed, multiscatter, its texture sets on the
-        // layered materials.
-        {.specularEnvironment = true, .shadows = true, .multiscatter = true},
-        {.specularEnvironment = true,
-         .shadows = true,
-         .clearcoat = true,
-         .multiscatter = true},
-        {.specularEnvironment = true,
-         .shadows = true,
-         .transmission = true,
-         .volume = true,
-         .multiscatter = true},
-        {.specularEnvironment = true,
-         .shadows = true,
-         .transmission = true,
-         .volume = true,
-         .dispersion = true,
-         .multiscatter = true},
-        {.specularEnvironment = true,
-         .shadows = true,
-         .transmission = true,
-         .iridescence = true,
-         .multiscatter = true},
-        vaultTextured({}),
-        vaultTextured({.clearcoat = true}),
-        vaultTextured({.sheen = true}),
-        vaultTextured({.anisotropy = true}),
-        vaultTextured({.iridescence = true}),
-        vaultTextured({.diffuseTransmission = true}),
-
         {.specularEnvironment = true, .tracedLighting = true},
         {.specularEnvironment = true, .shadows = true, .tracedLighting = true},
     };
+
+    // The Vault draws each both ways: ray traced, as it starts, and without
+    // once its T key turns the tracing off.
+    for (const auto& vault: vaultVariants())
+    {
+        variants.add(vault);
+        variants.add(withTracedLighting(vault));
+    }
+
+    return variants;
 }
 
 inline eacp::Vector<ShadowCasterFeatures> precompiledShadowCasterVariants()

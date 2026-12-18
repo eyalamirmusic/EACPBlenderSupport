@@ -39,4 +39,11 @@ const Vector<Exhibit>& vaultExhibits();
 std::optional<OrbitCamera> exhibitCamera(const Model& model,
                                          Span<const Mat4> worlds,
                                          const Exhibit& exhibit);
+
+// Where a focus puller would focus the camera: the depth, along the view, of
+// the exhibit nearest the middle of the picture, as the model is posed by
+// worlds; none when no exhibit is in the middle of the view.
+std::optional<float> exhibitFocusDistance(const Model& model,
+                                          Span<const Mat4> worlds,
+                                          const SceneCamera& camera);
 } // namespace VaultDemo

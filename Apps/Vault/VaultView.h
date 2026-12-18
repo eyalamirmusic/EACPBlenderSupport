@@ -17,7 +17,9 @@ namespace VaultDemo
 // double click or double tap back to the fly-through), 1 to 6 orbit an
 // exhibit close up, R reframes the whole vault, S turns shadows on and off,
 // G bloom, A temporal antialiasing, E auto-exposure, C colour grading,
-// = and - change the exposure compensation.
+// T the ray-traced reflections, shadows and occlusion, H the light shafts'
+// haze, D depth of field (the fly-through's only, focused on the exhibit in
+// the middle of the picture), = and - change the exposure compensation.
 struct VaultView final : TouchNavigable<GPU::GPUView>
 {
     // Opens file, or the vault the app carries when none is given.
@@ -69,8 +71,13 @@ private:
     void useOrbitCamera();
     void cut();
     void updateTitle();
+    void setRayTracing(bool on);
+    void focusOn(const SceneCamera& shown);
 
     std::string error;
     std::string shownTitle;
+    bool wantsDepthOfField = true;
+    bool refocusAtOnce = true;
+    float secondsSinceLastFrame = 0.f;
 };
 } // namespace VaultDemo
