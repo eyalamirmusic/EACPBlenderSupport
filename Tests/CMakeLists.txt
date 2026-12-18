@@ -47,6 +47,7 @@ nano_add_executable(EACPModelsTests
             GltfImporter.cpp
             ImageDecode.cpp
             KhronosMaterials.cpp
+            LayeredMaterialTests.cpp
             LevelOfDetailTests.cpp
             LibraryHelpers.cpp
             LightsAndUvTransform.cpp

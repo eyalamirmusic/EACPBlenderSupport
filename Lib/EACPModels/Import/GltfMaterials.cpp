@@ -172,10 +172,68 @@ VolumeLayer volumeOf(const cgltf_data& data, const cgltf_volume& source)
     return result;
 }
 
+SheenLayer sheenOf(const cgltf_data& data, const cgltf_sheen& source)
+{
+    auto result = SheenLayer {};
+    result.colourFactor = vec3Of(source.sheen_color_factor);
+    result.colourTexture = slot(data, source.sheen_color_texture, true);
+    result.roughnessFactor = source.sheen_roughness_factor;
+    result.roughnessTexture = slot(data, source.sheen_roughness_texture);
+    return result;
+}
+
+AnisotropyLayer anisotropyOf(const cgltf_data& data, const cgltf_anisotropy& source)
+{
+    auto result = AnisotropyLayer {};
+    result.strength = source.anisotropy_strength;
+    result.rotation = source.anisotropy_rotation;
+    result.texture = slot(data, source.anisotropy_texture);
+    return result;
+}
+
+IridescenceLayer iridescenceOf(const cgltf_data& data,
+                               const cgltf_iridescence& source)
+{
+    auto result = IridescenceLayer {};
+    result.factor = source.iridescence_factor;
+    result.texture = slot(data, source.iridescence_texture);
+    result.ior = source.iridescence_ior;
+    result.thicknessMin = source.iridescence_thickness_min;
+    result.thicknessMax = source.iridescence_thickness_max;
+    result.thicknessTexture = slot(data, source.iridescence_thickness_texture);
+    return result;
+}
+
+DiffuseTransmissionLayer
+    diffuseTransmissionOf(const cgltf_data& data,
+                          const cgltf_diffuse_transmission& source)
+{
+    auto result = DiffuseTransmissionLayer {};
+    result.factor = source.diffuse_transmission_factor;
+    result.texture = slot(data, source.diffuse_transmission_texture);
+    result.colourFactor = vec3Of(source.diffuse_transmission_color_factor);
+    result.colourTexture =
+        slot(data, source.diffuse_transmission_color_texture, true);
+    return result;
+}
+
 void importMaterialExtensions(const cgltf_data& data,
                               const cgltf_material& source,
                               Material& result)
 {
+    if (source.has_sheen)
+        result.sheen = sheenOf(data, source.sheen);
+    if (source.has_anisotropy)
+        result.anisotropy = anisotropyOf(data, source.anisotropy);
+    if (source.has_iridescence)
+        result.iridescence = iridescenceOf(data, source.iridescence);
+    if (source.has_diffuse_transmission)
+        result.diffuseTransmission =
+            diffuseTransmissionOf(data, source.diffuse_transmission);
+    if (source.has_dispersion && source.dispersion.dispersion > 0)
+        result.dispersion = source.dispersion.dispersion;
+    result.flakes = flakeLayerFrom(result.extras);
+
     if (source.has_ior && source.ior.ior >= 1)
         result.ior = source.ior.ior;
     if (source.has_specular)

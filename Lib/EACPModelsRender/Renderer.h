@@ -72,6 +72,12 @@ struct RenderOptions
     // for broader, brighter highlights than the surface has.
     SpecularAntialiasing specularAntialiasing = SpecularAntialiasing::off();
 
+    // Returns the light GGX's single scattering loses between microfacets,
+    // which a rough metal otherwise looks too dark for (Fdez-Aguera's
+    // energy compensation). Off by default, which keeps the single-scatter
+    // look the goldens were drawn with.
+    bool multiscatterSpecular = false;
+
     // The environment as the background (true) or the clear colour (false).
     bool showSky = false;
 

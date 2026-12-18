@@ -95,6 +95,17 @@ inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
          .specularExtension = true,
          .transmission = true,
          .volume = true},
+
+        {.specularEnvironment = true, .sheen = true},
+        {.specularEnvironment = true, .anisotropy = true},
+        {.specularEnvironment = true, .iridescence = true},
+        {.specularEnvironment = true,
+         .transmission = true,
+         .volume = true,
+         .dispersion = true},
+        {.specularEnvironment = true, .diffuseTransmission = true},
+        {.specularEnvironment = true, .clearcoat = true, .flakes = true},
+        {.specularEnvironment = true, .multiscatter = true},
     };
 }
 

@@ -4,6 +4,7 @@
 
 #include <EACPModels/Animation/Hierarchy.h>
 #include <EACPModels/Animation/SkinPalette.h>
+#include <EACPModels/Lighting/ShadingTables.h>
 #include <EACPModels/Maths/NormalMatrix.h>
 #include <EACPModels/Scene/SceneTraversal.h>
 #include <EACPModelsBlocks/Textures/ImageTextures.h>
@@ -129,6 +130,15 @@ GPU::Buffer makeFallbackStorageBuffer(GPU::Device& device)
         identity.data(), sizeof(float) * 16, GPU::BufferUsage::Storage);
 }
 
+GPU::Buffer makeShadingTableBuffer(GPU::Device& device)
+{
+    const auto& records = shadingTableRecords();
+    return device.makeBuffer(records.data(),
+                             static_cast<std::int64_t>(records.size())
+                                 * sizeof(float),
+                             GPU::BufferUsage::Storage);
+}
+
 GPU::Buffer makeIdentityInstanceBuffer(GPU::Device& device)
 {
     const auto identity = Blocks::InstanceTransform::from(Mat4 {});
@@ -239,6 +249,38 @@ GpuMaterialExtensions convertExtensions(const Model& model, const Material& mate
         if (std::isfinite(volume->attenuationDistance))
             result.attenuationDistance = volume->attenuationDistance;
     }
+
+    if (const auto& sheen = material.sheen)
+    {
+        const auto& colour = sheen->colourFactor;
+        result.sheen = std::max({colour.x, colour.y, colour.z}) > 0.f;
+        result.sheenColourFactor = colour;
+        result.sheenRoughness = sheen->roughnessFactor;
+    }
+
+    if (const auto& anisotropy = material.anisotropy)
+    {
+        result.anisotropyStrength = std::clamp(anisotropy->strength, 0.f, 1.f);
+        result.anisotropyRotation = anisotropy->rotation;
+    }
+
+    if (const auto& iridescence = material.iridescence)
+    {
+        result.iridescenceFactor = iridescence->factor;
+        result.iridescenceIor = iridescence->ior;
+        result.iridescenceThicknessMin = iridescence->thicknessMin;
+        result.iridescenceThicknessMax = iridescence->thicknessMax;
+    }
+
+    result.dispersion = material.dispersion;
+
+    if (const auto& diffuse = material.diffuseTransmission)
+    {
+        result.diffuseTransmissionFactor = diffuse->factor;
+        result.diffuseTransmissionColour = diffuse->colourFactor;
+    }
+
+    result.flakes = material.flakes;
 
     auto slots = materialMapSlots(material);
     for (int map = 0; map < materialMapCount; ++map)
@@ -625,6 +667,7 @@ GpuModel GpuModel::upload(const Model& model)
     uploadLights(device, model, result);
     result.fallbackStorageBuffer.emplace(makeFallbackStorageBuffer(device));
     result.identityInstanceBuffer.emplace(makeIdentityInstanceBuffer(device));
+    result.shadingTables.emplace(makeShadingTableBuffer(device));
 
     return result;
 }
@@ -637,6 +680,7 @@ bool GpuModel::isValid() const
            && lightBuffer.has_value() && lightBuffer->isValid()
            && fallbackStorageBuffer.has_value() && fallbackStorageBuffer->isValid()
            && identityInstanceBuffer.has_value() && identityInstanceBuffer->isValid()
+           && shadingTables.has_value() && shadingTables->isValid()
            && defaultSampler.isValid();
 }
 

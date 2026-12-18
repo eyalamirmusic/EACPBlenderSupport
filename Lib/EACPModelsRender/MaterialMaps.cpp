@@ -71,6 +71,27 @@ Array<TextureSlot, materialMapCount> materialMapSlots(const Material& material)
     if (const auto& volume = material.volume)
         place(MaterialMap::thickness, volume->thicknessTexture);
 
+    if (const auto& sheen = material.sheen)
+    {
+        place(MaterialMap::sheenColour, sheen->colourTexture);
+        place(MaterialMap::sheenRoughness, sheen->roughnessTexture);
+    }
+
+    if (const auto& anisotropy = material.anisotropy)
+        place(MaterialMap::anisotropy, anisotropy->texture);
+
+    if (const auto& iridescence = material.iridescence)
+    {
+        place(MaterialMap::iridescence, iridescence->texture);
+        place(MaterialMap::iridescenceThickness, iridescence->thicknessTexture);
+    }
+
+    if (const auto& diffuse = material.diffuseTransmission)
+    {
+        place(MaterialMap::diffuseTransmission, diffuse->texture);
+        place(MaterialMap::diffuseTransmissionColour, diffuse->colourTexture);
+    }
+
     return slots;
 }
 

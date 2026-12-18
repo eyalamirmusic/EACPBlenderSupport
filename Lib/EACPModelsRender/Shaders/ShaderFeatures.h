@@ -41,6 +41,13 @@ struct PbrFeatures
     bool clearcoat = false;
     bool transmission = false;
     bool volume = false;
+    bool sheen = false;
+    bool anisotropy = false;
+    bool iridescence = false;
+    bool dispersion = false;
+    bool diffuseTransmission = false;
+    bool flakes = false;
+    bool multiscatter = false;
 
     bool operator==(const PbrFeatures&) const = default;
 
@@ -63,6 +70,13 @@ struct PbrFeatures
         values.set("hasClearcoat", clearcoat);
         values.set("hasTransmission", transmission);
         values.set("hasVolume", volume);
+        values.set("hasSheen", sheen);
+        values.set("hasAnisotropy", anisotropy);
+        values.set("hasIridescence", iridescence);
+        values.set("hasDispersion", dispersion);
+        values.set("hasDiffuseTransmission", diffuseTransmission);
+        values.set("hasFlakes", flakes);
+        values.set("multiscatterSpecular", multiscatter);
         return values;
     }
 };

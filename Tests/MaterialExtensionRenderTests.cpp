@@ -132,6 +132,74 @@ auto tFeatures = test("MaterialMaps/variantsFollowTheExtensions") = []
     check(!features.specularExtension && !features.clearcoat);
 };
 
+auto tLayeredMaps = test("MaterialMaps/layeredTexturesTakeLayers") = []
+{
+    auto model = Model {};
+    auto colour = addImage(model, 2, 2, {200, 100, 50, 255});
+    auto data = addImage(model, 2, 2, {128, 255, 0, 255});
+
+    auto material = Material {};
+    material.sheen = SheenLayer {};
+    material.sheen->colourTexture = slotOf(colour);
+    material.anisotropy = AnisotropyLayer {.strength = 1.f};
+    material.anisotropy->texture = slotOf(data);
+    material.iridescence = IridescenceLayer {};
+    material.iridescence->thicknessTexture = slotOf(data);
+    material.diffuseTransmission = DiffuseTransmissionLayer {};
+    material.diffuseTransmission->colourTexture = slotOf(colour);
+
+    auto layout = materialMapLayout(model, material);
+    check(layout.textures == Vector<int> {colour, data});
+    check(layout.layers[indexOf(MaterialMap::sheenColour)] == 0);
+    check(layout.layers[indexOf(MaterialMap::anisotropy)] == 1);
+    check(layout.layers[indexOf(MaterialMap::iridescenceThickness)] == 1);
+    check(layout.layers[indexOf(MaterialMap::diffuseTransmissionColour)] == 0);
+    check(layout.layers[indexOf(MaterialMap::sheenRoughness)] == -1);
+};
+
+auto tLayeredFeatures = test("MaterialMaps/layeredVariantsFollowTheLayers") = []
+{
+    auto model = Model {};
+    auto material = Material {};
+    material.sheen = SheenLayer {};
+    material.anisotropy = AnisotropyLayer {};
+    material.iridescence = IridescenceLayer {};
+    material.diffuseTransmission = DiffuseTransmissionLayer {};
+    material.dispersion = 0.5f;
+    model.materials.add(material);
+
+    material.sheen->colourFactor = {0.5f, 0.2f, 0.1f};
+    material.anisotropy->strength = 0.6f;
+    material.iridescence->factor = 1.f;
+    material.diffuseTransmission->factor = 0.4f;
+    material.flakes = FlakeLayer {.coverage = 0.3f};
+    model.materials.add(material);
+
+    material.transmission = TransmissionLayer {.factor = 1.f};
+    material.volume = VolumeLayer {.thicknessFactor = 1.f};
+    model.materials.add(material);
+
+    auto gpuModel = GpuModel::upload(model);
+    if (!gpuModel.isValid())
+        return;
+
+    auto environment = PbrEnvironment::neutral();
+    auto format = GPU::PixelFormat::RGBA16Float;
+    auto featuresOf = [&](int index)
+    {
+        return pbrFeaturesFor(
+            gpuModel, gpuModel.materials[index], environment, format);
+    };
+
+    check(featuresOf(0) == PbrFeatures {}, "layers at their defaults are free");
+
+    auto features = featuresOf(1);
+    check(features.sheen && features.anisotropy && features.iridescence);
+    check(features.diffuseTransmission && features.flakes);
+    check(!features.dispersion, "dispersion needs a volume");
+    check(featuresOf(2).dispersion);
+};
+
 namespace
 {
 struct ExtensionView final : GPUView

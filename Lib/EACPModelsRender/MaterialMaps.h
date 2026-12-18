@@ -21,10 +21,20 @@ enum class MaterialMap
     clearcoatRoughness,
     clearcoatNormal,
     transmission,
-    thickness
+    thickness,
+    sheenColour,
+    sheenRoughness,
+    anisotropy,
+    iridescence,
+    iridescenceThickness,
+    diffuseTransmission,
+    diffuseTransmissionColour
 };
 
-constexpr int materialMapCount = 7;
+constexpr int materialMapCount = 14;
+
+// PbrShader's materialMapUvs matrices: two maps to a matrix.
+constexpr int materialMapUvMatrices = (materialMapCount + 1) / 2;
 
 // The largest layer side: bigger maps are scaled down to it.
 constexpr int maxMaterialMapSize = 2048;

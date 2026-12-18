@@ -1012,6 +1012,8 @@ void Renderer::drawScenePart(GPU::RenderPass& pass,
             key.features.morphTargets = primitive.hasMorphTargets();
             key.features.shadows = drawsShadows && !key.features.unlit;
             key.features.instances = item.batch != nullptr;
+            key.features.multiscatter =
+                options.multiscatterSpecular && !key.features.unlit;
 
             auto& shader = shaderFor(key);
             shader.modelMatrix = item.pose.worldMatrix;

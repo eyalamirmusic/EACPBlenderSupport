@@ -95,6 +95,25 @@ struct GpuMaterialExtensions
     float attenuationDistance = 0.f;
     Vec3 attenuationColour {1.f, 1.f, 1.f};
 
+    bool sheen = false;
+    Vec3 sheenColourFactor;
+    float sheenRoughness = 0.f;
+
+    float anisotropyStrength = 0.f;
+    float anisotropyRotation = 0.f;
+
+    float iridescenceFactor = 0.f;
+    float iridescenceIor = 1.3f;
+    float iridescenceThicknessMin = 100.f;
+    float iridescenceThicknessMax = 400.f;
+
+    float dispersion = 0.f;
+
+    float diffuseTransmissionFactor = 0.f;
+    Vec3 diffuseTransmissionColour {1.f, 1.f, 1.f};
+
+    std::optional<FlakeLayer> flakes;
+
     Array<GpuTextureSlot, materialMapCount> maps;
 
     // The material's array in GpuModel::materialMaps, -1 when it has no maps.
@@ -103,6 +122,12 @@ struct GpuMaterialExtensions
     bool hasClearcoat() const { return clearcoatFactor > 0.f; }
     bool hasTransmission() const { return transmissionFactor > 0.f; }
     bool hasVolume() const { return hasTransmission() && volume; }
+    bool hasSheen() const { return sheen; }
+    bool hasAnisotropy() const { return anisotropyStrength > 0.f; }
+    bool hasIridescence() const { return iridescenceFactor > 0.f; }
+    bool hasDispersion() const { return hasVolume() && dispersion > 0.f; }
+    bool hasDiffuseTransmission() const { return diffuseTransmissionFactor > 0.f; }
+    bool hasFlakes() const { return flakes.has_value(); }
 };
 
 struct GpuMaterial
@@ -193,6 +218,9 @@ struct GpuModel
     // bound to the instance slot of draws that are not instanced.
     Vector<GPU::Buffer> instanceBuffers;
     std::optional<GPU::Buffer> identityInstanceBuffer;
+
+    // The LTC and sheen tables (shadingTableRecords) PbrShader reads.
+    std::optional<GPU::Buffer> shadingTables;
 
     static GpuModel upload(const Model& model);
     bool isValid() const;

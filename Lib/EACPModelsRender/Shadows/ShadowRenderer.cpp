@@ -497,6 +497,13 @@ void ShadowRenderer::writeRecords(const ShadowSettings& settings,
                   R::spotMatrices + 4u * static_cast<unsigned>(layer),
                   spot.viewProjection);
         spotFactors[layer] = spot.texelWorldSizePerDistance;
+
+        const auto* light =
+            lightWithSlot(lights, frameDrawn.slots, ShadowKind::Spot, layer);
+        auto size = light != nullptr ? light->size : 0.f;
+        putRecord(data,
+                  R::spotSoftShadows + static_cast<unsigned>(layer),
+                  {spot.range.nearPlane, spot.range.farPlane, size, 0.f});
     }
 
     putRecord(data, R::spotTexelFactors, spotFactors);

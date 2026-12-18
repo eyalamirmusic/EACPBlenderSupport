@@ -23,7 +23,12 @@ bool isMaterialExtension(std::string_view extension)
            || extension == "KHR_materials_specular"
            || extension == "KHR_materials_clearcoat"
            || extension == "KHR_materials_transmission"
-           || extension == "KHR_materials_volume";
+           || extension == "KHR_materials_volume"
+           || extension == "KHR_materials_sheen"
+           || extension == "KHR_materials_anisotropy"
+           || extension == "KHR_materials_iridescence"
+           || extension == "KHR_materials_dispersion"
+           || extension == "KHR_materials_diffuse_transmission";
 }
 
 // Metadata with nothing to draw, so nothing to warn about.

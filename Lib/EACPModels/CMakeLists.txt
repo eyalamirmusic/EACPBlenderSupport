@@ -61,15 +61,20 @@ target_sources(eacp-models PRIVATE
         Import/ObjImporter.cpp
         LevelOfDetail/LevelsOfDetail.cpp
         LevelOfDetail/MeshSimplification.cpp
+        Lighting/AreaLights.cpp
         Lighting/Directions.cpp
         Lighting/HdrImage.cpp
+        Lighting/LtcTableData.cpp
         Lighting/LumaWeightedResolve.cpp
         Lighting/NeutralEnvironment.cpp
+        Lighting/ShadingTables.cpp
+        Lighting/SheenBrdf.cpp
         Lighting/SpecularAntialiasing.cpp
         Lighting/SpecularBrdf.cpp
         Lighting/SphericalHarmonics.cpp
         Live/LiveModel.cpp
         Model/Extras.cpp
+        Model/Material.cpp
         ModelFormat.cpp
         Procedural/ColouredCube.cpp
         Procedural/ExtensionGallery.cpp
