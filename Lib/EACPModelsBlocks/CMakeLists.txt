@@ -66,6 +66,10 @@ eacp_add_precompiled_shaders(eacp-models-blocks
             Shadows/ShadowReceiver.cpp
             Sky/GradientSkyProgram.cpp
             Temporal/TemporalResolveProgram.cpp
+            Trace/CameraRays.cpp
+            Trace/ComputeTraceKernels.cpp
+            Trace/TraceComposite.cpp
+            Trace/TraceDenoiser.cpp
         LINK eacp-models)
 
 if (TARGET eacp-models-blocks-shaders)
