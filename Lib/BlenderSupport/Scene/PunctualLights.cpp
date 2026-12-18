@@ -99,10 +99,16 @@ Vector<PunctualLight> gatherSceneLights(const Model& model)
 
     auto collect = [&](int nodeIndex, const Mat4& world)
     {
-        auto lightIndex = model.nodes[nodeIndex].lightIndex;
+        const auto& node = model.nodes[nodeIndex];
+        auto lightIndex = node.lightIndex;
 
-        if (lightIndex >= 0 && lightIndex < model.lights.size())
-            lights.add(placeLight(model.lights[lightIndex], world));
+        if (lightIndex < 0 || lightIndex >= model.lights.size())
+            return;
+
+        auto light = placeLight(model.lights[lightIndex], world);
+        light.castsShadows =
+            node.extras.getBool(castsShadowsProperty).value_or(true);
+        lights.add(light);
     };
 
     visitSceneNodes(model, collect);

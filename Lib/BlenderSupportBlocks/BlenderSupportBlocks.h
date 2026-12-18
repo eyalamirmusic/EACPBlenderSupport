@@ -1,6 +1,10 @@
 #pragma once
 
 // Every block; each header also stands alone.
+#include "Bloom/Bloom.h"
+#include "Bloom/BloomChain.h"
+#include "Bloom/BloomComposite.h"
+#include "Bloom/BloomPrograms.h"
 #include "Culling/Frustum.h"
 #include "Instances/InstanceLists.h"
 #include "Instances/InstanceStreams.h"

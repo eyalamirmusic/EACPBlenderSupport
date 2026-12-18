@@ -269,6 +269,23 @@ auto tNeutral = test("SphericalHarmonics/neutralEnvironmentIsLitFromAbove") = []
     check(near(above.x, above.y, 1e-4f) && near(above.y, above.z, 1e-4f));
 };
 
+auto tNight = test("SphericalHarmonics/nightEnvironmentIsDimAndBlue") = []
+{
+    auto towardsMoon = Vec3 {0.8f, 0.5f, 0.1f};
+    auto image = makeNightEnvironment(towardsMoon, 64);
+    check(image.isValid() && image.width == 128 && image.height == 64);
+
+    auto irradiance = IrradianceSH::fromRadiance(projectEquirect(image));
+    auto above = irradiance.evaluate({0.f, 1.f, 0.f});
+    auto below = irradiance.evaluate({0.f, -1.f, 0.f});
+    auto moonward = irradiance.evaluate(normalize(towardsMoon));
+    auto away = irradiance.evaluate(-normalize(towardsMoon));
+
+    check(above.z > above.x && above.z < 0.1f);
+    check(below.z < above.z);
+    check(moonward.z > away.z);
+};
+
 auto tBrdfReference = test("SpecularBrdf/splitSumReference") = []
 {
     // A mirror reflects everything, Fresnel-weighted by Schlick at n . v.

@@ -3,6 +3,7 @@
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Maths/Maths.h>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 
@@ -215,6 +216,23 @@ auto tAddLightNode = test("SceneBuilding/addLightNodeIsGatheredOnceRooted") = []
     model.scenes[0].roots.add(node);
     auto lights = gatherSceneLights(model);
     check(lights.size() == 1 && nearVec3(lights[0].position, {0.f, 3.f, 0.f}));
+};
+
+auto tLightShadowProperty =
+    test("SceneBuilding/castsShadowsPropertyTurnsShadowOff") = []
+{
+    auto model = modelWithScene();
+    auto shadowed = addLightNode(model, Light {}, {});
+    auto unshadowed = addLightNode(model, Light {}, {});
+    model.nodes[unshadowed].extras = parseExtras(R"({"castsShadows": false})");
+    model.scenes[0].roots.add(shadowed);
+    model.scenes[0].roots.add(unshadowed);
+
+    auto lights = gatherSceneLights(model);
+    auto casting = std::ranges::count_if(
+        lights, [](const PunctualLight& light) { return light.castsShadows; });
+    check(lights.size() == 2);
+    check(casting == 1);
 };
 
 auto tFindNode = test("SceneBuilding/findNodeAndMeshCentre") = []

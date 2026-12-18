@@ -4,6 +4,7 @@
 #include "OverlayShader.h"
 #include "PbrShader.h"
 #include "PrecompiledVariants.h"
+#include "ResolveExpandShader.h"
 #include "ShadowCasterShader.h"
 #include "TonemapShader.h"
 
@@ -20,14 +21,18 @@ EACP_SHADER_SET()
     using namespace BlenderSupport::Render;
 
     visitWithOverrides<PbrShader>(overridesOf(precompiledPbrVariants()));
+    visit<PbrShader>(PbrShadingRate::PerSample);
     visitWithOverrides<ShadowCasterShader>(
         overridesOf(precompiledShadowCasterVariants()));
     visitWithOverrides<TonemapShader>(precompiledTonemapVariants());
+    visitWithOverrides(TonemapShader(TonemapInput::SceneWithBloom).graph(),
+                       precompiledTonemapVariants());
     visit<SkyShader>();
     visit<EquirectToCubeShader,
           CubeDownsampleShader,
           PrefilterShader,
           BrdfLutShader>();
     visit<OverlayShader>();
+    visit<ResolveExpandShader>();
     visit<SceneColourBaseKernel, SceneColourReduceKernel>();
 }

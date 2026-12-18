@@ -1,0 +1,344 @@
+#include "WorkshopView.h"
+
+#include <eacp/Core/Utils/Console.h>
+#include <eacp/Core/Utils/Format.h>
+#include <eacp/Core/Utils/Strings.h>
+
+#include <array>
+#include <cmath>
+#include <numbers>
+#include <utility>
+
+namespace ClockworkWorkshopDemo
+{
+namespace
+{
+constexpr auto workshopExposure = 1.6f;
+constexpr auto workshopTonemapper = Tonemapper::AcesHill;
+constexpr auto workshopEnvironmentIntensity = 2.f;
+constexpr auto defaultTowardsMoon = Vec3 {0.8f, 0.5f, 0.1f};
+
+// Bloom added over the scene from what is brighter than the threshold: the
+// flames, the bulb and the orrery's sun carry a warm halo, while the
+// lamp-lit desk, the moonlit window and the dark corners, all well below it,
+// stay as they are. Five levels keep the halo close to its source.
+Blocks::BloomSettings workshopBloom()
+{
+    auto bloom = Blocks::BloomSettings {};
+    bloom.enabled = true;
+    bloom.intensity = 0.25f;
+    bloom.radius = 1.f;
+    bloom.mipCount = 4;
+    bloom.threshold = 8.f;
+    bloom.softKnee = 0.5f;
+    return bloom;
+}
+
+// Flicker as a sum of a few waves, each a whole number of cycles per loop so
+// that the loop stays seamless, and offset per candle.
+float candleFlicker(float loopFraction, int candle)
+{
+    struct Wave
+    {
+        float cycles = 0.f;
+        float depth = 0.f;
+    };
+
+    constexpr auto waves =
+        std::array {Wave {37.f, 0.07f}, Wave {83.f, 0.05f}, Wave {151.f, 0.035f}};
+    constexpr auto tau = 2.f * std::numbers::pi_v<float>;
+
+    auto amount = 1.f;
+    auto offset = 1.7f * static_cast<float>(candle + 1);
+
+    for (const auto& wave: waves)
+        amount +=
+            wave.depth
+            * std::sin(tau * wave.cycles * loopFraction + offset * wave.cycles);
+
+    return amount;
+}
+
+// A CPU rasterizer: SwiftShader (headless Chrome's WebGPU, and Vulkan's),
+// Mesa's llvmpipe / lavapipe and D3D12's WARP. Shading every sample of the
+// workshop's 4x target there quadruples the cost of its many lights and
+// shadow lookups, so a first frame takes tens of seconds.
+bool isSoftwareRasterizer(const GPU::Device& device)
+{
+    auto name = Strings::toLower(device.name());
+
+    for (auto software:
+         {"swiftshader", "llvmpipe", "lavapipe", "basic render driver"})
+        if (Strings::contains(name, software))
+            return true;
+
+    return false;
+}
+
+Vec3 towardsMoon(const Vector<PunctualLight>& lights)
+{
+    for (const auto& light: lights)
+        if (light.type == LightType::Directional)
+            return -light.direction;
+
+    return defaultTowardsMoon;
+}
+} // namespace
+
+ImportResult importWorkshop()
+{
+    return importBundledGltf("Workshop.glb");
+}
+
+WorkshopView::WorkshopView(const std::optional<FilePath>& file)
+{
+    setSampleCount(1);
+    setHandlesMouseEvents(true);
+    setGrabsFocusOnMouseDown(true);
+
+    options.shadows.enabled = true;
+    options.sampleShading = !isSoftwareRasterizer(GPU::Device::shared());
+    options.exposure = workshopExposure;
+    options.tonemapper = workshopTonemapper;
+    options.showSky = true;
+    options.environmentIntensity = workshopEnvironmentIntensity;
+    options.bloom = workshopBloom();
+
+    auto loaded = file ? loadScene(importModel(*file), file->fileName())
+                       : loadScene(importWorkshop(), "Workshop.glb");
+
+    if (!loaded)
+    {
+        Console::print(Strings::format("ClockworkWorkshop: {}", error));
+        workshop.setModel(makeMaterialGrid());
+        camera.reset(workshop.getModel(), workshop.getGpuModel().bounds);
+        sceneName = "Material grid (the workshop did not load)";
+        useNightEnvironment();
+    }
+}
+
+bool WorkshopView::loadScene(ImportResult result, const std::string& name)
+{
+    if (!result.model)
+    {
+        error = Strings::format("failed to load {}: {}", name, result.error);
+        return false;
+    }
+
+    error.clear();
+    sceneName = name;
+    workshop.setModel(std::move(*result.model));
+    steadyLights = workshop.getGpuModel().lights;
+
+    if (workshop.hasAnimations())
+    {
+        workshop.getPlayer().setLooping(true);
+        workshop.getPlayer().play(0);
+        workshop.refreshPose();
+    }
+
+    camera.reset(workshop.getModel(), workshop.getGpuModel().bounds);
+    setContinuous(workshop.hasAnimations());
+    useNightEnvironment();
+    flickerCandles();
+
+    Console::print(
+        Strings::format("ClockworkWorkshop: {} with {} light(s), {} clip(s){}",
+                        sceneName,
+                        steadyLights.size(),
+                        workshop.clipCount(),
+                        camera.hasSceneCamera() ? " and a camera" : ""));
+
+    auto slots = assignShadowSlots(steadyLights);
+
+    for (int i = 0; i < steadyLights.size(); ++i)
+        Console::print(
+            Strings::format("  {}: {} light, {:.2f}{}",
+                            i + 1,
+                            lightTypeName(steadyLights[i].type),
+                            steadyLights[i].intensity,
+                            slots[i].kind == ShadowKind::None ? "" : ", shadowed"));
+
+    updateTitle();
+    repaint();
+    return true;
+}
+
+bool WorkshopView::isLoaded() const
+{
+    return error.empty();
+}
+
+const std::string& WorkshopView::loadError() const
+{
+    return error;
+}
+
+void WorkshopView::useNightEnvironment()
+{
+    auto moon = towardsMoon(workshop.getGpuModel().lights);
+    renderer.setEnvironment(
+        EnvironmentLighting::fromHdr(makeNightEnvironment(moon)));
+}
+
+bool WorkshopView::hasFlyThrough() const
+{
+    return camera.hasSceneCamera() && workshop.hasAnimations();
+}
+
+float WorkshopView::loopDuration() const
+{
+    return workshop.hasAnimations() ? workshop.getPlayer().getClipDuration(0) : 0.f;
+}
+
+float WorkshopView::loopTime() const
+{
+    return workshop.hasAnimations() ? workshop.getPlayer().getTime() : 0.f;
+}
+
+void WorkshopView::showLoopAt(float seconds)
+{
+    if (!workshop.hasAnimations())
+        return;
+
+    auto& player = workshop.getPlayer();
+    player.setTime(seconds);
+    player.pause();
+    workshop.refreshPose();
+    flickerCandles();
+    repaint();
+}
+
+void WorkshopView::flickerCandles()
+{
+    auto& lights = workshop.getGpuModel().lights;
+    auto duration = loopDuration();
+    auto fraction = duration > 0.f ? loopTime() / duration : 0.f;
+    auto candle = 0;
+
+    for (int i = 0; i < lights.size() && i < steadyLights.size(); ++i)
+    {
+        if (steadyLights[i].type != LightType::Point)
+            continue;
+
+        lights[i].intensity =
+            steadyLights[i].intensity * candleFlicker(fraction, candle++);
+    }
+}
+
+SceneCamera WorkshopView::currentCamera() const
+{
+    return camera.current(workshop.getModel(), workshop.nodeWorlds());
+}
+
+std::string WorkshopView::statusLine() const
+{
+    auto cameraName = camera.isFollowing() ? "fly-through" : "orbit";
+    auto playing = workshop.hasAnimations() && workshop.getPlayer().isPlaying();
+    return Strings::format("Clockwork Workshop - {} camera - {:.1f} / {:.0f} s{}",
+                           cameraName,
+                           loopTime(),
+                           loopDuration(),
+                           playing ? "" : " (paused)");
+}
+
+void WorkshopView::updateTitle()
+{
+    auto title = statusLine();
+
+    if (title == shownTitle)
+        return;
+
+    shownTitle = title;
+
+    if (auto* window = getWindow())
+        window->setTitle(title);
+}
+
+void WorkshopView::useOrbitCamera()
+{
+    camera.takeOver(workshop.getModel(), workshop.nodeWorlds());
+}
+
+void WorkshopView::update(Threads::FrameTime time)
+{
+    if (!workshop.hasAnimations() || !workshop.getPlayer().isPlaying())
+        return;
+
+    workshop.update(static_cast<float>(time.delta));
+    flickerCandles();
+    updateTitle();
+}
+
+void WorkshopView::render(GPU::Frame& frame)
+{
+    renderer.render(frame,
+                    workshop.getGpuModel(),
+                    currentCamera(),
+                    options,
+                    workshop.deformation());
+}
+
+void WorkshopView::mouseDown(const Graphics::MouseEvent& event)
+{
+    if (isReframeClick(event))
+    {
+        camera.stopFollowing();
+        camera.orbit.frame(workshop.getGpuModel().bounds);
+        repaint();
+    }
+}
+
+void WorkshopView::mouseDragged(const Graphics::MouseEvent& event)
+{
+    useOrbitCamera();
+    dragOrbitCamera(camera.orbit, event, getLocalBounds().h);
+    updateTitle();
+    repaint();
+}
+
+void WorkshopView::mouseWheel(const Graphics::MouseEvent& event)
+{
+    useOrbitCamera();
+    wheelOrbitCamera(camera.orbit, event);
+    repaint();
+}
+
+void WorkshopView::mouseMagnify(const Graphics::MouseEvent& event)
+{
+    if (event.magnifyScale > 0.f)
+    {
+        useOrbitCamera();
+        magnifyOrbitCamera(camera.orbit, event);
+        repaint();
+    }
+}
+
+void WorkshopView::keyDown(const Graphics::KeyEvent& event)
+{
+    using namespace Graphics::KeyCode;
+
+    if (event.keyCode == Space && workshop.hasAnimations())
+        workshop.getPlayer().togglePlaying();
+    else if (event.keyCode == F)
+        camera.toggle(workshop.getModel(), workshop.nodeWorlds());
+    else if (event.keyCode == R)
+    {
+        camera.stopFollowing();
+        camera.orbit.frame(workshop.getGpuModel().bounds);
+    }
+    else if (event.keyCode == S)
+        options.shadows.enabled = !options.shadows.enabled;
+    else if (event.keyCode == G)
+        options.bloom.enabled = !options.bloom.enabled;
+    else if (event.keyCode == Equals)
+        options.exposure = stepExposure(options.exposure, 0.5f);
+    else if (event.keyCode == Minus)
+        options.exposure = stepExposure(options.exposure, -0.5f);
+    else
+        return passKeyOn();
+
+    updateTitle();
+    repaint();
+}
+} // namespace ClockworkWorkshopDemo

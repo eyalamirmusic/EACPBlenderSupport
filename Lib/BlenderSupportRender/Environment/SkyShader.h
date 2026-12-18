@@ -2,6 +2,8 @@
 
 #include "IblShaders.h"
 
+#include <BlenderSupportBlocks/Shading/Shading.h>
+
 namespace BlenderSupport::Render
 {
 // The environment behind everything: a full-screen triangle at the far plane
@@ -16,13 +18,15 @@ struct SkyShader final : eacp::GPU::ShaderProgram
     eacp::GPU::Uniform<eacp::GPU::Float> mipLevel;
     eacp::GPU::Uniform<eacp::GPU::Float> intensity;
     eacp::GPU::Uniform<eacp::GPU::Float> farDepth;
+    eacp::GPU::Uniform<eacp::GPU::Float> resolveWeight;
 
     EACP_SHADER(environment,
                 environmentSampler,
                 inverseViewProjection,
                 mipLevel,
                 intensity,
-                farDepth)
+                farDepth,
+                resolveWeight)
 
     SkyShader() { compile(); }
 
@@ -38,7 +42,9 @@ struct SkyShader final : eacp::GPU::ShaderProgram
         auto radiance =
             sampleLevel(environment, environmentSampler, direction, mipLevel);
 
-        setFragment(float4(radiance.xyz() * intensity, 1.f));
+        auto stored = BlenderSupport::Blocks::Shading::compressForResolve(
+            radiance.xyz() * intensity, resolveWeight);
+        setFragment(float4(stored, 1.f));
     }
 };
 } // namespace BlenderSupport::Render

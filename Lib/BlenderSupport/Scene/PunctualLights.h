@@ -57,7 +57,13 @@ PunctualLight makeSpotLight(const Vec3& position,
                             float innerConeAngle = 0.5f,
                             float outerConeAngle = 0.8f);
 
-// Every light node reachable from the scene, with its world transform applied.
+// The custom property (glTF extras) on a light's object that, set false,
+// keeps the light from casting shadows: so a file chooses which of its
+// lights take the shadow maps there are.
+inline constexpr auto castsShadowsProperty = "castsShadows";
+
+// Every light node reachable from the scene, with its world transform applied
+// and castsShadows from its node's castsShadowsProperty (true without one).
 Vector<PunctualLight> gatherSceneLights(const Model& model);
 
 // A key, fill and rim set of directional lights (lux), fixed in world space

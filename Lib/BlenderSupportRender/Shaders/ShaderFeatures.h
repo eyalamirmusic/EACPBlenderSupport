@@ -8,6 +8,19 @@ namespace BlenderSupport::Render
 {
 namespace GPU = eacp::GPU;
 
+// How often a multisampled pass runs PbrShader's fragment stage: once per
+// pixel, as MSAA does (edges are antialiased, what is inside a pixel is
+// shaded at one point), or once per covered sample, which also antialiases
+// shading that changes within a pixel - a highlight running along a tube a
+// pixel wide - at the cost of shading each sample. A shader of its own each
+// (its varyings are interpolated differently), not an override; a
+// single-sampled target shades per pixel either way.
+enum class PbrShadingRate
+{
+    PerPixel,
+    PerSample
+};
+
 // The PbrShader variant a draw needs: each flag is one of the shader's
 // overrideConstant<Bool>s, so a pipeline is keyed by these plus its state.
 struct PbrFeatures

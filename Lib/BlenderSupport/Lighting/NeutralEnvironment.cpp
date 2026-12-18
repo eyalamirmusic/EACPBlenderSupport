@@ -34,9 +34,24 @@ float studioRadiance(const Vec3& direction)
     auto fill = 1.5f * softBox(direction, {-0.7f, 0.4f, -0.6f}, 0.95f, 0.88f);
     return base + key + fill;
 }
-} // namespace
 
-HdrImage makeNeutralEnvironment(int height)
+Vec3 nightRadiance(const Vec3& direction, const Vec3& towardsMoon)
+{
+    auto up = direction.y;
+    auto horizon = Vec3 {0.035f, 0.045f, 0.085f};
+    auto zenith = Vec3 {0.006f, 0.008f, 0.02f};
+    auto ground = Vec3 {0.004f, 0.004f, 0.005f};
+    auto skyBlend = smoothStep(0.f, 0.7f, std::max(up, 0.f));
+    auto sky = horizon + (zenith - horizon) * skyBlend;
+    auto base = ground + (sky - ground) * smoothStep(-0.06f, 0.04f, up);
+
+    auto facing = std::max(dot(direction, towardsMoon), 0.f);
+    auto halo = 0.12f * std::pow(facing, 24.f) + 2.f * std::pow(facing, 900.f);
+    return base + Vec3 {0.75f, 0.82f, 1.f} * halo;
+}
+
+template <typename Radiance>
+HdrImage makeEquirect(int height, const Radiance& radiance)
 {
     auto rows = std::max(height, 2);
     auto image = HdrImage::filled(rows * 2, rows, {});
@@ -46,11 +61,29 @@ HdrImage makeNeutralEnvironment(int height)
         {
             auto uv = Vec2 {(static_cast<float>(x) + 0.5f) / image.width,
                             (static_cast<float>(y) + 0.5f) / image.height};
-            auto value = studioRadiance(equirectDirection(uv));
-            image.set(x, y, {value, value, value});
+            image.set(x, y, radiance(equirectDirection(uv)));
         }
 
     return image;
+}
+} // namespace
+
+HdrImage makeNeutralEnvironment(int height)
+{
+    return makeEquirect(height,
+                        [](const Vec3& direction)
+                        {
+                            auto value = studioRadiance(direction);
+                            return Vec3 {value, value, value};
+                        });
+}
+
+HdrImage makeNightEnvironment(const Vec3& towardsMoon, int height)
+{
+    auto moon = normalize(towardsMoon);
+    return makeEquirect(height,
+                        [&](const Vec3& direction)
+                        { return nightRadiance(direction, moon); });
 }
 
 HdrImage makeWhiteFurnaceEnvironment()

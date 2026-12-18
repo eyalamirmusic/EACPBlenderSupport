@@ -1,6 +1,10 @@
 add_library(blender-support-blocks STATIC)
 
 target_sources(blender-support-blocks PRIVATE
+        Bloom/Bloom.cpp
+        Bloom/BloomChain.cpp
+        Bloom/BloomComposite.cpp
+        Bloom/BloomPrograms.cpp
         Culling/Frustum.cpp
         Instances/InstanceLists.cpp
         Instances/InstanceStreams.cpp
@@ -35,6 +39,8 @@ eacp_enable_unity_build(blender-support-blocks)
 eacp_add_precompiled_shaders(blender-support-blocks
         SOURCES
             Shaders/BlocksShaderSet.cpp
+            Bloom/BloomComposite.cpp
+            Bloom/BloomPrograms.cpp
             Shading/Shading.cpp
             Shadows/CascadedShadowReceiver.cpp
             Shadows/LocalShadowReceivers.cpp

@@ -11,6 +11,7 @@ add_subdirectory(BlocksScene)
 # leave out.
 if (TARGET blender-support-render)
     add_subdirectory(AnimatedCharacter)
+    add_subdirectory(ClockworkWorkshop)
     add_subdirectory(LitScene)
     add_subdirectory(MaterialShowcase)
     add_subdirectory(Viewer)

@@ -27,6 +27,12 @@ Made in Blender for this repository:
 - `src/ShadingSampler.blend` and `ShadingSampler.glb`: a flat-shaded cube, a
   smooth sphere, a cylinder smoothed by angle and a torus with a ring of
   sharp edges. `Tools/blender/make_shading_sampler.py` builds the `.blend`.
+- `src/Workshop.py` and `Workshop.glb`: the ClockworkWorkshop scene, an
+  inventor's workshop at night with an orrery, a gear train, a skinned
+  mechanical bird, morphing bellows, glass and candles, all on one looping
+  clip, "Loop". The script is the source (there is no `.blend`):
+  `blender_export_assets` runs it and exports the `.glb`, recording its
+  provenance (Blender 5.3.1). Own work.
 - `ShadingSampler-Quantized.glb`, `-Compact.glb`, `-Bare.glb`,
   `-Meshopt.glb`, `TwoBoneRig-Compact.glb` and `LitRoom-Compact.glb`: the
   same scenes exported with `export_gltf.py`'s compact options

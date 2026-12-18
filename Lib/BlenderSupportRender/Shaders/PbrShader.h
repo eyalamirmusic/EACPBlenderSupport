@@ -6,6 +6,7 @@
 #include "../Shadows/ShadowLayout.h"
 #include "../Transmission/SceneColourSampling.h"
 #include "InstanceTransform.h"
+#include "ShaderFeatures.h"
 
 #include <BlenderSupportBlocks/Shading/Shading.h>
 #include <BlenderSupportBlocks/Shadows/CascadedShadowReceiver.h>
@@ -109,7 +110,12 @@ struct PbrShader final : Blocks::ComposedProgram
     // packed into matrix columns (see PbrBinding.cpp for the CPU side):
     // materialParameters: [0] base colour factor, [1] (metallic, roughness,
     //   normal scale, occlusion strength), [2] emissive factor in xyz and the
-    //   alpha cutoff in w (0 unless masked), [3].x the morph target count.
+    //   alpha cutoff in w (0 unless masked), [3].x the morph target count,
+    //   [3].y and [3].z the specular antialiasing variance and threshold
+    //   (SpecularAntialiasing; 0 leaves the roughness alone), [3].w the
+    //   weight the output is stored with for a luma-weighted resolve, which
+    //   the scene colour transmission reads was stored with too (0 for none;
+    //   see compressForResolve).
     // uvRow0s / uvRow1s: columns 0-3 are the base colour, metallic-roughness,
     //   normal and occlusion UvTransform rows in xyz; uvRow0s[i].w is the
     //   texCoord set (0 or 1). emissiveUv: [0] row 0 with texCoord in w, [1] row 1.
@@ -211,6 +217,12 @@ struct PbrShader final : Blocks::ComposedProgram
                         irradianceShB)}
 
     PbrShader()
+        : PbrShader(PbrShadingRate::PerPixel)
+    {
+    }
+
+    explicit PbrShader(PbrShadingRate rateToShadeAt)
+        : shadingRate(rateToShadeAt)
     {
         auto smoothClamped = GPU::TextureSampling {GPU::TextureFilter::Linear,
                                                    GPU::TextureAddressMode::Clamp};
@@ -343,13 +355,16 @@ struct PbrShader final : Blocks::ComposedProgram
 
         auto localBitangent = cross(normal, tangent.xyz()) * tangent.w();
 
-        auto fragPosition = varying(worldPosition.xyz());
-        auto fragNormal =
-            varying((normalMatrix * float4(instance.normal(normal), 0.f)).xyz());
+        auto surface = surfaceInterpolation();
+        auto fragPosition = varying(worldPosition.xyz(), surface);
+        auto fragNormal = varying(
+            (normalMatrix * float4(instance.normal(normal), 0.f)).xyz(), surface);
         auto fragTangent = varying(
-            (modelMatrix * float4(instance.direction(tangent.xyz()), 0.f)).xyz());
+            (modelMatrix * float4(instance.direction(tangent.xyz()), 0.f)).xyz(),
+            surface);
         auto fragBitangent = varying(
-            (modelMatrix * float4(instance.direction(localBitangent), 0.f)).xyz());
+            (modelMatrix * float4(instance.direction(localBitangent), 0.f)).xyz(),
+            surface);
         auto worldAxisLength = [&](float x, float y, float z)
         {
             auto axis = instance.direction(float3(constant(x), y, z));
@@ -358,9 +373,9 @@ struct PbrShader final : Blocks::ComposedProgram
         auto fragModelScale = varying(float3(worldAxisLength(1.f, 0.f, 0.f),
                                              worldAxisLength(0.f, 1.f, 0.f),
                                              worldAxisLength(0.f, 0.f, 1.f)));
-        auto fragUv0 = varying(uv0);
-        auto fragUv1 = varying(uv1);
-        auto fragColour = varying(colour);
+        auto fragUv0 = varying(uv0, surface);
+        auto fragUv1 = varying(uv1, surface);
+        auto fragColour = varying(colour, surface);
 
         auto baseColourFactor = materialParameters[0];
         auto scalarFactors = materialParameters[1];
@@ -412,7 +427,7 @@ struct PbrShader final : Blocks::ComposedProgram
             select(hasMetallicRoughnessMap,
                    sample(metallicRoughnessTexture, metallicRoughnessSampler, mrUv),
                    white);
-        auto roughness = clamp(roughnessFactor * mrSample.y(), 0.03f, 1.f);
+        auto materialRoughness = clamp(roughnessFactor * mrSample.y(), 0.03f, 1.f);
         auto metallic = clamp(metallicFactor * mrSample.z(), 0.f, 1.f);
 
         auto occlusionUv = uvFor(uvRow0s[3], uvRow1s[3]);
@@ -452,6 +467,15 @@ struct PbrShader final : Blocks::ComposedProgram
                       + geometricNormal * tangentNormal.z());
         auto n = select(
             hasNormalMap && tangentFrameUsable, mappedNormal, geometricNormal);
+
+        auto antialiasing = materialParameters[3];
+        auto resolveWeight = antialiasing.w();
+        auto antialiased = [&](const Float& surfaceRoughness, const Float3& normal)
+        {
+            return Blocks::Shading::antialiasedRoughness(
+                surfaceRoughness, normal, antialiasing.y(), antialiasing.z());
+        };
+        auto roughness = antialiased(materialRoughness, n);
 
         auto v = normalize(cameraPosition - fragPosition);
         auto nDotV = clamp(dot(n, v), 1e-4f, 1.f);
@@ -533,12 +557,10 @@ struct PbrShader final : Blocks::ComposedProgram
 
         auto clearcoatFactor =
             extensionFactors[1].y() * mapSample(MaterialMap::clearcoat).x();
-        auto clearcoatRoughness = clamp(
+        auto coatMaterialRoughness = clamp(
             extensionFactors[1].z() * mapSample(MaterialMap::clearcoatRoughness).y(),
             0.03f,
             1.f);
-        auto clearcoatAlpha = clearcoatRoughness * clearcoatRoughness;
-        auto clearcoatAlphaSquared = clearcoatAlpha * clearcoatAlpha;
         auto encodedCoatNormal =
             mapSample(MaterialMap::clearcoatNormal).xyz() * 2.f - 1.f;
         auto coatTangentNormal = float3(
@@ -551,6 +573,9 @@ struct PbrShader final : Blocks::ComposedProgram
             select(hasMap(MaterialMap::clearcoatNormal) && tangentFrameUsable,
                    mappedCoatNormal,
                    geometricNormal);
+        auto clearcoatRoughness = antialiased(coatMaterialRoughness, coatNormal);
+        auto clearcoatAlpha = clearcoatRoughness * clearcoatRoughness;
+        auto clearcoatAlphaSquared = clearcoatAlpha * clearcoatAlpha;
         auto coatNDotV = clamp(dot(coatNormal, v), 1e-4f, 1.f);
         auto coatF0 = splat(iorF0);
 
@@ -872,8 +897,10 @@ struct PbrShader final : Blocks::ComposedProgram
                        float2(exitNdc.x() * 0.5f + 0.5f, 0.5f - exitNdc.y() * 0.5f);
                    auto level =
                        sceneColourInfo.z() + (transmissionRoughness - 1.f) * 10.f;
-                   lightThrough = SceneColourSampling::trilinear(
+                   auto stored = SceneColourSampling::trilinear(
                        sceneColour, exitUv, level, sceneColourInfo.y());
+                   lightThrough =
+                       Blocks::Shading::expandAfterResolve(stored, resolveWeight);
                });
 
         auto viewTable = brdfTable(nDotV, roughness);
@@ -898,9 +925,24 @@ struct PbrShader final : Blocks::ComposedProgram
 
         auto linear = select(isUnlit, baseRgb, shaded);
         auto displayed = Blocks::Shading::gammaEncode(clamp(linear, 0.f, 1.f), 2.2f);
-        auto output = select(encodeForDisplay, displayed, linear);
+        auto stored = Blocks::Shading::compressForResolve(linear, resolveWeight);
+        auto output = select(encodeForDisplay, displayed, stored);
 
         setFragment(float4(output, alpha));
+    }
+
+    const PbrShadingRate shadingRate;
+
+private:
+    // Per-sample shading is asked of every varying that changes over a
+    // triangle (one would do; all keep them consistent), so each covered
+    // sample sees its own position, normal and texture coordinates.
+    GPU::Interpolation surfaceInterpolation() const
+    {
+        return GPU::Interpolation::perspective(
+            shadingRate == PbrShadingRate::PerSample
+                ? GPU::InterpolationSampling::Sample
+                : GPU::InterpolationSampling::Center);
     }
 };
 } // namespace BlenderSupport::Render

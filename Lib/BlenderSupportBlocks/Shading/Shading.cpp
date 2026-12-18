@@ -217,6 +217,41 @@ Float3 acesFitted(const Float3& linear)
                             fb * 1.07602f - fr * 0.00327f - fg * 0.07276f));
 }
 
+Float antialiasedRoughness(const Float& perceptualRoughness,
+                           const Float3& normal,
+                           const Float& variance,
+                           const Float& threshold)
+{
+    auto changeX = dfdx(normal);
+    auto changeY = dfdy(normal);
+    auto spread = variance * (dot(changeX, changeX) + dot(changeY, changeY));
+    auto kernel = min(max(spread * 2.f, 0.f), max(threshold, 0.f));
+    auto alpha = perceptualRoughness * perceptualRoughness;
+    auto alphaSquared = min(alpha * alpha + kernel, 1.f);
+    auto widened = max(sqrt(sqrt(alphaSquared)), perceptualRoughness);
+    return select(variance > 0.f && threshold > 0.f, widened, perceptualRoughness);
+}
+
+namespace
+{
+Float resolveLumaOf(const Float3& radiance)
+{
+    auto luma =
+        radiance.x() * 0.2126f + radiance.y() * 0.7152f + radiance.z() * 0.0722f;
+    return max(luma, 0.f);
+}
+} // namespace
+
+Float3 compressForResolve(const Float3& radiance, const Float& weight)
+{
+    return radiance / (1.f + weight * resolveLumaOf(radiance));
+}
+
+Float3 expandAfterResolve(const Float3& stored, const Float& weight)
+{
+    return stored / max(1.f - weight * resolveLumaOf(stored), 1e-3f);
+}
+
 Float valueNoise(const Float3& position)
 {
     return valueNoiseHashedBy(position, sineHashOf);

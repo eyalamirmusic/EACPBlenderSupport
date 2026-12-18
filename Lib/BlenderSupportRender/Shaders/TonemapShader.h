@@ -3,6 +3,7 @@
 #include "../Tonemap.h"
 #include "FullscreenTriangle.h"
 
+#include <BlenderSupportBlocks/Bloom/BloomComposite.h>
 #include <BlenderSupportBlocks/Shading/ToneCurve.h>
 #include <eacp/GPU/GPU.h>
 
@@ -37,6 +38,15 @@ inline eacp::GPU::OverrideValues makeTonemapOverrides(Tonemapper tonemapper)
     return values;
 }
 
+// What the tonemap pass reads: the HDR target alone, or the HDR target with
+// the blocks' Bloom result added first. Each is a shader of its own, so
+// the pass without bloom samples nothing more than it did before bloom.
+enum class TonemapInput
+{
+    Scene,
+    SceneWithBloom
+};
+
 // Exposes the HDR target and maps it to the drawable through the blocks'
 // tone curves, chosen by the blocksToneCurve override (makeTonemapOverrides),
 // so each pipeline holds one curve.
@@ -44,13 +54,26 @@ struct TonemapShader final : Blocks::ComposedProgram
 {
     eacp::GPU::Uniform<eacp::GPU::Texture2D> hdrImage;
     eacp::GPU::Uniform<eacp::GPU::Float> exposure;
-
-    EACP_SHADER(hdrImage, exposure)
+    Blocks::BloomCompositeUniforms bloom;
 
     TonemapShader()
+        : TonemapShader(TonemapInput::Scene)
+    {
+    }
+
+    explicit TonemapShader(TonemapInput inputToRead)
+        : input(inputToRead)
     {
         compile();
         setVertices(fullscreenTriangle);
+    }
+
+    void reflectMembers(eacp::GPU::ShaderVisitor& visitor) override
+    {
+        EACP_GPU_FIELDS(visitor, hdrImage, exposure)
+
+        if (input == TonemapInput::SceneWithBloom)
+            bloom.visit(visitor);
     }
 
     void define() override
@@ -63,8 +86,13 @@ struct TonemapShader final : Blocks::ComposedProgram
         auto position = vertexInput(&FullscreenVertex::position);
         setPosition(float4(position, 0.f, 1.f));
 
-        auto texel = toInt(fragmentCoordinate().xy());
+        auto fragment = fragmentCoordinate();
+        auto texel = toInt(fragment.xy());
         auto hdr = load(hdrImage, texel, 0).xyz();
+
+        if (input == TonemapInput::SceneWithBloom)
+            hdr = Blocks::composeBloom(bloom, hdr, fragment);
+
         auto exposed = max(hdr * exposure, 0.f);
 
         auto mapped = Blocks::applyToneCurve(curve, exposed);
@@ -74,5 +102,7 @@ struct TonemapShader final : Blocks::ComposedProgram
 
         setFragment(float4(encoded, 1.f));
     }
+
+    const TonemapInput input;
 };
 } // namespace BlenderSupport::Render
