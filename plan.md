@@ -1,5 +1,21 @@
 # Flagship demo plan: "The Vault", a night-time collector's gallery
 
+## Current state (2026-12-17)
+- Branch `vault` (local, not pushed) holds steps 1-8 and the Basis texture switch. Every commit's tree passed the full ctest on studio (Metal), linux (Vulkan) and win (D3D12 via win-desktop), plus the web Debug build on studio.
+- Done: textures (KTX2, BC, anisotropy, texture arrays); G-buffer, TAA, auto-exposure, grading; layered materials; LTC rect lights and soft spot shadows; trace interface and compute BVH tracer with denoiser; ray-traced reflections, shadows and AO, light shafts, depth of field; `Vault.py` and `Assets/Vault.glb`; the Vault app with `--check` and per-exhibit goldens.
+- Vault textures are Basis Universal (ETC1S albedo, UASTC normals and data maps), encoded by a pinned basisu 2.50 built on studio. `Vault.glb` is 7.8 MB; the Release web page is 20.6 MB.
+- eacp: draft PR https://github.com/eyalamirmusic/eacp/pull/529 (`ray-queries`). Hardware ray queries pass on Metal (M4 Max) and D3D12 (RTX 5070 Ti). The compute fallback is committed locally as cf221845 but not pushed; it passes on Metal, D3D12, Vulkan (Honeykrisp) and the web, and matches hardware ray for ray. Workspace: `~/Code/EACPRayQueries`.
+
+## Next
+1. Re-run EACPModels' ctest against cf221845 from the workspace root, then push `ray-queries` and update PR 529's description with the fallback.
+2. Step 9: move the trace interface onto eacp's ray queries, test it against step 5's compute tracer, then remove that tracer.
+3. Before PR 529 leaves draft: run hardware Vulkan ray queries on a real device (x86 lavapipe or an NVIDIA/AMD/Intel Linux GPU), and recheck the NVIDIA D3D12 empty-dispatch workaround on a newer driver (win has 610.88; 617.42 is the safer target, as 621.47 has reported ray-tracing crashes).
+4. Vault look: the soap film barely shows, light shafts are faint (only one narrow beam has haze), white specks on the stone plinths, a few speckles on the lantern's brass.
+5. Height maps are shipped (1.76 MB) but not read; either read `EACP_materials_height` or drop them for now.
+6. Phones: an eacp change for ASTC and ETC2/EAC texture formats and support queries, so Basis transcodes there instead of decoding to RGBA8.
+7. Smaller gaps: reflection hits use material factors only and get no shadows; skinned and morphed meshes trace in rest pose; morph-only motion is missing from motion vectors; rect lights cast no map shadows; the web trace tests need node 25 or newer.
+8. Clean-up: the agent worktrees under `.claude/worktrees/` are all committed on `vault` and can be removed.
+
 ## What the demo shows
 - A 60-90 s cinematic loop through a small museum vault at night, plus a free-orbit mode, `--check`, and a web page like the other demos.
 - A polished marble floor and a glass vitrine show ray-traced reflections and refraction.
