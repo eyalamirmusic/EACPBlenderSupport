@@ -32,13 +32,10 @@ target_sources(eacp-models-blocks PRIVATE
         Temporal/TemporalResolveProgram.cpp
         Textures/ImageTextures.cpp
         Textures/TextureArrays.cpp
-        Trace/Bvh.cpp
         Trace/CameraRays.cpp
-        Trace/ComputeTraceKernels.cpp
-        Trace/ComputeTracer.cpp
         Trace/HitShading.cpp
+        Trace/RayQueryTraceKernels.cpp
         Trace/RayTracingTier.cpp
-        Trace/SceneBvh.cpp
         Trace/SurfaceRays.cpp
         Trace/TraceComposite.cpp
         Trace/TraceDenoiser.cpp
@@ -80,8 +77,8 @@ eacp_add_precompiled_shaders(eacp-models-blocks
             Sky/GradientSkyProgram.cpp
             Temporal/TemporalResolveProgram.cpp
             Trace/CameraRays.cpp
-            Trace/ComputeTraceKernels.cpp
             Trace/HitShading.cpp
+            Trace/RayQueryTraceKernels.cpp
             Trace/SurfaceRays.cpp
             Trace/TraceComposite.cpp
             Trace/TraceDenoiser.cpp

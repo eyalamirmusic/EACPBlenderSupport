@@ -1,20 +1,52 @@
 # Flagship demo plan: "The Vault", a night-time collector's gallery
 
-## Current state (2026-12-17)
-- Branch `vault` (local, not pushed) holds steps 1-8 and the Basis texture switch. Every commit's tree passed the full ctest on studio (Metal), linux (Vulkan) and win (D3D12 via win-desktop), plus the web Debug build on studio.
-- Done: textures (KTX2, BC, anisotropy, texture arrays); G-buffer, TAA, auto-exposure, grading; layered materials; LTC rect lights and soft spot shadows; trace interface and compute BVH tracer with denoiser; ray-traced reflections, shadows and AO, light shafts, depth of field; `Vault.py` and `Assets/Vault.glb`; the Vault app with `--check` and per-exhibit goldens.
+## Current state (2026-12-18)
+- Branch `vault` (local, not pushed) holds steps 1-8 and the Basis texture switch as commits. Every commit's tree passed the full ctest on studio (Metal), linux (Vulkan) and win (D3D12 via win-desktop), plus the web Debug build on studio.
+- Step 9 is done and staged, not committed: the blocks' `Tracer` runs on eacp's ray queries (hardware, or eacp's compute fallback), with a `prepare(Frame&)` hook recorded before the tracing pass; masks above 0xff are refused. It matched the old compute tracer ray for ray on every path before that tracer was removed; the device tests now compare against a CPU brute-force reference in the tests. 129/129 on studio, linux and win, the web trace suite and `VaultHeadless`, against eacp cf221845.
+- Done: textures (KTX2, BC, anisotropy, texture arrays); G-buffer, TAA, auto-exposure, grading; layered materials; LTC rect lights and soft spot shadows; trace interface with denoiser; ray-traced reflections, shadows and AO, light shafts, depth of field; `Vault.py` and `Assets/Vault.glb`; the Vault app with `--check` and per-exhibit goldens.
 - Vault textures are Basis Universal (ETC1S albedo, UASTC normals and data maps), encoded by a pinned basisu 2.50 built on studio. `Vault.glb` is 7.8 MB; the Release web page is 20.6 MB.
-- eacp: draft PR https://github.com/eyalamirmusic/eacp/pull/529 (`ray-queries`). Hardware ray queries pass on Metal (M4 Max) and D3D12 (RTX 5070 Ti). The compute fallback is committed locally as cf221845 but not pushed; it passes on Metal, D3D12, Vulkan (Honeykrisp) and the web, and matches hardware ray for ray. Workspace: `~/Code/EACPRayQueries`.
+- eacp PR 529 (ray queries) is merged into develop, so this repo builds against develop with no `CPM_eacp_SOURCE` override.
+- Old workspace for the eacp change, now only for reference: `~/Code/EACPRayQueries` (eacp checkout on `ray-queries`). Its EACPModels checkout is a stale pre-rebase `vault` (4 commits not in the real branch; don't use it, or reset it only after checking those commits are obsolete), and its CMakeLists needs `-DEACP_MODELS_ENABLE_TESTS=ON -DEACP_MODELS_ENABLE_EXAMPLES=ON` for this repo's tests to run. Agents so far built this repo from `~/Code/eacpblendersupport` with `-DCPM_eacp_SOURCE=<a temporary eacp clone on the box>` instead.
+
+## eacp PR 529: ray queries
+- https://github.com/eyalamirmusic/eacp/pull/529 is **merged into eacp's develop** (2026-12-18, merge commit 3968fbee). Final head 478c7995, CI 12/12 green. The `ray-queries` branch and the `~/Code/EACPRayQueries` workspace are no longer needed for it.
+- Commits:
+  - 18caa3cd: ray queries with acceleration structures (Metal intersection queries, D3D12 RayQuery at SM 6.5, Vulkan `VK_KHR_ray_query`).
+  - cf221845: the compute fallback (GPU-built LBVH, stackless walk within WebGPU's limits), chosen where hardware ray queries are missing, forceable with `setRayQueryFallback` / `EACP_RAY_QUERY_FALLBACK=1`.
+  - c4779f52: the macOS test no longer asserts ray tracing on a paravirtual (VM) GPU; D3D12 never builds an empty top level (a mask-0 placeholder instance); a D3D12 quirk `rayQueriesIgnoreTMin` sends WARP to the fallback, because WARP's hardware ray queries sometimes report hits nearer than tMin (`EACP_D3D12_WARP_RAY_QUERIES=1` overrides, `EACP_D3D12_QUIRKS=1` forces); new test `aSceneRebuiltEmptyMissesEveryRay`.
+  - 4c649517: GCC 15/16 `maybe-uninitialized` fix (`ComputeTopLevel::instanceInputs` is a plain `Buffer`); WARP matched by the software flag, Basic Render IDs (0x1414/0x8c) or `EnumWarpAdapter`'s LUID; the D3D12 adapter is logged once at device creation.
+  - fe154270: Vulkan quirk `accelerationBuildsAssumeWideSubgroups`: lavapipe with subgroups under 8 takes the fallback (`EACP_VK_LAVAPIPE_RAY_QUERIES=1` overrides, `EACP_VK_QUIRKS=1` forces); test `lavapipeOnNarrowSubgroupsTakesTheFallback`.
+- Code-review fixes (029714b2..478c7995):
+  - The triangle buffers a bottom level reads must outlive it (header doc).
+  - The fallback caps both levels at 65535*32 leaves (`maxComputeLeaves`), so no build dispatch exceeds 65535 groups; oversized levels are refused with a log.
+  - D3D12 marks a structure built only when its build was recorded.
+  - D3D12 takes the fallback when it can't build hardware ray queries (no DXC loaded and no embedded DXIL); the choice is per device, so scenes and programs stay on one path. New `Device::isRayQueryFallbackForced()`. Enable DXC before making scenes or programs.
+  - An unusable scene (unassigned, unbuilt, other path) binds a shared per-device empty scene on every backend and path, so every ray misses. A program's first prepare records one small build for it.
+  - `RayQueryPathTests` excuses anyHit/acceptFirstHit mismatches only where the CPU reference finds the ray grazing and inside no triangle; it now catches the WARP tMin ray.
+- Verified:
+  - Metal hardware (studio, M4 Max) and D3D12 hardware (win, RTX 5070 Ti, driver 610.88) match the CPU reference and the fallback ray for ray.
+  - The fallback passes everywhere: Metal, D3D12, WARP, Vulkan (Honeykrisp and lavapipe) and the web.
+  - Vulkan hardware ray queries on lavapipe: on linux (aarch64, Mesa 26.2.6, `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.aarch64.json`, `LP_NATIVE_VECTOR_WIDTH=256`), 6000/6000 against the reference and the fallback, built and refitted, with zero Khronos validation messages (the layer is unpacked at `~/vvl` on linux). CI's "Linux Clang Vulkan" runs x86 lavapipe (256-bit) with hardware ray queries on, so CI covers this path too.
+  - This repo's full suite against cf221845. Against the review fixes it builds on studio, but its test run didn't finish (studio went unreachable); not yet rerun.
+  - The review fixes: studio GPUTests 903/903 and GPUCodegenTests 412/412 (also forced fallback); win RTX GPUTests 932/932 without DXC; WARP passes every RayQuery group. Linux was unreachable, so only CI covered it.
+- Pre-existing, unrelated: with `EACP_D3D12_DXC=1`, three `Intrinsics` hyperbolic tests fail on D3D12 (same before the PR's fixes).
+- Known driver bugs, handled by quirks:
+  - WARP's tMin bug. Not reported upstream.
+  - Lavapipe on aarch64 crashes in its own BVH build, because `lvp_radix_sort_config` hard-codes 8-wide subgroups while 128-bit NEON gives 4. Seen on Mesa 25.2.8, 26.2.6 and 26.2.7. A raw-Vulkan repro for a Mesa report is at `~/Code/EACPRayQueries/lvp-repro/repro.c` (not in git). Not reported yet; whether to file it is the user's call.
+- Not verified: Vulkan ray queries on a discrete GPU (NVIDIA/AMD/Intel). This is nice to have, not a merge blocker. It may be possible on win's RTX if eacp's Vulkan backend builds on Windows.
 
 ## Next
-1. Re-run EACPModels' ctest against cf221845 from the workspace root, then push `ray-queries` and update PR 529's description with the fallback.
-2. Step 9: move the trace interface onto eacp's ray queries, test it against step 5's compute tracer, then remove that tracer.
-3. Before PR 529 leaves draft: run hardware Vulkan ray queries on a real device (x86 lavapipe or an NVIDIA/AMD/Intel Linux GPU), and recheck the NVIDIA D3D12 empty-dispatch workaround on a newer driver (win has 610.88; 617.42 is the safer target, as 621.47 has reported ray-tracing crashes).
-4. Vault look: the soap film barely shows, light shafts are faint (only one narrow beam has haze), white specks on the stone plinths, a few speckles on the lantern's brass.
-5. Height maps are shipped (1.76 MB) but not read; either read `EACP_materials_height` or drop them for now.
-6. Phones: an eacp change for ASTC and ETC2/EAC texture formats and support queries, so Basis transcodes there instead of decoding to RGBA8.
-7. Smaller gaps: reflection hits use material factors only and get no shadows; skinned and morphed meshes trace in rest pose; morph-only motion is missing from motion vectors; rect lights cast no map shadows; the web trace tests need node 25 or newer.
-8. Clean-up: the agent worktrees under `.claude/worktrees/` are all committed on `vault` and can be removed.
+1. **Run this repo's full suite against eacp develop** (with PR 529 merged, no `CPM_eacp_SOURCE` override) on linux and win, plus `Vault.check` (the headless check's ctest name). Studio is done (2026-12-18, eacp develop 61924582): non-unity Debug 129/129; with CI's settings (`-DEACP_CI_BUILD=ON`, unity on, warnings as errors) native 129/129 and web 153/153 including the trace suites. The unity build first failed on anonymous-namespace clashes that predate step 9 (`pi` in `SheenBrdf.cpp`; `luminanceOf`, `smoothClamped`, `hasSize`, `levelFormat` in the blocks) and on missing `.targetOffset` initializers in `VaultExhibits.cpp` on the web; fixed and staged with step 9 (shared helpers in `Program/ShaderHelpers.h` and `Textures/TargetSizes.h`). Build linux and win with `-DEACP_CI_BUILD=ON` too, since CI does.
+2. Commit step 9 on `vault` (staged in `~/Code/eacpblendersupport`, waiting on the user), once step 1 passes.
+3. Clean-up: studio's PR-testing leftovers are removed (2026-12-18). The `~/Code/EACPRayQueries` workspace can go too, after keeping `lvp-repro/repro.c` if a Mesa report is still wanted.
+4. Optional check on CI: the Windows jobs pass without printing the new D3D12 adapter line (it only appears in failing tests' output), so it's unconfirmed which of the three WARP checks fired there.
+5. Later: recheck the NVIDIA D3D12 empty-dispatch workaround on a newer driver (win has 610.88; 617.42 is the safer target, as 621.47 has reported ray-tracing crashes). Add a Mesa version gate to the lavapipe quirk once Mesa fixes it.
+6. Optional: alpha-tested traces (Mask materials as non-opaque runs with a candidate test), replacing the CPU handling in the renderer's `TracedScene`.
+7. Vault look: the soap film barely shows, light shafts are faint (only one narrow beam has haze), white specks on the stone plinths, a few speckles on the lantern's brass.
+8. Height maps are shipped (1.76 MB) but not read; either read `EACP_materials_height` or drop them for now.
+9. Phones: an eacp change for ASTC and ETC2/EAC texture formats and support queries, so Basis transcodes there instead of decoding to RGBA8.
+10. Smaller gaps: reflection hits use material factors only and get no shadows; skinned and morphed meshes trace in rest pose; morph-only motion is missing from motion vectors; rect lights cast no map shadows; the web trace tests need node 25 or newer (with JSPI; point `EACP_WEB_TEST_NODE` at node@26 on studio).
+11. Clean-up: the agent worktrees under `.claude/worktrees/` are all committed on `vault` and can be removed.
 
 ## What the demo shows
 - A 60-90 s cinematic loop through a small museum vault at night, plus a free-orbit mode, `--check`, and a web page like the other demos.
@@ -33,7 +65,7 @@
 ## Ray-tracing design: eacp owns tracing, we own what comes after
 - eacp's ray queries are portable on their own: hardware ray queries where the device supports them, and a compute BVH fallback everywhere else (the web, older GPUs, drivers without ray queries). The same shader runs on every device; eacp picks the path, and a switch can force the fallback for testing.
 - One "trace" interface lives in the blocks library. It takes rays and writes hits (distance, normal, triangle, instance, barycentrics). It sits on eacp's ray queries.
-- Step 5's compute ray tracer was the prototype. Its traversal moves into eacp as the fallback; the fallback's BVH is built on the GPU, so acceleration structures are still built from GPU buffers. This repo's own compute back end is removed once eacp's fallback matches it.
+- Step 5's compute ray tracer was the prototype. Its traversal moves into eacp as the fallback; the fallback's BVH is built on the GPU, so acceleration structures are still built from GPU buffers. This repo's own compute back end was removed in step 9, after matching eacp's ray queries ray for ray.
 - This repo picks only the quality tier: the web and fallback devices get fewer, lower-resolution rays.
 - Everything after the trace step is shared and lives here: shading at hit points, denoising, TAA, blending with environment lighting.
 

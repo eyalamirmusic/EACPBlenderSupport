@@ -6,8 +6,8 @@
 #include "../Sky/GradientSkyProgram.h"
 #include "../Temporal/TemporalResolveProgram.h"
 #include "../Trace/CameraRays.h"
-#include "../Trace/ComputeTraceKernels.h"
 #include "../Trace/HitShading.h"
+#include "../Trace/RayQueryTraceKernels.h"
 #include "../Trace/SurfaceRays.h"
 #include "../Trace/TraceComposite.h"
 #include "../Trace/TraceDenoiser.h"
@@ -39,7 +39,7 @@ EACP_SHADER_SET()
         makeBlockVariants({}, listAllToneCurves()));
     visit<TemporalResolveProgram>();
     visit<LuminanceMeasureProgram, LuminanceReduceProgram, ExposureAdaptProgram>();
-    visit<CameraRayKernel, ClosestHitKernel, AnyHitKernel>();
+    visit<CameraRayKernel, RayQueryClosestHitKernel, RayQueryAnyHitKernel>();
     visit<TemporalAccumulationKernel, AtrousKernel, SignalToTextureKernel>();
     visit<TraceCompositeKernel>();
     visit<GBufferSurfaceKernel, HitSurfaceKernel>();

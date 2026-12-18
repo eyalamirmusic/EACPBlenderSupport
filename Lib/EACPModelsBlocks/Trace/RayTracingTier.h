@@ -33,7 +33,7 @@ struct RayTracingTier
 
 enum class RayTracingProfile
 {
-    // Every pixel traced, as desktops and the hardware back end afford.
+    // Every pixel traced, as desktops and hardware ray queries afford.
     Full,
     // The web's: a quarter of the pixels, one ray of each kind, a narrower
     // roughness range and a lighter denoiser.

@@ -1,16 +1,13 @@
 #pragma once
 
-// Ray tracing: the trace interface, its compute back end, the rays a camera
+// Ray tracing: the trace interface on eacp's ray queries, the rays a camera
 // or a G-buffer starts from, shading at hits, the denoiser and composite
 // after the trace, and the traced reflections, shadows and occlusion they
 // make together.
-#include "Bvh.h"
 #include "CameraRays.h"
-#include "ComputeTraceKernels.h"
-#include "ComputeTracer.h"
 #include "HitShading.h"
+#include "RayQueryTraceKernels.h"
 #include "RayTracingTier.h"
-#include "SceneBvh.h"
 #include "SurfaceRays.h"
 #include "TraceComposite.h"
 #include "TraceDenoiser.h"

@@ -1,14 +1,17 @@
 #include "TraceScenes.h"
 
 #include <NanoTest/NanoTest.h>
+#include <eacp/Core/Utils/Logging.h>
 #include <eacp/GPU/Codegen/PackedScalars.h>
 
 #include <algorithm>
 #include <cmath>
 
-// The compute back end on the device, ray for ray against SceneBvh's CPU walk
-// of the same records, and the denoiser on a known signal. Each case skips
-// without a device.
+// The tracer on the device, ray for ray against the brute-force reference
+// (TraceScenes.h) on every path eacp traces on here: hardware ray queries
+// where the device has them, then its compute fallback, forced. Then the
+// kernels around the trace, and the denoiser on a known signal. Each case
+// skips without a device.
 using namespace nano;
 using namespace TraceScenes;
 using eacp::GPU::Buffer;
@@ -53,88 +56,220 @@ void recordAndWait(Record&& record)
     commands.commit();
 }
 
-Vector<TraceHit> traceOnDevice(Tracer& tracer,
-                               const Vector<TraceRay>& rays,
-                               const TraceOptions& options = {})
+struct Traced
 {
-    auto rayBuffer = storageOf(rays);
-    auto results = Device::shared().makeBuffer(
-        traceResultBytes(TraceQuery::ClosestHit, rays.size()), BufferUsage::Storage);
-
-    recordAndWait(
-        [&](auto& pass)
-        {
-            tracer.trace(pass,
-                         TraceQuery::ClosestHit,
-                         {&rayBuffer, rays.size()},
-                         results,
-                         options);
-        });
-
-    return readBack<TraceHit>(results, rays.size());
-}
-
-Vector<float> visibilityOnDevice(Tracer& tracer, const Vector<TraceRay>& rays)
-{
-    auto rayBuffer = storageOf(rays);
-    auto results = Device::shared().makeBuffer(
-        traceResultBytes(TraceQuery::AnyHit, rays.size()), BufferUsage::Storage);
-
-    recordAndWait(
-        [&](auto& pass)
-        {
-            tracer.trace(
-                pass, TraceQuery::AnyHit, {&rayBuffer, rays.size()}, results);
-        });
-
-    return readBack<float>(results, rays.size());
-}
-
-struct Comparison
-{
-    int rays = 0;
-    int hits = 0;
-    int sameHits = 0;
-    int sameTriangles = 0;
-    int sameNormals = 0;
+    Vector<TraceHit> hits;
+    Vector<float> visibility;
 };
 
-Comparison compareWithCpu(const SceneBvh& bvh,
-                          const Vector<TraceRay>& rays,
-                          const Vector<TraceHit>& hits,
-                          const TraceOptions& options = {})
+// Both queries over the rays, after preparing what the tracer staged.
+Traced traceOnDevice(Tracer& tracer,
+                     const Vector<TraceRay>& rays,
+                     const TraceOptions& options = {})
 {
-    auto comparison = Comparison {};
+    auto& device = Device::shared();
+    auto rayBuffer = storageOf(rays);
+    auto hits = device.makeBuffer(
+        traceResultBytes(TraceQuery::ClosestHit, rays.size()), BufferUsage::Storage);
+    auto visibility = device.makeBuffer(
+        traceResultBytes(TraceQuery::AnyHit, rays.size()), BufferUsage::Storage);
+    auto traced = TraceRays {&rayBuffer, rays.size()};
+
+    auto commands = device.makeCommandBuffer();
+    tracer.prepare(commands);
+
+    {
+        auto pass = commands.beginCompute();
+        tracer.trace(pass, TraceQuery::ClosestHit, traced, hits, options);
+        tracer.trace(pass, TraceQuery::AnyHit, traced, visibility, options);
+    }
+
+    commands.commit();
+    return {readBack<TraceHit>(hits, rays.size()),
+            readBack<float>(visibility, rays.size())};
+}
+
+// Where float rounding may land a ray either way: on a triangle's edge, at
+// the end of its interval, or on two surfaces at the same distance.
+bool grazes(const TraceHit& hit, const TraceRay& ray)
+{
+    constexpr auto edge = 1e-4f;
+    auto w = 1.f - hit.u - hit.v;
+    auto nearEnd = std::abs(hit.distance - ray.tMax)
+                   <= 1e-4f * std::max(1.f, std::abs(ray.tMax));
+    return hit.isHit() && (std::min({hit.u, hit.v, w}) < edge || nearEnd);
+}
+
+bool closeDistance(float a, float b)
+{
+    return std::abs(a - b) <= 1e-4f * std::max(1.f, std::abs(a));
+}
+
+bool sameClosestHit(const TraceHit& a, const TraceHit& b)
+{
+    if (a.isHit() != b.isHit() || a.triangle != b.triangle
+        || a.instance != b.instance)
+        return false;
+
+    if (!a.isHit())
+        return a.distance == b.distance && a.triangle == -1.f && a.instance == -1.f;
+
+    return closeDistance(a.distance, b.distance) && std::abs(a.u - b.u) < 1e-3f
+           && std::abs(a.v - b.v) < 1e-3f && length(a.normal - b.normal) < 1e-4f;
+}
+
+bool excused(const TraceHit& a, const TraceHit& b, const TraceRay& ray)
+{
+    auto tie = a.isHit() && b.isHit() && closeDistance(a.distance, b.distance);
+    return tie || grazes(a, ray) || grazes(b, ray);
+}
+
+int allowedGrazing(int rays)
+{
+    return std::max(2, rays / 1000);
+}
+
+// The tracer's hits and visibility against the reference's, ray for ray, with
+// a few grazing rays excused. Returns how many rays the reference says hit.
+int expectReference(Tracer& tracer,
+                    const TraceScene& scene,
+                    const Vector<TraceRay>& rays,
+                    std::string_view what,
+                    const TraceOptions& options = {})
+{
+    auto traced = traceOnDevice(tracer, rays, options);
+    check(tracer.isReady(), what);
+
+    auto hits = 0;
+    auto grazing = 0;
+    auto unexcused = 0;
+    auto visibilityDiffers = 0;
 
     for (int i = 0; i < rays.size(); ++i)
     {
-        auto expected = bvh.traceClosest(rays[i], options);
-        const auto& actual = hits[i];
-        ++comparison.rays;
-        comparison.hits += expected.isHit() ? 1 : 0;
+        auto expected = bruteForceClosest(scene, rays[i], options.mask);
+        const auto& actual = traced.hits[i];
+        auto expectedVisibility = expected.isHit() ? 0.f : 1.f;
+        hits += expected.isHit() ? 1 : 0;
+        visibilityDiffers += traced.visibility[i] != expectedVisibility ? 1 : 0;
 
-        auto sameStatus = expected.isHit() == actual.isHit();
-        auto closeDistance = std::abs(expected.distance - actual.distance)
-                             <= 1e-3f * std::max(1.f, std::abs(expected.distance));
-        comparison.sameHits += sameStatus && closeDistance ? 1 : 0;
+        if (sameClosestHit(expected, actual))
+            continue;
 
-        auto sameTriangle = expected.triangle == actual.triangle
-                            && expected.instance == actual.instance
-                            && std::abs(expected.u - actual.u) < 1e-3f
-                            && std::abs(expected.v - actual.v) < 1e-3f;
-        comparison.sameTriangles += sameTriangle ? 1 : 0;
-        comparison.sameNormals +=
-            length(expected.normal - actual.normal) < 1e-3f ? 1 : 0;
+        if (excused(expected, actual, rays[i]))
+        {
+            ++grazing;
+            continue;
+        }
+
+        if (++unexcused <= 4)
+            eacp::LOG("TraceDevice: ",
+                      what,
+                      ": ray ",
+                      i,
+                      " reference (",
+                      expected.distance,
+                      ", triangle ",
+                      expected.triangle,
+                      ", instance ",
+                      expected.instance,
+                      ") device (",
+                      actual.distance,
+                      ", triangle ",
+                      actual.triangle,
+                      ", instance ",
+                      actual.instance,
+                      ")");
     }
 
-    return comparison;
+    check(unexcused == 0, what);
+    check(grazing <= allowedGrazing(rays.size()), what);
+    check(visibilityDiffers <= allowedGrazing(rays.size()), what);
+    eacp::LOG("TraceDevice: ",
+              what,
+              ": ",
+              hits,
+              " of ",
+              rays.size(),
+              " rays hit, ",
+              grazing,
+              " grazing, ",
+              visibilityDiffers,
+              " visibility differences");
+    return hits;
 }
 
-// Allows a ray or two that grazes an edge, where float rounding on two
-// devices may land on either triangle.
-bool nearlyAll(int agreeing, int total)
+// Device::setRayQueryFallback for one run, put back as it was when it ends.
+struct ScopedRayQueryPath
 {
-    return agreeing >= total - std::max(2, total / 1000);
+    explicit ScopedRayQueryPath(bool fallback)
+        : wasForced(Device::shared().supportsRayQueries()
+                    && Device::shared().usesRayQueryFallback())
+    {
+        Device::shared().setRayQueryFallback(fallback);
+    }
+
+    ~ScopedRayQueryPath() { Device::shared().setRayQueryFallback(wasForced); }
+
+    ScopedRayQueryPath(const ScopedRayQueryPath&) = delete;
+    ScopedRayQueryPath& operator=(const ScopedRayQueryPath&) = delete;
+
+    bool wasForced;
+};
+
+// The body once on hardware ray queries, where the device has them and the
+// environment does not force the fallback, then on the fallback, forced
+// before the body makes its structures and prepares its kernels.
+template <typename Body>
+auto onEveryPath(Body body)
+{
+    return [body]
+    {
+        auto& device = Device::shared();
+
+        if (!device.isValid())
+            return;
+
+        if (device.supportsRayQueries() && !device.usesRayQueryFallback())
+        {
+            eacp::LOG("TraceDevice: hardware ray queries on ", device.name());
+            auto path = ScopedRayQueryPath {false};
+            body();
+        }
+
+        eacp::LOG("TraceDevice: the compute fallback on ", device.name());
+        auto path = ScopedRayQueryPath {true};
+        body();
+    };
+}
+
+// randomRays, then rays that are inactive (tMax at or below tMin) and must
+// miss.
+Vector<TraceRay> raysWithInactive(int count, std::uint32_t seed)
+{
+    auto rays = randomRays(count, seed);
+
+    for (int i = 0; i < 16; ++i)
+    {
+        auto ray = rays[i];
+        ray.tMin = 0.5f;
+        ray.tMax = i % 2 == 0 ? 0.5f : 0.25f;
+        rays.add(ray);
+    }
+
+    return rays;
+}
+
+// A mesh with no triangles, placed first: the top level holds only the rest.
+TraceScene sceneWithAnEmptyMesh()
+{
+    auto scene = mixedScene(19);
+    scene.meshes.add(TraceMesh {});
+    auto instance = TraceInstance {};
+    instance.mesh = scene.meshes.size() - 1;
+    instance.id = 7u;
+    scene.instances.insert(0, instance);
+    return scene;
 }
 
 void moveInstances(TraceScene& scene, float time)
@@ -199,135 +334,146 @@ auto tWebDevice = test("TraceDevice/theWebPageHasADevice") = []
 { check(Device::shared().isValid()); };
 #endif
 
-auto tDeviceClosest = test("TraceDevice/closestHitsMatchTheCpu") = []
-{
-    if (!Device::shared().isValid())
-        return;
-
-    auto tracer = ComputeTracer {};
-    auto scene = mixedScene();
-    check(tracer.setScene(scene));
-
-    auto rays = randomRays(4096);
-    auto hits = traceOnDevice(tracer, rays);
-    check(tracer.isReady());
-
-    auto comparison = compareWithCpu(tracer.bvh(), rays, hits);
-    check(comparison.hits > comparison.rays / 3);
-    check(nearlyAll(comparison.sameHits, comparison.rays));
-    check(nearlyAll(comparison.sameTriangles, comparison.rays));
-    check(nearlyAll(comparison.sameNormals, comparison.rays));
-};
-
-auto tDeviceAny = test("TraceDevice/anyHitsMatchTheCpu") = []
-{
-    if (!Device::shared().isValid())
-        return;
-
-    auto tracer = ComputeTracer {};
-    check(tracer.setScene(mixedScene()));
-
-    auto rays = randomRays(4096, 23);
-    auto visibility = visibilityOnDevice(tracer, rays);
-    auto agreeing = 0;
-    auto blocked = 0;
-
-    for (int i = 0; i < rays.size(); ++i)
+auto tDeviceScenes = test("TraceDevice/hitsMatchTheReference") = onEveryPath(
+    []
     {
-        auto expected = tracer.bvh().traceAny(rays[i]) ? 0.f : 1.f;
-        agreeing += visibility[i] == expected ? 1 : 0;
-        blocked += expected == 0.f ? 1 : 0;
-    }
+        for (auto seed: {7u, 13u})
+        {
+            auto scene = mixedScene(seed);
+            auto tracer = Tracer {};
+            check(tracer.setScene(scene), "the mixed scene");
 
-    check(blocked > rays.size() / 3);
-    check(nearlyAll(agreeing, rays.size()));
-};
+            auto rays = raysWithInactive(4096, seed + 4u);
+            auto hits = expectReference(tracer, scene, rays, "mixed scene");
+            check(hits > rays.size() / 3, "most rays reach something");
+            check(hits < rays.size(), "and some miss");
+        }
 
-auto tDeviceMask = test("TraceDevice/masksHideInstances") = []
-{
-    if (!Device::shared().isValid())
-        return;
+        auto scene = sceneWithAnEmptyMesh();
+        auto tracer = Tracer {};
+        check(tracer.setScene(scene), "with an empty mesh");
+        expectReference(tracer, scene, randomRays(2048, 41), "with an empty mesh");
+    });
 
-    auto tracer = ComputeTracer {};
-    check(tracer.setScene(mixedScene()));
-
-    auto options = TraceOptions {};
-    options.mask = 2u;
-    auto rays = randomRays(2048, 29);
-    auto hits = traceOnDevice(tracer, rays, options);
-    auto comparison = compareWithCpu(tracer.bvh(), rays, hits, options);
-    check(nearlyAll(comparison.sameTriangles, comparison.rays));
-
-    auto hitOtherMask = false;
-
-    for (const auto& hit: hits)
-        hitOtherMask =
-            hitOtherMask || (hit.isHit() && (hit.instanceId() - 100) % 3 != 1);
-
-    check(!hitOtherMask, "only the instances carrying bit 2");
-};
-
-auto tDeviceRefit = test("TraceDevice/refittedInstancesMatchTheCpu") = []
-{
-    if (!Device::shared().isValid())
-        return;
-
-    auto tracer = ComputeTracer {};
-    auto scene = mixedScene();
-    check(tracer.setScene(scene));
-    auto rays = randomRays(2048, 37);
-
-    for (int frame = 1; frame <= 2; ++frame)
+auto tDeviceMasks = test("TraceDevice/masksHideInstances") = onEveryPath(
+    []
     {
-        moveInstances(scene, static_cast<float>(frame) * 0.5f);
+        auto scene = mixedScene();
+        auto tracer = Tracer {};
+        check(tracer.setScene(scene));
+        auto rays = randomRays(2048, 29);
+
+        for (auto mask: {1u, 2u, 4u, 6u, 0u})
+        {
+            auto options = TraceOptions {};
+            options.mask = mask;
+            expectReference(tracer, scene, rays, "masked", options);
+        }
+
+        auto options = TraceOptions {};
+        options.mask = 2u;
+        auto hitOtherMask = false;
+
+        for (const auto& hit: traceOnDevice(tracer, rays, options).hits)
+            hitOtherMask =
+                hitOtherMask || (hit.isHit() && (hit.instanceId() - 100) % 3 != 1);
+
+        check(!hitOtherMask, "only the instances carrying bit 2");
+    });
+
+auto tDeviceRefit = test("TraceDevice/refitsMatchTheReference") = onEveryPath(
+    []
+    {
+        auto scene = mixedScene();
+        auto tracer = Tracer {};
+        check(tracer.setScene(scene));
+        auto rays = randomRays(2048, 37);
+        expectReference(tracer, scene, rays, "before moving");
+
+        for (int frame = 1; frame <= 2; ++frame)
+        {
+            moveInstances(scene, static_cast<float>(frame) * 0.5f);
+            check(tracer.updateInstances(scene.instances));
+            expectReference(tracer, scene, rays, "moved instances");
+        }
+
+        auto& soup = scene.meshes[0];
+
+        for (auto& position: soup.positions)
+            position = position * 1.3f + Vec3 {0.1f, -0.2f, 0.05f};
+
+        check(tracer.updateMeshPositions(0, soup.positions));
+        expectReference(tracer, scene, rays, "moved mesh positions");
+
+        moveInstances(scene, 1.5f);
         check(tracer.updateInstances(scene.instances));
+        expectReference(tracer, scene, rays, "moved positions and instances");
 
-        auto hits = traceOnDevice(tracer, rays);
-        auto comparison = compareWithCpu(tracer.bvh(), rays, hits);
-        check(nearlyAll(comparison.sameTriangles, comparison.rays));
+        auto fewer = scene.instances;
+        fewer.pop_back();
+        check(!tracer.updateInstances(fewer),
+              "a different set of instances is refused");
+    });
 
-        auto references = 0;
+auto tDeviceEmpty = test("TraceDevice/anEmptySceneMisses") = onEveryPath(
+    []
+    {
+        auto tracer = Tracer {};
+        check(tracer.setScene({}));
+
+        auto rays = randomRays(256);
+        auto traced = traceOnDevice(tracer, rays);
+        check(tracer.isReady());
+
+        auto missed = true;
 
         for (int i = 0; i < rays.size(); ++i)
-            references +=
-                sameHit(hits[i], bruteForceClosest(scene, rays[i])) ? 1 : 0;
+            missed =
+                missed && !traced.hits[i].isHit() && traced.hits[i].triangle == -1.f
+                && traced.hits[i].instance == -1.f && traced.visibility[i] == 1.f;
 
-        check(nearlyAll(references, rays.size()), "and the moved scene itself");
-    }
-};
+        check(missed);
+    });
 
-auto tDeviceEmpty = test("TraceDevice/anEmptySceneMisses") = []
+auto tMakeTracer = test("TraceDevice/aTracerNeedsADevice") = []
 {
-    if (!Device::shared().isValid())
-        return;
-
-    auto tracer = ComputeTracer {};
-    check(tracer.setScene({}));
-
-    auto hits = traceOnDevice(tracer, randomRays(256));
-    auto missed = true;
-
-    for (const auto& hit: hits)
-        missed = missed && !hit.isHit() && hit.triangle == -1.f;
-
-    check(missed);
-};
-
-auto tMakeTracer = test("TraceDevice/theComputeBackEndIsPreferredForNow") = []
-{
-    if (!Device::shared().isValid())
-    {
-        check(!isTraceBackendSupported(TraceBackend::Compute));
-        return;
-    }
-
-    check(preferredTraceBackend() == TraceBackend::Compute);
-    check(!isTraceBackendSupported(TraceBackend::RayQuery));
-    check(makeTracer(TraceBackend::RayQuery) == nullptr);
-
     auto tracer = makeTracer();
-    check(tracer != nullptr && tracer->backend() == TraceBackend::Compute);
+    check((tracer != nullptr) == Device::shared().isValid());
 };
+
+auto tWideMasks = test("TraceDevice/masksAboveEightBitsAreRefused") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto tracer = Tracer {};
+    auto scene = mixedScene();
+    check(tracer.setScene(scene));
+
+    auto wide = scene;
+    wide.instances[0].mask = maxTraceMask + 1u;
+    check(!tracer.updateInstances(wide.instances), "a refit with a ninth bit");
+    check(tracer.updateInstances(scene.instances), "and the scene kept");
+    check(!tracer.setScene(wide), "a scene with a ninth bit");
+};
+
+#if defined(EACP_MODELS_BLOCKS_PRECOMPILED)
+// Both forms of each kernel come with the build: the hardware one (on D3D12
+// Shader Model 6.5 DXIL, which FXC cannot make) and the fallback's.
+auto tDevicePrecompiled = test("TraceDevice/rayQueryKernelsArePrecompiled") =
+    onEveryPath(
+        []
+        {
+            auto closestHit = RayQueryClosestHitKernel {};
+            closestHit.prepare();
+            check(closestHit.isPrecompiled() && closestHit.isValid(),
+                  "the closest-hit kernel");
+
+            auto anyHit = RayQueryAnyHitKernel {};
+            anyHit.prepare();
+            check(anyHit.isPrecompiled() && anyHit.isValid(), "the any-hit kernel");
+        });
+#endif
 
 auto tCameraKernel = test("TraceDevice/cameraRaysMatchTheCpu") = []
 {

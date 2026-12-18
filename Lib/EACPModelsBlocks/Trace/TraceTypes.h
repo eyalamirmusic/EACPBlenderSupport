@@ -5,10 +5,9 @@
 #include <cstdint>
 #include <limits>
 
-// What every trace back end takes and gives, whichever one runs: rays in, hits
-// (or visibility) out, laid out as the storage buffers the GPU reads and
-// writes, so a ray written by any kernel and a hit read by any kernel mean the
-// same bytes on the compute back end and on a hardware ray-query one.
+// What the tracer takes and gives: rays in, hits (or visibility) out, laid out
+// as the storage buffers the GPU reads and writes, so a ray written by any
+// kernel and a hit read by any kernel mean the same bytes.
 namespace EACPModels::Blocks
 {
 // One triangle mesh, in its own object space: three indices per triangle.
@@ -20,6 +19,11 @@ struct TraceMesh
     int triangleCount() const { return indices.size() / 3; }
 };
 
+// Masks have eight bits, as an acceleration structure's instances do: a
+// tracer refuses instances with a mask above this, and a ray's higher bits
+// can match nothing.
+inline constexpr std::uint32_t maxTraceMask = 0xffu;
+
 // A placed mesh. id is what a hit reports as its instance (DXR's InstanceID);
 // a ray only sees instances whose mask shares a bit with the ray's.
 struct TraceInstance
@@ -27,8 +31,17 @@ struct TraceInstance
     Mat4 transform;
     int mesh = 0;
     std::uint32_t id = 0;
-    std::uint32_t mask = 0xffu;
+    std::uint32_t mask = maxTraceMask;
 };
+
+inline bool haveTraceableMasks(Span<const TraceInstance> instances)
+{
+    for (const auto& instance: instances)
+        if (instance.mask > maxTraceMask)
+            return false;
+
+    return true;
+}
 
 // The geometry a tracer is built over: meshes, and instances placing them.
 struct TraceScene
@@ -83,18 +96,9 @@ enum class TraceQuery
     AnyHit
 };
 
-// Which implementation answers. Compute runs everywhere a kernel does, the
-// web included; RayQuery is the hardware back end (eacp's inline ray query),
-// not built yet.
-enum class TraceBackend
-{
-    Compute,
-    RayQuery
-};
-
 // Per-trace options: which instances the rays see.
 struct TraceOptions
 {
-    std::uint32_t mask = 0xffu;
+    std::uint32_t mask = maxTraceMask;
 };
 } // namespace EACPModels::Blocks

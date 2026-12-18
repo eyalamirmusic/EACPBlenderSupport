@@ -253,8 +253,8 @@ if (TARGET eacp-models-blocks)
                 EACP_MODELS_BLOCKS_PRECOMPILED=1)
     endif ()
 
-    # The trace back end on the device. On the web these run as pages in
-    # headless Chrome instead (EACPModelsTraceWebTests), node having no WebGPU.
+    # The tracer on the device. On the web these run as pages in headless
+    # Chrome instead (EACPModelsTraceWebTests), node having no WebGPU.
     if (NOT EMSCRIPTEN)
         target_sources(EACPModelsBlocksTests PRIVATE TraceDeviceTests.cpp)
     endif ()
@@ -374,9 +374,9 @@ if (EMSCRIPTEN)
         endif ()
     endforeach ()
 
-    # The trace kernels on WebGPU: the compute back end's device cases as
-    # pages in headless Chrome, which is what shows they fit WebGPU's default
-    # limits. A page has no file system, and a readback waits on the nested
+    # The trace kernels on WebGPU: the tracer's device cases, on eacp's
+    # compute fallback, as pages in headless Chrome, which is what shows they
+    # fit WebGPU's default limits. A page has no file system, and a readback waits on the nested
     # pump, as in eacp's own GPUTests.
     if (TARGET eacp-models-blocks)
         nano_add_executable(EACPModelsTraceWebTests

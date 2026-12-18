@@ -9,7 +9,7 @@
 
 // Scenes and rays the trace tests share, and a brute-force tracer that walks
 // every triangle of every instance in world space, in double precision: the
-// reference the BVH is checked against.
+// reference the tracer is checked against on the device.
 namespace TraceScenes
 {
 using namespace EACPModels;
@@ -180,14 +180,6 @@ inline Vector<TraceRay> randomRays(int count, std::uint32_t seed = 11)
     return rays;
 }
 
-struct ReferenceHit
-{
-    bool hit = false;
-    double distance = 0.0;
-    int triangle = -1;
-    std::uint32_t instance = 0;
-};
-
 struct DVec3
 {
     double x = 0.0;
@@ -215,12 +207,32 @@ inline double dotOf(const DVec3& a, const DVec3& b)
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
-// Every triangle of every instance the mask lets through, in world space.
-inline ReferenceHit bruteForceClosest(const TraceScene& scene,
-                                      const TraceRay& ray,
-                                      std::uint32_t mask = 0xffu)
+// The triangle's geometric normal in world space, as TraceHit holds it: the
+// object-space winding normal through the inverse transpose, normalised.
+inline Vec3 worldNormalOf(const Mat4& transform, const DVec3& objectNormal)
 {
-    auto best = ReferenceHit {};
+    auto toObject = transform.inverted();
+    auto component = [&](int c)
+    {
+        return toObject.at(c, 0) * objectNormal.x
+               + toObject.at(c, 1) * objectNormal.y
+               + toObject.at(c, 2) * objectNormal.z;
+    };
+    auto normal = DVec3 {component(0), component(1), component(2)};
+    auto size = std::sqrt(dotOf(normal, normal));
+    return {static_cast<float>(normal.x / size),
+            static_cast<float>(normal.y / size),
+            static_cast<float>(normal.z / size)};
+}
+
+// The closest hit along a ray, in TraceHit's encoding: every triangle of
+// every instance the mask lets through, intersected in world space in double
+// precision. A ray with tMax <= tMin misses.
+inline TraceHit bruteForceClosest(const TraceScene& scene,
+                                  const TraceRay& ray,
+                                  std::uint32_t mask = maxTraceMask)
+{
+    auto best = TraceHit {};
     auto closest = static_cast<double>(ray.tMax);
     auto origin = toDouble(ray.origin);
     auto direction = toDouble(ray.direction);
@@ -237,11 +249,14 @@ inline ReferenceHit bruteForceClosest(const TraceScene& scene,
 
         for (int triangle = 0; triangle < mesh.triangleCount(); ++triangle)
         {
-            auto corner = [&](int c)
+            auto objectCorner = [&](int c)
             {
                 auto index = static_cast<int>(mesh.indices[triangle * 3 + c]);
-                return toDouble(
-                    transformPoint(instance.transform, mesh.positions[index]));
+                return mesh.positions[index];
+            };
+            auto corner = [&](int c)
+            {
+                return toDouble(transformPoint(instance.transform, objectCorner(c)));
             };
             auto v0 = corner(0);
             auto e1 = minus(corner(1), v0);
@@ -259,40 +274,31 @@ inline ReferenceHit bruteForceClosest(const TraceScene& scene,
             auto v = dotOf(direction, q) * inverse;
             auto t = dotOf(e2, q) * inverse;
 
-            if (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > ray.tMin && t < closest)
-            {
-                closest = t;
-                best = {true, t, triangle, instance.id};
-            }
+            if (u < 0.0 || v < 0.0 || u + v > 1.0 || t <= ray.tMin || t >= closest)
+                continue;
+
+            auto o0 = toDouble(objectCorner(0));
+            auto objectNormal = crossOf(minus(toDouble(objectCorner(1)), o0),
+                                        minus(toDouble(objectCorner(2)), o0));
+            closest = t;
+            best.normal = worldNormalOf(instance.transform, objectNormal);
+            best.distance = static_cast<float>(t);
+            best.u = static_cast<float>(u);
+            best.v = static_cast<float>(v);
+            best.triangle = static_cast<float>(triangle);
+            best.instance = static_cast<float>(instance.id);
         }
     }
 
     return best;
 }
 
-// Whether a BVH hit is the reference's, allowing for the rays that graze an
-// edge two triangles share, where either may be taken at the same distance.
-inline bool sameHit(const TraceHit& hit, const ReferenceHit& reference)
+// What an any-hit query writes for the ray: 1 when nothing the mask lets
+// through is in the way, 0 when something is.
+inline float bruteForceVisibility(const TraceScene& scene,
+                                  const TraceRay& ray,
+                                  std::uint32_t mask = maxTraceMask)
 {
-    if (hit.isHit() != reference.hit)
-        return false;
-
-    if (!hit.isHit())
-        return true;
-
-    auto tolerance = 1e-3 * std::max(1.0, reference.distance);
-
-    if (std::abs(hit.distance - reference.distance) > tolerance)
-        return false;
-
-    return true;
-}
-
-inline bool sameTriangle(const TraceHit& hit, const ReferenceHit& reference)
-{
-    return !hit.isHit()
-           || (hit.triangleIndex() == reference.triangle
-               && static_cast<std::uint32_t>(hit.instanceId())
-                      == reference.instance);
+    return bruteForceClosest(scene, ray, mask).isHit() ? 0.f : 1.f;
 }
 } // namespace TraceScenes

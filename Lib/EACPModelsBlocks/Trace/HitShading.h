@@ -2,8 +2,8 @@
 
 #include "TraceTypes.h"
 
-// Shading where a traced ray lands, the same whichever back end found the
-// hit: the radiance a reflection ray brings back. Materials are simplified to
+// Shading where a traced ray lands: the radiance a reflection ray brings
+// back. Materials are simplified to
 // what a ray needs from a distance - a base colour, metalness, roughness and
 // emission per instance, no textures - lit by the trace lights (TraceLights.h)
 // unshadowed and by the environment, which a ray that misses sees.

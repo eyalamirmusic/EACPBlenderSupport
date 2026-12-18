@@ -221,6 +221,7 @@ bool TracedLighting::render(GPU::Frame& frame,
     auto pixels = grid.pixels();
     auto denoiser = denoiserFor(settings);
 
+    tracer->prepare(frame);
     auto pass = frame.beginCompute("Traced lighting");
 
     k.surface.camera.set(camera);

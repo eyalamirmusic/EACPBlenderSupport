@@ -10,8 +10,8 @@
 #include <cmath>
 #include <cstdint>
 
-// Ray-traced ambient occlusion of a small scene, start to finish on the
-// compute back end with the blocks' kernels: camera rays, closest hits made
+// Ray-traced ambient occlusion of a small scene, start to finish with the
+// blocks' tracer and kernels: camera rays, closest hits made
 // surface records, hemisphere rays from each (OcclusionRayKernel), any-hit
 // visibility, its resolve, the denoiser over a few frames, and the composite onto
 // a lambert-shaded picture of the same hits. Compared with
@@ -190,6 +190,7 @@ Rendered renderOcclusion()
     for (int frame = 0; frame < frames; ++frame)
     {
         auto commands = Device::shared().makeCommandBuffer();
+        tracer->prepare(commands);
 
         {
             auto pass = commands.beginCompute();

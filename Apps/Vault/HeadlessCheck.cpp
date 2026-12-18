@@ -7,8 +7,8 @@
 #include <EACPModelsBlocks/Focus/DepthOfFieldPrograms.h>
 #include <EACPModelsBlocks/Temporal/TemporalResolveProgram.h>
 #include <EACPModelsBlocks/Trace/CameraRays.h>
-#include <EACPModelsBlocks/Trace/ComputeTraceKernels.h>
 #include <EACPModelsBlocks/Trace/HitShading.h>
+#include <EACPModelsBlocks/Trace/RayQueryTraceKernels.h>
 #include <EACPModelsBlocks/Trace/SurfaceRays.h>
 #include <EACPModelsBlocks/Trace/TraceComposite.h>
 #include <EACPModelsBlocks/Trace/TraceDenoiser.h>
@@ -163,8 +163,8 @@ Vector<LoadedProgram> loadBlocksPrograms()
         loadPass<BloomDownsampleProgram>("BloomDownsampleProgram", hdr),
         loadPass<BloomUpsampleProgram>("BloomUpsampleProgram", hdr),
         loadKernel<CameraRayKernel>("CameraRayKernel"),
-        loadKernel<ClosestHitKernel>("ClosestHitKernel"),
-        loadKernel<AnyHitKernel>("AnyHitKernel"),
+        loadKernel<RayQueryClosestHitKernel>("RayQueryClosestHitKernel"),
+        loadKernel<RayQueryAnyHitKernel>("RayQueryAnyHitKernel"),
         loadKernel<TemporalAccumulationKernel>("TemporalAccumulationKernel"),
         loadKernel<AtrousKernel>("AtrousKernel"),
         loadKernel<SignalToTextureKernel>("SignalToTextureKernel"),

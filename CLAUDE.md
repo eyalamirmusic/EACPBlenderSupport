@@ -149,8 +149,9 @@ which fetch eacp themselves share one copy.
   `GpuModel` builds at upload (`Tracing/`, rest pose, placements refitted
   per frame) after the G-buffer, and `PbrShader` reads its records in the
   `hasTracedLighting` variant (listed for D3D12 in `PrecompiledVariants.h`);
-  the blocks' trace kernels are compute programs precompiled with the
-  blocks' other programs. `RenderOptions::lightShafts` and `depthOfField`
+  the blocks' `Tracer` runs on eacp's ray queries (hardware or eacp's
+  compute fallback; prepared with no pass open before the pass that traces),
+  and its kernels are precompiled with the blocks' other programs. `RenderOptions::lightShafts` and `depthOfField`
   draw the blocks' `LightShafts` (before the temporal resolve) and
   `DepthOfField` (after it). Keep the tracing, denoising, march and lens
   maths in the blocks.
