@@ -23,6 +23,7 @@
 
 #include <array>
 #include <optional>
+#include <string>
 
 namespace EACPModels::Render
 {
@@ -131,6 +132,16 @@ struct SceneDraws
     bool sceneColourCopied = false;
 };
 
+// How a program the renderer prepared loaded: from the build's precompiled
+// shaders for the override values it was prepared with, or compiled from
+// source. variant names the overrides set to anything but zero or false.
+struct ProgramPrecompilation
+{
+    std::string program;
+    std::string variant;
+    bool precompiled = false;
+};
+
 // The display colour the clear colour ends up as after exposure, the
 // tonemapper and the sRGB encode.
 Graphics::Color displayedBackground(const RenderOptions& options);
@@ -230,6 +241,11 @@ struct Renderer
 
     // The auto-exposure the last render() measured; no result while it is off.
     const Blocks::AutoExposure& autoExposure() const;
+
+    // Every scene, G-buffer and tonemap pipeline prepared so far, one entry
+    // each: what an app's self-check reads to see that the variants it draws
+    // with came precompiled where the build has eacp-models-render-shaders.
+    Vector<ProgramPrecompilation> describePrecompilation() const;
 
     // Forgets the previous frames: the next render() shows its own frame
     // alone, with no motion, and takes the exposure it measures as it is.

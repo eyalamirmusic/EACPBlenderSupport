@@ -879,6 +879,64 @@ const Blocks::AutoExposure& Renderer::autoExposure() const
     return exposureChain;
 }
 
+namespace
+{
+std::string describeOverrides(const GPU::OverrideValues& overrides)
+{
+    auto described = std::string {};
+
+    for (const auto& entry: overrides.entries())
+    {
+        if (entry.value.bits == 0)
+            continue;
+
+        described += described.empty() ? "" : " ";
+        described += entry.name;
+
+        if (entry.value.type != GPU::PipelineConstantType::Bool)
+            described += "=" + std::to_string(entry.value.asInt());
+    }
+
+    return described.empty() ? "defaults" : described;
+}
+
+template <typename Program>
+ProgramPrecompilation describeProgram(const std::string& name,
+                                      const Program& program,
+                                      const GPU::OverrideValues& overrides)
+{
+    return {.program = name,
+            .variant = describeOverrides(overrides),
+            .precompiled = program.isPrecompiled(overrides)};
+}
+} // namespace
+
+Vector<ProgramPrecompilation> Renderer::describePrecompilation() const
+{
+    auto described = Vector<ProgramPrecompilation> {};
+
+    for (const auto& entry: pipelines)
+        described.add(
+            describeProgram(entry.key.shadingRate == PbrShadingRate::PerSample
+                                ? "PbrShader (per sample)"
+                                : "PbrShader",
+                            *entry.shader,
+                            entry.key.features.overrides()));
+
+    for (const auto& entry: gBufferPipelines)
+        described.add(describeProgram(
+            "GBufferShader", *entry.shader, entry.key.features.overrides()));
+
+    for (const auto& entry: tonemapShaders)
+        if (entry.shader)
+            described.add(describeProgram(
+                entry.key.withBloom ? "TonemapShader (with bloom)" : "TonemapShader",
+                *entry.shader,
+                makeTonemapOverrides(entry.key.tonemapper)));
+
+    return described;
+}
+
 void Renderer::resetTemporalHistory()
 {
     temporal.resetHistory();

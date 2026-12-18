@@ -17,15 +17,21 @@ Textures. Each textured surface uses a texture set baked here from a
 procedural Cycles node graph onto a unit square: albedo (sRGB), a
 tangent-space normal map (OpenGL convention, as glTF has it), ORM
 (occlusion, roughness and metallic in red, green and blue) and height, each
-a JPEG of the set's TEXTURE size, tiling every `tile` metres. The normal map
-and the occlusion are worked out from the baked height, so the three agree.
-Block compression is the importer's: KTX2 (KHR_texture_basisu) would be
-written where save_texture writes the JPEGs.
+of the set's TEXTURE size, tiling every `tile` metres. The normal map and
+the occlusion are worked out from the baked height, so the three agree.
+Blender's exporter writes them as JPEGs; the export hook replaces each with
+a block-compressed KTX2 image (KHR_texture_basisu, required, no fallback)
+encoded here from the baked values rather than the JPEG: BC7 for albedo
+(sRGB), ORM and height, BC5 for the normal map's x and y, every level of the
+mip chain down to 1x1, each zlib-supercompressed. The encoder (mode 6 BC7
+along each block's principal axis, refined by least squares; eight-value
+BC4 pairs for BC5) is numpy only, so the export needs nothing but Blender.
 
 Extensions. Blender 5.3's exporter writes KHR_materials_clearcoat, sheen,
 anisotropy, iridescence, transmission, volume, ior, dispersion,
 emissive_strength and KHR_lights_punctual itself. VaultExportHooks, an
 exporter hook this script registers, adds after it writes the file:
+- KHR_texture_basisu: the KTX2 images above, in place of the JPEGs;
 - KHR_materials_diffuse_transmission on the jade, which Blender has no
   input for;
 - EACP_materials_height, this project's own, on every textured material:
@@ -59,6 +65,7 @@ import sys
 import tempfile
 import traceback
 import types
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -585,6 +592,12 @@ def bake_texture_sets() -> dict:
         grey = np.repeat(height[..., None], 3, axis=2)
 
         name = recipe.name
+        record_ktx2_source(f"{name}_Albedo", np.clip(baked["colour"], 0.0, 1.0),
+                           "albedo")
+        record_ktx2_source(f"{name}_Normal", normal, "normal")
+        record_ktx2_source(f"{name}_ORM", np.clip(orm, 0.0, 1.0), "data")
+        record_ktx2_source(f"{name}_Height", grey, "data")
+
         albedo, _ = save_texture(f"{name}_Albedo",
                                  srgb_from_linear(baked["colour"]), True)
         normal_image, _ = save_texture(f"{name}_Normal", normal * 0.5 + 0.5, False)
@@ -596,6 +609,269 @@ def bake_texture_sets() -> dict:
 
     baker.finish()
     return sets
+
+
+# --- Block compression -------------------------------------------------------
+
+KTX2_IDENTIFIER = bytes([0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB,
+                         0x0D, 0x0A, 0x1A, 0x0A])
+VK_FORMAT_BC5_UNORM = 141
+VK_FORMAT_BC7_UNORM = 145
+VK_FORMAT_BC7_SRGB = 146
+KTX2_ZLIB = 3
+KHR_DF_MODEL_BC5 = 132
+KHR_DF_MODEL_BC7 = 134
+KHR_DF_TRANSFER_LINEAR = 1
+KHR_DF_TRANSFER_SRGB = 2
+BC7_WEIGHTS = np.array([0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55,
+                        60, 64], dtype=np.float64)
+BLOCK_CHUNK = 4096
+BASISU_EXTENSION = "KHR_texture_basisu"
+
+# Image name -> (pixels with rows top first, kind) for encode_ktx2.
+KTX2_SOURCES = {}
+
+
+def record_ktx2_source(name: str, pixels: np.ndarray, kind: str) -> None:
+    """Blender's pixel rows run up the image; KTX2's, as glTF's, down."""
+    KTX2_SOURCES[name] = (np.ascontiguousarray(pixels[::-1]), kind)
+
+
+def mip_chain(level0: np.ndarray, kind: str) -> list:
+    """Every level down to 1x1, each a 2x2 box filter of the one before:
+    colour averaged as linear light, normals averaged and renormalised."""
+    levels = [level0]
+    while max(levels[-1].shape[:2]) > 1:
+        top = levels[-1]
+        h, w = max(top.shape[0] // 2, 1), max(top.shape[1] // 2, 1)
+        smaller = top[:h * 2, :w * 2].reshape(h, 2, w, 2, -1).mean(axis=(1, 3))
+        if kind == "normal":
+            smaller /= np.maximum(np.linalg.norm(smaller, axis=-1, keepdims=True),
+                                  1e-8)
+        levels.append(smaller)
+    return levels
+
+
+def encoded_bytes(level: np.ndarray, kind: str) -> np.ndarray:
+    """A level as 0..255 floats: albedo in sRGB, a normal's x and y as
+    0.5 + 0.5 v, anything else as it is."""
+    if kind == "albedo":
+        level = srgb_from_linear(level)
+    elif kind == "normal":
+        level = level[..., :2] * 0.5 + 0.5
+    return np.clip(level, 0.0, 1.0) * 255.0
+
+
+def to_blocks(pixels: np.ndarray) -> np.ndarray:
+    """Rows top first, as KTX2 stores them, into (blocks, 16 texels, channels),
+    padding a level smaller than a block by repeating its edge."""
+    h, w, c = pixels.shape
+    ph, pw = -(-h // 4) * 4, -(-w // 4) * 4
+    if (ph, pw) != (h, w):
+        pixels = np.pad(pixels, ((0, ph - h), (0, pw - w), (0, 0)), mode="edge")
+    blocks = pixels.reshape(ph // 4, 4, pw // 4, 4, c).transpose(0, 2, 1, 3, 4)
+    return blocks.reshape(-1, 16, c)
+
+
+def principal_axes(texels: np.ndarray) -> tuple:
+    mean = texels.mean(axis=1)
+    centred = texels - mean[:, None, :]
+    covariance = np.einsum("nti,ntj->nij", centred, centred)
+    axis = np.ones((len(texels), 3)) / math.sqrt(3.0)
+    for _ in range(8):
+        axis = np.einsum("nij,nj->ni", covariance, axis)
+        axis /= np.maximum(np.linalg.norm(axis, axis=1, keepdims=True), 1e-12)
+    flat = np.linalg.norm(axis, axis=1) < 0.5
+    axis[flat] = 1.0 / math.sqrt(3.0)
+    return mean, centred, axis
+
+
+def quantise_bc7_endpoint(endpoint: np.ndarray) -> tuple:
+    """Mode 6 stores 7 bits a channel and a p-bit an endpoint: the p-bit
+    that lands closer."""
+    best_code = best_p = best_error = None
+    for p in (0, 1):
+        code = np.clip(np.rint((endpoint - p) / 2.0), 0, 127)
+        error = ((code * 2 + p - endpoint) ** 2).sum(axis=1)
+        if best_error is None:
+            best_code, best_p, best_error = code, np.zeros(len(code)), error
+        else:
+            closer = error < best_error
+            best_code = np.where(closer[:, None], code, best_code)
+            best_p = np.where(closer, 1.0, best_p)
+            best_error = np.minimum(error, best_error)
+    return best_code, best_p
+
+
+def bc7_palette(code0, p0, code1, p1) -> np.ndarray:
+    e0 = code0 * 2 + p0[:, None]
+    e1 = code1 * 2 + p1[:, None]
+    w = BC7_WEIGHTS[None, :, None]
+    return np.floor(((64 - w) * e0[:, None, :] + w * e1[:, None, :] + 32) / 64)
+
+
+def nearest_in_palette(texels: np.ndarray, palette: np.ndarray) -> tuple:
+    distances = ((texels[:, :, None, :] - palette[:, None, :, :]) ** 2).sum(-1)
+    indices = distances.argmin(axis=2)
+    return indices, np.take_along_axis(distances, indices[..., None], 2).sum((1, 2))
+
+
+def fit_endpoints(texels: np.ndarray, indices: np.ndarray) -> tuple:
+    """The least-squares endpoints for the texels' weights."""
+    a = BC7_WEIGHTS[indices] / 64.0
+    b = 1.0 - a
+    aa, bb, ab = (a * a).sum(1), (b * b).sum(1), (a * b).sum(1)
+    bx = (b[..., None] * texels).sum(1)
+    ax = (a[..., None] * texels).sum(1)
+    det = aa * bb - ab * ab
+    usable = np.abs(det) > 1e-9
+    safe = np.where(usable, det, 1.0)[:, None]
+    e0 = (aa[:, None] * bx - ab[:, None] * ax) / safe
+    e1 = (bb[:, None] * ax - ab[:, None] * bx) / safe
+    return np.clip(e0, 0, 255), np.clip(e1, 0, 255), usable
+
+
+def encode_bc7_chunk(texels: np.ndarray) -> np.ndarray:
+    """Mode 6 (one subset, RGBA endpoints of 7 bits and a p-bit, 4-bit
+    indices) along each block's principal axis, refined by least squares;
+    alpha stays opaque."""
+    mean, centred, axis = principal_axes(texels)
+    along = np.einsum("nti,ni->nt", centred, axis)
+    e0 = np.clip(mean + along.min(1)[:, None] * axis, 0, 255)
+    e1 = np.clip(mean + along.max(1)[:, None] * axis, 0, 255)
+
+    code0, p0 = quantise_bc7_endpoint(e0)
+    code1, p1 = quantise_bc7_endpoint(e1)
+    indices, error = nearest_in_palette(texels, bc7_palette(code0, p0, code1, p1))
+
+    for _ in range(2):
+        f0, f1, usable = fit_endpoints(texels, indices)
+        c0, q0 = quantise_bc7_endpoint(f0)
+        c1, q1 = quantise_bc7_endpoint(f1)
+        i, e = nearest_in_palette(texels, bc7_palette(c0, q0, c1, q1))
+        better = usable & (e < error)
+        code0 = np.where(better[:, None], c0, code0)
+        code1 = np.where(better[:, None], c1, code1)
+        p0, p1 = np.where(better, q0, p0), np.where(better, q1, p1)
+        indices = np.where(better[:, None], i, indices)
+        error = np.where(better, e, error)
+
+    # The first texel's index has an implied top bit of 0.
+    flip = indices[:, 0] >= 8
+    code0, code1 = (np.where(flip[:, None], code1, code0),
+                    np.where(flip[:, None], code0, code1))
+    p0, p1 = np.where(flip, p1, p0), np.where(flip, p0, p1)
+    indices = np.where(flip[:, None], 15 - indices, indices)
+
+    code0, code1 = code0.astype(np.uint64), code1.astype(np.uint64)
+    lo = np.full(len(texels), 1 << 6, dtype=np.uint64)
+    shift = 7
+    for channel in range(3):
+        lo |= code0[:, channel] << np.uint64(shift)
+        lo |= code1[:, channel] << np.uint64(shift + 7)
+        shift += 14
+    lo |= np.uint64(127) << np.uint64(shift)
+    lo |= np.uint64(127) << np.uint64(shift + 7)
+    lo |= p0.astype(np.uint64) << np.uint64(63)
+
+    indices = indices.astype(np.uint64)
+    hi = p1.astype(np.uint64) | (indices[:, 0] << np.uint64(1))
+    for texel in range(1, 16):
+        hi |= indices[:, texel] << np.uint64(4 + 4 * (texel - 1))
+
+    return np.stack([lo, hi], axis=1).astype("<u8")
+
+
+def encode_bc4_chunk(values: np.ndarray) -> np.ndarray:
+    """Eight-value BC4 between the block's extremes (or one value)."""
+    high, low = values.max(1), values.min(1)
+    r0, r1 = np.rint(high), np.rint(low)
+    palette = np.empty((len(values), 8))
+    palette[:, 0], palette[:, 1] = r0, r1
+    for code in range(2, 8):
+        palette[:, code] = np.floor(((8 - code) * r0 + (code - 1) * r1) / 7)
+    indices = np.abs(values[:, :, None] - palette[:, None, :]).argmin(2)
+    indices[r0 == r1] = 0
+
+    word = r0.astype(np.uint64) | (r1.astype(np.uint64) << np.uint64(8))
+    indices = indices.astype(np.uint64)
+    for texel in range(16):
+        word |= indices[:, texel] << np.uint64(16 + 3 * texel)
+    return word.astype("<u8")
+
+
+def encode_level(pixels: np.ndarray, kind: str) -> bytes:
+    blocks = to_blocks(encoded_bytes(pixels, kind))
+    pieces = []
+    for start in range(0, len(blocks), BLOCK_CHUNK):
+        chunk = blocks[start:start + BLOCK_CHUNK]
+        if kind == "normal":
+            pieces.append(np.stack([encode_bc4_chunk(chunk[..., 0]),
+                                    encode_bc4_chunk(chunk[..., 1])], axis=1))
+        else:
+            pieces.append(encode_bc7_chunk(chunk))
+    return np.concatenate(pieces).tobytes()
+
+
+def data_format_descriptor(kind: str) -> bytes:
+    """KTX2's basic descriptor block for 4x4 BC7 or BC5 blocks."""
+    if kind == "normal":
+        model, samples = KHR_DF_MODEL_BC5, [(0, 0), (64, 1)]
+    else:
+        model, samples = KHR_DF_MODEL_BC7, [(0, 0)]
+    transfer = KHR_DF_TRANSFER_SRGB if kind == "albedo" else KHR_DF_TRANSFER_LINEAR
+    bit_length = 128 // len(samples)
+    block = struct.pack("<IHHBBBB4B8B", 0, 2, 24 + 16 * len(samples), model, 1,
+                        transfer, 0, 3, 3, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0)
+    for offset, channel in samples:
+        block += struct.pack("<HBB4BII", offset, bit_length - 1, channel,
+                             0, 0, 0, 0, 0, 0xFFFFFFFF)
+    return struct.pack("<I", 4 + len(block)) + block
+
+
+def key_value_data() -> bytes:
+    entry = b"KTXwriter\0Vault.py\0"
+    data = struct.pack("<I", len(entry)) + entry
+    return data + b"\0" * (-len(data) % 4)
+
+
+def encode_ktx2(pixels: np.ndarray, kind: str) -> bytes:
+    """pixels with rows top first; kind albedo (linear colour, stored as sRGB
+    BC7), normal (unit vectors, BC5 x and y) or data (BC7 as it is). Every
+    level down to 1x1, each zlib-supercompressed."""
+    levels = mip_chain(pixels, kind)
+    raw = [encode_level(level, kind) for level in levels]
+    packed = [zlib.compress(level, 9) for level in raw]
+
+    if kind == "albedo":
+        vk_format = VK_FORMAT_BC7_SRGB
+    elif kind == "normal":
+        vk_format = VK_FORMAT_BC5_UNORM
+    else:
+        vk_format = VK_FORMAT_BC7_UNORM
+
+    height, width = pixels.shape[:2]
+    dfd = data_format_descriptor(kind)
+    kvd = key_value_data()
+    dfd_offset = 80 + 24 * len(levels)
+    kvd_offset = dfd_offset + len(dfd)
+    data_offset = kvd_offset + len(kvd)
+
+    # The smallest level comes first in the file.
+    offsets = [0] * len(levels)
+    cursor = data_offset
+    for level in reversed(range(len(levels))):
+        offsets[level] = cursor
+        cursor += len(packed[level])
+
+    header = KTX2_IDENTIFIER + struct.pack(
+        "<9I", vk_format, 1, width, height, 0, 0, 1, len(levels), KTX2_ZLIB)
+    header += struct.pack("<4I2Q", dfd_offset, len(dfd), kvd_offset, len(kvd), 0, 0)
+    for level in range(len(levels)):
+        header += struct.pack("<3Q", offsets[level], len(packed[level]),
+                              len(raw[level]))
+
+    return header + dfd + kvd + b"".join(reversed(packed))
 
 
 # --- Materials --------------------------------------------------------------
@@ -1762,15 +2038,87 @@ def add_image(document: dict, binary: bytearray, name: str, data: bytes,
     return len(textures) - 1
 
 
-def use_extension(document: dict, name: str) -> None:
+def use_extension(document: dict, name: str, required: bool = False) -> None:
     used = document.setdefault("extensionsUsed", [])
     if name not in used:
         used.append(name)
+    if required:
+        needed = document.setdefault("extensionsRequired", [])
+        if name not in needed:
+            needed.append(name)
+
+
+def compact_buffer(document: dict, binary: bytes, dropped: set) -> bytes:
+    """The binary without the dropped buffer views, the rest renumbered."""
+    kept = []
+    renumbered = {}
+    compacted = bytearray()
+
+    for index, view in enumerate(document["bufferViews"]):
+        if index in dropped:
+            continue
+        start = view.get("byteOffset", 0)
+        compacted.extend(b"\0" * (-len(compacted) % 4))
+        renumbered[index] = len(kept)
+        kept.append(dict(view, byteOffset=len(compacted)))
+        compacted.extend(binary[start:start + view["byteLength"]])
+
+    document["bufferViews"] = kept
+
+    for accessor in document.get("accessors", []):
+        if "bufferView" in accessor:
+            accessor["bufferView"] = renumbered[accessor["bufferView"]]
+        sparse = accessor.get("sparse")
+        if sparse:
+            for part in (sparse["indices"], sparse["values"]):
+                part["bufferView"] = renumbered[part["bufferView"]]
+
+    for image in document.get("images", []):
+        if "bufferView" in image:
+            image["bufferView"] = renumbered[image["bufferView"]]
+
+    return bytes(compacted)
+
+
+def replace_images_with_ktx2(document: dict, binary: bytearray) -> bytes:
+    """Each texture set's JPEG becomes a KTX2 image encoded from the baked
+    values, which its textures reach through KHR_texture_basisu; the JPEGs
+    are dropped, so the extension is required."""
+    images = document.get("images", [])
+    views = document["bufferViews"]
+    dropped = set()
+    replaced = set()
+
+    for index, image in enumerate(images):
+        source = KTX2_SOURCES.get(image.get("name"))
+        if source is None:
+            continue
+        data = encode_ktx2(*source)
+        dropped.add(image["bufferView"])
+        binary.extend(b"\0" * (-len(binary) % 4))
+        views.append({"buffer": 0, "byteOffset": len(binary),
+                      "byteLength": len(data)})
+        binary.extend(data)
+        images[index] = {"name": image["name"], "mimeType": "image/ktx2",
+                         "bufferView": len(views) - 1}
+        replaced.add(index)
+
+    missing = set(KTX2_SOURCES) - {images[index]["name"] for index in replaced}
+    if missing:
+        raise RuntimeError(f"no exported image for {sorted(missing)}")
+
+    for texture in document.get("textures", []):
+        if texture.get("source") in replaced:
+            texture.setdefault("extensions", {})[BASISU_EXTENSION] = {
+                "source": texture.pop("source")}
+
+    use_extension(document, BASISU_EXTENSION, required=True)
+    return compact_buffer(document, bytes(binary), dropped)
 
 
 def add_vault_extensions(path: Path) -> None:
-    """What Blender's exporter cannot write: the height maps and the jade's
-    diffuse transmission."""
+    """What Blender's exporter cannot write: the height maps, the jade's
+    diffuse transmission and the KTX2 images."""
     document, binary = read_glb(path)
     binary = bytearray(binary)
     materials = {material["name"]: material
@@ -1801,8 +2149,9 @@ def add_vault_extensions(path: Path) -> None:
             extension
         use_extension(document, DIFFUSE_TRANSMISSION_EXTENSION)
 
+    binary = replace_images_with_ktx2(document, binary)
     document["buffers"][0]["byteLength"] = len(binary)
-    write_glb(path, document, bytes(binary))
+    write_glb(path, document, binary)
 
 
 class VaultExportHooks:
@@ -1829,7 +2178,8 @@ def exporting_in_this_run() -> bool:
 def check_hooks_ran() -> None:
     if exporting_in_this_run() and not VaultExportHooks.ran:
         print("Vault.py: the glTF exporter never ran its hook, so the .glb has "
-              "no height maps or diffuse transmission", file=sys.stderr)
+              "no height maps, diffuse transmission or KTX2 images",
+              file=sys.stderr)
         sys.stderr.flush()
         os._exit(1)
 

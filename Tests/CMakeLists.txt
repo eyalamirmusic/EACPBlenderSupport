@@ -210,6 +210,16 @@ if (TARGET eacp-models-render)
     if (TARGET eacp-models-render-shaders)
         target_sources(EACPModelsRenderTests PRIVATE PrecompiledShaderTests.cpp)
     endif ()
+
+    # The Vault demo's exhibits close up, from its own camera poses and look.
+    if (TARGET Vault)
+        target_sources(EACPModelsRenderTests PRIVATE
+                VaultGoldenTests.cpp
+                "${PROJECT_SOURCE_DIR}/Apps/Vault/VaultExhibits.cpp"
+                "${PROJECT_SOURCE_DIR}/Apps/Vault/VaultLook.cpp")
+        target_include_directories(EACPModelsRenderTests PRIVATE
+                "${PROJECT_SOURCE_DIR}/Apps/Vault")
+    endif ()
 endif ()
 
 # The building blocks on their own: CPU tests of culling, instance lists,
@@ -329,9 +339,14 @@ if (TARGET ClockworkWorkshop)
     endif ()
 endif ()
 
-# The vault Assets/src/Vault.py generates: its committed export is current.
-if (TARGET VaultAsset)
-    blender_add_export_freshness_tests(VaultAsset)
+# The vault Assets/src/Vault.py generates: its committed export is current,
+# and the Vault demo renders its loop headlessly.
+if (TARGET Vault)
+    blender_add_export_freshness_tests(Vault)
+
+    if (NOT EMSCRIPTEN)
+        add_test(NAME Vault.check COMMAND Vault --check)
+    endif ()
 endif ()
 
 # The web runs the suites under node on the host's file system, so the asset
@@ -373,18 +388,20 @@ if (EMSCRIPTEN)
             "set(CTEST_CUSTOM_TESTS_IGNORE ${web_suites})\n")
 
     foreach (app Viewer MaterialShowcase AnimatedCharacter LitScene BlocksScene
-            ClockworkWorkshop)
+            ClockworkWorkshop Vault)
         if (TARGET ${app})
             eacp_web_add_app_tests(${app} RUN_FOR 3)
         endif ()
     endforeach ()
 
-    # The workshop's first frame is the heaviest of the demos' on SwiftShader,
-    # where the smoke run waits for it: about twice the others', so it gets
-    # twice their 60 s.
-    if (TEST ClockworkWorkshopHeadless)
-        set_tests_properties(ClockworkWorkshopHeadless PROPERTIES TIMEOUT 120)
-    endif ()
+    # The workshop's and the vault's first frames are the heaviest of the
+    # demos' on SwiftShader, where the smoke run waits for them: about twice
+    # the others', so they get twice their 60 s.
+    foreach (heavy ClockworkWorkshopHeadless VaultHeadless)
+        if (TEST ${heavy})
+            set_tests_properties(${heavy} PROPERTIES TIMEOUT 120)
+        endif ()
+    endforeach ()
 
     if (TARGET MaterialShowcase)
         eacp_web_add_app_tests(MaterialShowcase NAME MaterialShowcaseExtensions

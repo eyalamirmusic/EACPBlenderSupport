@@ -13,6 +13,20 @@
 // bundled and Khronos sample assets included. Header-only, for the shader tool.
 namespace EACPModels::Render
 {
+// A Vault texture set (albedo, ORM and normal maps) on a shadowed,
+// multiscatter variant with the layer `layer` turns on.
+inline PbrFeatures vaultTextured(PbrFeatures layer)
+{
+    layer.baseColourTexture = true;
+    layer.metallicRoughnessTexture = true;
+    layer.normalTexture = true;
+    layer.occlusionTexture = true;
+    layer.specularEnvironment = true;
+    layer.shadows = true;
+    layer.multiscatter = true;
+    return layer;
+}
+
 inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
 {
     return {
@@ -106,6 +120,36 @@ inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
         {.specularEnvironment = true, .diffuseTransmission = true},
         {.specularEnvironment = true, .clearcoat = true, .flakes = true},
         {.specularEnvironment = true, .multiscatter = true},
+
+        // The Vault demo: shadowed, multiscatter, its texture sets on the
+        // layered materials.
+        {.specularEnvironment = true, .shadows = true, .multiscatter = true},
+        {.specularEnvironment = true,
+         .shadows = true,
+         .clearcoat = true,
+         .multiscatter = true},
+        {.specularEnvironment = true,
+         .shadows = true,
+         .transmission = true,
+         .volume = true,
+         .multiscatter = true},
+        {.specularEnvironment = true,
+         .shadows = true,
+         .transmission = true,
+         .volume = true,
+         .dispersion = true,
+         .multiscatter = true},
+        {.specularEnvironment = true,
+         .shadows = true,
+         .transmission = true,
+         .iridescence = true,
+         .multiscatter = true},
+        vaultTextured({}),
+        vaultTextured({.clearcoat = true}),
+        vaultTextured({.sheen = true}),
+        vaultTextured({.anisotropy = true}),
+        vaultTextured({.iridescence = true}),
+        vaultTextured({.diffuseTransmission = true}),
     };
 }
 

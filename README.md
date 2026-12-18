@@ -557,6 +557,39 @@ frames headlessly and verifies them, with no window.
   fails on a load error, a black or blown-out frame, a still scene, a
   seam, or bloom that darkens any pixel, hazes the frame or its dark
   regions, or haloes the brightest pixels in fewer than half the frames.
+- **Vault**: the flagship, a 72 s cinematic loop through a collector's
+  vault at night, `Assets/Vault.glb`, which `Assets/src/Vault.py`
+  generates and the app embeds on every platform. Six exhibits each show
+  one of the layered materials: a car-paint sculpture (metallic flakes
+  under clearcoat), a velvet cushion (sheen) holding a cut diamond
+  (dispersion) in a glass vitrine, a brushed-steel watch (anisotropy), a
+  beetle beside a soap film (iridescence) and a jade lantern (diffuse
+  transmission). A rectangular ceiling panel (an LTC rect light, from the
+  node's `eacpRectLight` extras) lights the vitrine, spotlights with soft
+  shadows (each light's `shadowRadius`) the exhibits, and a neon sign
+  glows on the back wall. Every surface's textures (albedo, normal, ORM,
+  height) are baked by the generator and stored as block-compressed KTX2
+  (`KHR_texture_basisu`: BC7, BC5 for normals, full mip chains, sampled
+  anisotropically). It draws with everything the renderer has on:
+  temporal antialiasing, auto-exposure under an exposure compensation
+  that keeps it night, colour grading (cool shadows, warm highlights),
+  bloom, multiscatter specular and shadows. `VaultLook.h` picks a quality
+  tier per platform (full on desktops; reduced, with smaller shadow maps
+  and a shorter bloom chain, on the web, phones and software rasterizers),
+  and `enableRayTracedEffects` there is where the ray-traced reflections,
+  shadows and ambient occlusion, light shafts and depth of field join.
+  `Space` pause, `F` the fly-through or an orbit camera (a drag orbits, a
+  double click or double tap returns to the fly-through), `1`–`6` an
+  exhibit close up, `R` the whole vault, `S` shadows, `G` bloom, `A`
+  temporal antialiasing, `E` auto-exposure, `C` colour grading, `=`/`-`
+  exposure. Its `--check` renders six frames spread over the camera's
+  path, each settled over eight frames as the app draws them, and fails
+  on a load error, a missing light or layered material, an image that is
+  not block-compressed, a black, blown-out or unchanging frame, or any
+  program (the renderer's pipelines, the blocks' temporal, exposure and
+  bloom passes, and the trace kernels) that compiled from source where the
+  build precompiles its shader set. `EACPModelsRenderTests` holds a golden
+  image of each exhibit close up (`VaultGolden/*`).
 - **BlocksScene**: a scene built from `eacp-models-blocks` rather than
   opened from a file: instanced cubes and spheres on a ground, shadowed,
   hazed and under a gradient sky, with the camera turning round it.
@@ -570,7 +603,8 @@ The apps also build for the web (Emscripten and WebGPU), where files come in
 through the browser's chooser and drops on the canvas, and for iOS and
 Android. On those three each carries its default model inside the app (the
 Viewer `Assets/MultiMaterial.glb`, LitScene the room, AnimatedCharacter
-`Assets/TwoBoneRig.glb`, ClockworkWorkshop the workshop on every platform). On a touch screen one finger orbits, a double tap
+`Assets/TwoBoneRig.glb`, ClockworkWorkshop the workshop and Vault the vault
+on every platform). On a touch screen one finger orbits, a double tap
 frames the model, and two fingers pinch to zoom and drag to pan.
 
 On the web `cmake --build build-web --target web-pages` writes each demo as
