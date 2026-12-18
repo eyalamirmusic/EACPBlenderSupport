@@ -588,3 +588,129 @@ jobs:
       # misses its 30-second deadline for a first frame.
       - name: Test
         run: ctest --test-dir build --output-on-failure -j 6 --timeout 300
+
+  # The demos as one self-contained page each (CMake/WebPages.cmake), with an
+  # index.html linking them: a Release build of the apps alone, beside the
+  # Debug lane above, which builds and tests them. Every run keeps the pages
+  # as an artifact; a push to main (or a run started by hand on it) also
+  # publishes them to GitHub Pages, in the job after this one.
+  build-web-pages:
+    name: Web pages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    env:
+      CCACHE_DEPEND: '1'
+      CCACHE_COMPILERCHECK: string:emscripten-7.0.0
+      EMSCRIPTEN_VERSION: 7.0.0
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up the compiler cache
+        uses: hendrikmuhs/ccache-action@f09c25b45002a07be2955cbe52e8cee55643f89d # v1.2.24
+        with:
+          key: web-pages
+          max-size: 1G
+          evict-old-files: job
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Prune this lane's older compiler caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: ccache-web-pages-
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --key "$CACHE_PREFIX" \
+            --ref refs/heads/main --sort created_at --order desc --limit 100 \
+            --json id,key \
+            --jq '.[] | select(.key | test("^" + env.CACHE_PREFIX + "[0-9]{4}-")) | .id' \
+            | tail -n +2 | while read -r id; do
+              gh cache delete --repo "$GITHUB_REPOSITORY" "$id"
+            done
+
+      # The same emsdk release as the web lane. Its node is the one the
+      # toolchain names, which writes the pages; nothing here needs JSPI.
+      - name: Install Ninja and Emscripten
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+          git clone --depth 1 --branch "$EMSCRIPTEN_VERSION" https://github.com/emscripten-core/emsdk.git "$HOME/emsdk"
+          "$HOME/emsdk/emsdk" install "$EMSCRIPTEN_VERSION"
+          "$HOME/emsdk/emsdk" activate "$EMSCRIPTEN_VERSION"
+          echo "EMSDK=$HOME/emsdk" >> "$GITHUB_ENV"
+          "$HOME/emsdk/upstream/emscripten/em++" --version
+
+      - name: Cache the Emscripten ports
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: emscripten-ports-${{ env.EMSCRIPTEN_VERSION }}
+          path: |
+            ~/emsdk/upstream/emscripten/cache/ports
+            ~/emsdk/upstream/emscripten/cache/sysroot/lib/wasm32-emscripten/libemdawnwebgpu-*
+
+      - name: Restore the CPM sources and sample models
+        uses: ./.github/actions/dependency-cache
+
+      - name: Configure
+        run: >
+          cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release -DEACP_CI_BUILD=ON
+          -DCMAKE_TOOLCHAIN_FILE="$EMSDK/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake"
+          -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+          -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DBLENDER_SUPPORT_ENABLE_TESTS=OFF
+
+      - name: Build
+        run: cmake --build build --target web-pages
+
+      # Exactly one file per demo, and the index: a page that still needed a
+      # .js, .wasm or .data beside it would fail here rather than on the site.
+      - name: List the pages
+        run: |
+          ls -l build/WebPages
+          unexpected=$(find build/WebPages -type f ! -name '*.html')
+          if [ -n "$unexpected" ]; then
+            echo "::error::Files other than pages in build/WebPages: $unexpected"
+            exit 1
+          fi
+
+      - name: Upload the pages
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-pages
+          path: build/WebPages
+          if-no-files-found: error
+
+      - name: Upload the pages for GitHub Pages
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: build/WebPages
+
+  # Publishes what the job above uploaded. Pull requests never get here.
+  # Deployments queue rather than cancel one another, so the site always ends
+  # at the newest push. The repository's Pages source must be "GitHub
+  # Actions" (Settings, Pages).
+  deploy-web-pages:
+    name: Deploy the web pages
+    needs: build-web-pages
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

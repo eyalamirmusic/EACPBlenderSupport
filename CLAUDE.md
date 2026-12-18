@@ -140,15 +140,18 @@ which fetch eacp themselves share one copy.
 - An app is `eacp_add_app(<App> <sources>... BUNDLE_ID ... DISPLAY_NAME ...)`,
   then `eacp_set_gui_subsystem` and `set_default_target_setting` (eacp's
   `CMake/TargetSetup.cmake`). Its `main()` returns
-  `Graphics::runWindowedApp<View>()` or `Apps::run<App>()`.
+  `Graphics::runWindowedApp<View>()` or `Apps::run<App>()`. A new demo joins
+  the `apps` list in `Apps/CMakeLists.txt`, which on the web also writes it
+  as one self-contained page (`blender_web_single_page`,
+  `CMake/WebPages.cmake`) that CI publishes to GitHub Pages.
 - Libraries call `set_default_target_setting` (warnings, LTO in Release) and
   `add_ide_sources`.
 - Apps stay thin: what a demo works out that another app could use goes in
   the libraries. For mobile, `BlenderSupport::Render::TouchNavigable<View>`
   (`Input/TouchNavigation.h`) turns fingers into the mouse gestures the
   views already answer, and `BlenderSupport::bundledAssetFile`
-  (`Files/BundledAssets.h`) reads back a model an app carries on iOS and
-  Android, where an app has no path to a file; `bundledAssetBytes` and
+  (`Files/BundledAssets.h`) reads back a model an app carries on iOS,
+  Android and the web, where an app has no path to a file; `bundledAssetBytes` and
   `importBundledGltf` read it in place, writing no file. `blender_bundle_assets`
   (`CMake/BundleAssets.cmake`, defined once the library is added, so
   downstream projects have it too) embeds it through eacp's ResEmbed.

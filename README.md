@@ -533,10 +533,21 @@ frames headlessly and verifies them, with no window.
 
 The apps also build for the web (Emscripten and WebGPU), where files come in
 through the browser's chooser and drops on the canvas, and for iOS and
-Android, where each carries its default model inside the app (the Viewer
-`Assets/MultiMaterial.glb`, LitScene the room, AnimatedCharacter
+Android. On those three each carries its default model inside the app (the
+Viewer `Assets/MultiMaterial.glb`, LitScene the room, AnimatedCharacter
 `Assets/TwoBoneRig.glb`, ClockworkWorkshop the workshop on every platform). On a touch screen one finger orbits, a double tap
 frames the model, and two fingers pinch to zoom and drag to pan.
+
+On the web `cmake --build build-web --target web-pages` writes each demo as
+one self-contained page, `<build>/WebPages/<App>.html`, with its wasm, its
+script and its models inside, beside an `index.html` linking them; it opens
+from any static host or straight from the file. Build it Release: a Debug
+page is around 100 MB, a Release one a few. Each push to `main` publishes them to the repository's
+GitHub Pages (the `Web pages` job in `.github/workflows/build.yml`).
+`blender_web_single_page(<target>)` (`CMake/WebPages.cmake`, called for
+every demo in `Apps/CMakeLists.txt`) makes each one: it puts the `.js` eacp
+writes, linked `-sSINGLE_FILE=1` (`EACP_WEB_SINGLE_FILE`, on by default),
+inside the page eacp writes beside it.
 
 Both come from the libraries, for apps of your own:
 `BlenderSupport::Render::TouchNavigable<View>` (`Input/TouchNavigation.h`)
@@ -558,7 +569,7 @@ bundle it as a `.glb`, or open it through `bundledAssetFile`. Adding the
 library defines the CMake function that bundles such files:
 
 ```cmake
-# Only on iOS and Android, unless ALL_PLATFORMS is given.
+# Only on iOS, Android and the web, unless ALL_PLATFORMS is given.
 blender_bundle_assets(MyApp DIRECTORY "${PROJECT_SOURCE_DIR}/Assets"
         FILES Scene.glb)
 ```
