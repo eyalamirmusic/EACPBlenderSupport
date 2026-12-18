@@ -1,4 +1,4 @@
-#include <BlenderSupport/BlenderSupport.h>
+#include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Utils/Base64.h>
@@ -14,7 +14,7 @@
 #include <string_view>
 
 using namespace nano;
-using namespace BlenderSupport;
+using namespace EACPModels;
 namespace Base64 = eacp::Base64;
 namespace Files = eacp::Files;
 
@@ -293,7 +293,7 @@ auto tUnsupportedCompression = test("Extensions/byDemandReportedCleanly") = []
     }
 };
 
-#ifdef BLENDER_SAMPLE_DIRECTORY
+#ifdef EACP_MODELS_SAMPLE_DIRECTORY
 namespace
 {
 std::optional<Model> loadModel(const FilePath& path)
@@ -310,7 +310,7 @@ std::optional<Model> loadModel(const FilePath& path)
 
 std::optional<Model> loadSampleModel(std::string_view relativePath)
 {
-    return loadModel(FilePath {BLENDER_SAMPLE_DIRECTORY} / relativePath);
+    return loadModel(FilePath {EACP_MODELS_SAMPLE_DIRECTORY} / relativePath);
 }
 
 struct WorldVertex
@@ -530,7 +530,7 @@ bool samplersNear(const AnimationSampler& a,
 
 FilePath meshoptCubes(std::string_view fileName)
 {
-    return FilePath {BLENDER_SAMPLE_DIRECTORY} / "MeshoptCubeTest" / fileName;
+    return FilePath {EACP_MODELS_SAMPLE_DIRECTORY} / "MeshoptCubeTest" / fileName;
 }
 } // namespace
 

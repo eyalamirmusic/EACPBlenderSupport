@@ -2,11 +2,11 @@
 
 namespace GoldenImages
 {
-const BlenderSupport::Render::GoldenStore& goldenStore()
+const EACPModels::Render::GoldenStore& goldenStore()
 {
-    static const auto store = BlenderSupport::Render::GoldenStore {
-        .goldens = eacp::FilePath {BLENDER_GOLDEN_DIRECTORY},
-        .output = eacp::FilePath {BLENDER_GOLDEN_OUTPUT_DIRECTORY}};
+    static const auto store = EACPModels::Render::GoldenStore {
+        .goldens = eacp::FilePath {EACP_MODELS_GOLDEN_DIRECTORY},
+        .output = eacp::FilePath {EACP_MODELS_GOLDEN_OUTPUT_DIRECTORY}};
     return store;
 }
 

@@ -1,7 +1,7 @@
 #pragma once
 
-#include <BlenderSupport/BlenderSupport.h>
-#include <BlenderSupportRender/BlenderSupportRender.h>
+#include <EACPModels/EACPModels.h>
+#include <EACPModelsRender/EACPModelsRender.h>
 
 #include <eacp/GPU/GPU.h>
 #include <eacp/Graphics/Graphics.h>
@@ -12,8 +12,8 @@
 namespace ClockworkWorkshopDemo
 {
 using namespace eacp;
-using namespace BlenderSupport;
-using namespace BlenderSupport::Render;
+using namespace EACPModels;
+using namespace EACPModels::Render;
 
 // The workshop the app carries inside itself: Assets/Workshop.glb, which
 // blender_export_assets generates from Assets/src/Workshop.py and embeds.

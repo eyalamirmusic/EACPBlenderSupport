@@ -1,4 +1,4 @@
-#include <BlenderSupport/BlenderSupport.h>
+#include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Utils/Base64.h>
@@ -8,7 +8,7 @@
 #include <string_view>
 
 using namespace nano;
-using namespace BlenderSupport;
+using namespace EACPModels;
 namespace Base64 = eacp::Base64;
 
 namespace
@@ -243,7 +243,7 @@ auto tShowLevels = test("LevelOfDetail/showsLevelsForDetailShare") = []
 auto tBlenderLevels = test("LevelOfDetail/blenderAuthoredAndGeneratedLevels") = []
 {
     auto result =
-        importGltf(FilePath(BLENDER_OWN_ASSET_DIRECTORY) / "LevelsOfDetail.glb");
+        importGltf(FilePath(EACP_MODELS_OWN_ASSET_DIRECTORY) / "LevelsOfDetail.glb");
     check(result.model.has_value());
 
     const auto& model = *result.model;

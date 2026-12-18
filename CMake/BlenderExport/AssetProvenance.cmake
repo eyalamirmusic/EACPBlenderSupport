@@ -2,7 +2,7 @@
 # shared by the export step (ExportAsset.cmake) and the freshness check
 # (CheckAssetFreshness.cmake), which both run with cmake -P. The C++ side,
 # readAssetProvenance and computeAssetSourceSha256, is
-# Lib/BlenderSupport/Files/AssetProvenance.cpp: keep the two in step.
+# Lib/EACPModels/Files/AssetProvenance.cpp: keep the two in step.
 
 set(blender_provenance_format_version 1)
 

@@ -24,7 +24,7 @@
 # written back over the committed one, ready to commit.
 #
 # EMBED embeds the .glb files in <target> on every platform, read back with
-# BlenderSupport::bundledAssetBytes(<name>.glb) or bundledAssetFile.
+# EACPModels::bundledAssetBytes(<name>.glb) or bundledAssetFile.
 # OUTPUT_VARIABLE receives the paths of the .glb files the build uses. Each
 # committed .glb (one with an OUTPUT_DIR) is recorded on <target> for
 # blender_add_export_freshness_tests. FRESHNESS_TEST, kept for existing
@@ -39,11 +39,11 @@
 # enable_testing(), under its own tests option), so a library that exports
 # its assets in its own CMakeLists adds no tests to the projects using it.
 #
-# Blender is found as BlenderSupport::findBlender finds it: the
-# BLENDER_EXECUTABLE cache variable, else the BLENDER_SUPPORT_BLENDER
+# Blender is found as EACPModels::findBlender finds it: the
+# BLENDER_EXECUTABLE cache variable, else the EACP_MODELS_BLENDER
 # environment variable (either may name a Blender.app), else `blender` on
 # PATH, else the installers' locations. A path named but missing is not
-# found: the build uses the committed files rather than another Blender. -DBLENDER_SUPPORT_EXPORT_ASSETS=OFF uses the
+# found: the build uses the committed files rather than another Blender. -DEACP_MODELS_EXPORT_ASSETS=OFF uses the
 # committed files even where Blender is found.
 #
 # blender_add_asset_freshness_test(NAME <test> ASSET <glb> SOURCE <file>
@@ -56,7 +56,7 @@
 # since; it is off by default so that updating this library does not fail a
 # project's tests before its assets are exported again.
 
-option(BLENDER_SUPPORT_EXPORT_ASSETS
+option(EACP_MODELS_EXPORT_ASSETS
         "Export Blender sources at build time where Blender is found" ON)
 
 function(_blender_executable_inside out_var path)
@@ -108,23 +108,23 @@ endfunction()
 function(blender_find_executable out_var)
     set(${out_var} "" PARENT_SCOPE)
 
-    if (NOT BLENDER_SUPPORT_EXPORT_ASSETS)
+    if (NOT EACP_MODELS_EXPORT_ASSETS)
         return()
     endif ()
 
-    # The same order as BlenderSupport::findBlender: a path that is named but
+    # The same order as EACPModels::findBlender: a path that is named but
     # missing is not found, and never falls through to another Blender.
     set(named "")
 
     if (BLENDER_EXECUTABLE)
         set(named "${BLENDER_EXECUTABLE}")
         set(named_by "BLENDER_EXECUTABLE")
-    elseif (NOT "$ENV{BLENDER_SUPPORT_BLENDER}" STREQUAL "")
-        set(named "$ENV{BLENDER_SUPPORT_BLENDER}")
-        set(named_by "the BLENDER_SUPPORT_BLENDER environment variable")
+    elseif (NOT "$ENV{EACP_MODELS_BLENDER}" STREQUAL "")
+        set(named "$ENV{EACP_MODELS_BLENDER}")
+        set(named_by "the EACP_MODELS_BLENDER environment variable")
     else ()
         _blender_standard_locations(locations)
-        find_program(BLENDER_SUPPORT_FOUND_BLENDER
+        find_program(EACP_MODELS_FOUND_BLENDER
                 NAMES blender Blender org.blender.Blender
                 PATHS ${locations}
                 NO_PACKAGE_ROOT_PATH
@@ -133,8 +133,8 @@ function(blender_find_executable out_var)
                 NO_CMAKE_SYSTEM_PATH
                 NO_CMAKE_FIND_ROOT_PATH
                 DOC "The Blender found on PATH or where the installers put it")
-        mark_as_advanced(BLENDER_SUPPORT_FOUND_BLENDER)
-        set(blender "${BLENDER_SUPPORT_FOUND_BLENDER}")
+        mark_as_advanced(EACP_MODELS_FOUND_BLENDER)
+        set(blender "${EACP_MODELS_FOUND_BLENDER}")
     endif ()
 
     if (named)
@@ -415,7 +415,7 @@ function(blender_export_assets target)
         res_embed_add(${target}
                 FILES ${glb_files}
                 NAMESPACE BlenderExportedAssets${call}
-                CATEGORY BlenderBundledAssets)
+                CATEGORY EACPModelsBundledAssets)
     endif ()
 
     if (ARG_OUTPUT_VARIABLE)

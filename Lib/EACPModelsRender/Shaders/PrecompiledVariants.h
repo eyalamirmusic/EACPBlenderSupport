@@ -1,0 +1,127 @@
+#pragma once
+
+#include "ShaderFeatures.h"
+#include "TonemapShader.h"
+
+#include <eacp/Core/Utils/Containers.h>
+
+// The override sets precompiled beside each shader's defaults (ShaderSet.cpp).
+// Metal and Vulkan specialise one blob at load and need none of these; D3D12
+// compiles a set that is not listed from source on first use, and logs "no
+// shader set lists its override values" with its EACP_OVERRIDE_<id> defines.
+// These are the sets the apps' --check runs and the test suites draw with, the
+// bundled and Khronos sample assets included. Header-only, for the shader tool.
+namespace EACPModels::Render
+{
+inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
+{
+    return {
+        {.specularEnvironment = true},
+        {.baseColourTexture = true, .specularEnvironment = true},
+        {.metallicRoughnessTexture = true, .specularEnvironment = true},
+        {.normalTexture = true, .specularEnvironment = true},
+        {.emissiveTexture = true, .specularEnvironment = true},
+        {.baseColourTexture = true,
+         .metallicRoughnessTexture = true,
+         .specularEnvironment = true},
+        {.baseColourTexture = true,
+         .metallicRoughnessTexture = true,
+         .normalTexture = true,
+         .specularEnvironment = true},
+        {.baseColourTexture = true,
+         .metallicRoughnessTexture = true,
+         .normalTexture = true,
+         .occlusionTexture = true,
+         .specularEnvironment = true},
+
+        {.specularEnvironment = true, .shadows = true},
+        {.specularEnvironment = true, .instances = true},
+        {.specularEnvironment = true, .shadows = true, .instances = true},
+        {.specularEnvironment = true, .skinning = true},
+        {.baseColourTexture = true, .specularEnvironment = true, .skinning = true},
+        {.specularEnvironment = true, .morphTargets = true},
+        {.baseColourTexture = true,
+         .specularEnvironment = true,
+         .morphTargets = true},
+        {.baseColourTexture = true,
+         .occlusionTexture = true,
+         .specularEnvironment = true,
+         .morphTargets = true},
+
+        {.unlit = true, .specularEnvironment = true},
+        {.baseColourTexture = true, .unlit = true, .specularEnvironment = true},
+        {.unlit = true, .specularEnvironment = true, .skinning = true},
+        {.baseColourTexture = true,
+         .unlit = true,
+         .specularEnvironment = true,
+         .skinning = true},
+        {.unlit = true, .specularEnvironment = true, .morphTargets = true},
+        {.baseColourTexture = true,
+         .unlit = true,
+         .specularEnvironment = true,
+         .morphTargets = true},
+        {.baseColourTexture = true,
+         .occlusionTexture = true,
+         .unlit = true,
+         .specularEnvironment = true,
+         .morphTargets = true},
+        {.unlit = true, .specularEnvironment = true, .instances = true},
+
+        {.specularEnvironment = true, .specularExtension = true},
+        {.specularEnvironment = true, .clearcoat = true},
+        {.normalTexture = true, .specularEnvironment = true, .clearcoat = true},
+        {.specularEnvironment = true, .transmission = true},
+        {.baseColourTexture = true,
+         .specularEnvironment = true,
+         .transmission = true},
+        {.metallicRoughnessTexture = true,
+         .specularEnvironment = true,
+         .transmission = true},
+        {.baseColourTexture = true,
+         .metallicRoughnessTexture = true,
+         .specularEnvironment = true,
+         .transmission = true},
+        {.specularEnvironment = true, .shadows = true, .transmission = true},
+        {.specularEnvironment = true, .transmission = true, .volume = true},
+        {.specularEnvironment = true,
+         .instances = true,
+         .transmission = true,
+         .volume = true},
+        {.metallicRoughnessTexture = true,
+         .specularEnvironment = true,
+         .transmission = true,
+         .volume = true},
+        {.specularEnvironment = true,
+         .specularExtension = true,
+         .transmission = true,
+         .volume = true},
+    };
+}
+
+inline eacp::Vector<ShadowCasterFeatures> precompiledShadowCasterVariants()
+{
+    return {{.instances = true}};
+}
+
+// One tone curve per Tonemapper.
+inline eacp::Vector<GPU::OverrideValues> precompiledTonemapVariants()
+{
+    auto variants = eacp::Vector<GPU::OverrideValues> {};
+
+    for (auto tonemapper: listAllTonemappers())
+        variants.add(makeTonemapOverrides(tonemapper));
+
+    return variants;
+}
+
+template <typename Features>
+eacp::Vector<GPU::OverrideValues> overridesOf(const eacp::Vector<Features>& variants)
+{
+    auto overrides = eacp::Vector<GPU::OverrideValues> {};
+
+    for (const auto& features: variants)
+        overrides.add(features.overrides());
+
+    return overrides;
+}
+} // namespace EACPModels::Render

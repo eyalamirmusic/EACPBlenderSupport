@@ -1,5 +1,5 @@
-#include <BlenderSupport/BlenderSupport.h>
-#include <BlenderSupportRender/BlenderSupportRender.h>
+#include <EACPModels/EACPModels.h>
+#include <EACPModelsRender/EACPModelsRender.h>
 
 #include <eacp/Core/App/App.h>
 #include <eacp/Core/App/Args.h>
@@ -17,8 +17,8 @@
 namespace MaterialShowcaseDemo
 {
 using namespace eacp;
-using namespace BlenderSupport;
-using namespace BlenderSupport::Render;
+using namespace EACPModels;
+using namespace EACPModels::Render;
 
 namespace
 {

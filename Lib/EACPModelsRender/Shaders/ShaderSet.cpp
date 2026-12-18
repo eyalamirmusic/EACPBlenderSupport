@@ -1,0 +1,38 @@
+#include "../Environment/IblShaders.h"
+#include "../Environment/SkyShader.h"
+#include "../Transmission/SceneColourKernels.h"
+#include "OverlayShader.h"
+#include "PbrShader.h"
+#include "PrecompiledVariants.h"
+#include "ResolveExpandShader.h"
+#include "ShadowCasterShader.h"
+#include "TonemapShader.h"
+
+#include <eacp/GPU/Codegen/ShaderSets.h>
+
+// Every shader the renderer draws with, compiled at build time into
+// eacp-models-render-shaders, not the library. Each class is compiled at
+// its defaults; its feature flags are override constants, so one Metal or
+// SPIR-V blob serves every variant, specialised when its pipeline is built.
+// D3D12 has no specialisation, so the variants the renderer draws with are
+// listed (PrecompiledVariants.h) and each gets blobs of its own.
+EACP_SHADER_SET()
+{
+    using namespace EACPModels::Render;
+
+    visitWithOverrides<PbrShader>(overridesOf(precompiledPbrVariants()));
+    visit<PbrShader>(PbrShadingRate::PerSample);
+    visitWithOverrides<ShadowCasterShader>(
+        overridesOf(precompiledShadowCasterVariants()));
+    visitWithOverrides<TonemapShader>(precompiledTonemapVariants());
+    visitWithOverrides(TonemapShader(TonemapInput::SceneWithBloom).graph(),
+                       precompiledTonemapVariants());
+    visit<SkyShader>();
+    visit<EquirectToCubeShader,
+          CubeDownsampleShader,
+          PrefilterShader,
+          BrdfLutShader>();
+    visit<OverlayShader>();
+    visit<ResolveExpandShader>();
+    visit<SceneColourBaseKernel, SceneColourReduceKernel>();
+}

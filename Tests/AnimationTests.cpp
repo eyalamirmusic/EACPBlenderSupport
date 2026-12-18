@@ -1,4 +1,4 @@
-#include <BlenderSupport/BlenderSupport.h>
+#include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -9,7 +9,7 @@
 #include <string_view>
 
 using namespace nano;
-using namespace BlenderSupport;
+using namespace EACPModels;
 
 namespace
 {
@@ -526,12 +526,12 @@ auto tImportAnimation = test("GltfImporter/animationClips") = []
     check(nearVec3(pose.locals[0].scale, {1, 1, 1}));
 };
 
-#ifdef BLENDER_SAMPLE_DIRECTORY
+#ifdef EACP_MODELS_SAMPLE_DIRECTORY
 namespace
 {
 std::optional<Model> loadSample(const char* file)
 {
-    auto result = importGltf(FilePath(BLENDER_SAMPLE_DIRECTORY) / file);
+    auto result = importGltf(FilePath(EACP_MODELS_SAMPLE_DIRECTORY) / file);
     check(result.model.has_value(), result.error);
     return std::move(result.model);
 }

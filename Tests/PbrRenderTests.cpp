@@ -1,5 +1,5 @@
-#include <BlenderSupport/BlenderSupport.h>
-#include <BlenderSupportRender/BlenderSupportRender.h>
+#include <EACPModels/EACPModels.h>
+#include <EACPModelsRender/EACPModelsRender.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Utils/Files.h>
@@ -15,8 +15,8 @@
 #include <utility>
 
 using namespace nano;
-using namespace BlenderSupport;
-using namespace BlenderSupport::Render;
+using namespace EACPModels;
+using namespace EACPModels::Render;
 using eacp::GPU::Device;
 using eacp::GPU::Frame;
 using eacp::GPU::GPUView;
@@ -425,7 +425,7 @@ float largestDarkening(const Image& without, const Image& with)
 
 void saveBloomRender(const Image& image, std::string_view name)
 {
-    auto directory = eacp::FilePath {BLENDER_GOLDEN_OUTPUT_DIRECTORY} / "Bloom";
+    auto directory = eacp::FilePath {EACP_MODELS_GOLDEN_OUTPUT_DIRECTORY} / "Bloom";
     eacp::Files::createDirectories(directory);
     image.save(directory / (std::string(name) + ".png"));
 }

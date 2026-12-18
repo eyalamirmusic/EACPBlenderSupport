@@ -1,4 +1,4 @@
-#include <BlenderSupport/BlenderSupport.h>
+#include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Utils/Files.h>
@@ -7,14 +7,14 @@
 #include <string>
 
 using namespace nano;
-using namespace BlenderSupport;
+using namespace EACPModels;
 using eacp::TemporaryFile;
 
 namespace
 {
 FilePath ownAssetFile(std::string_view name)
 {
-    return FilePath {BLENDER_OWN_ASSET_DIRECTORY} / name;
+    return FilePath {EACP_MODELS_OWN_ASSET_DIRECTORY} / name;
 }
 } // namespace
 

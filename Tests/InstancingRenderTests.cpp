@@ -1,7 +1,7 @@
 #include "GoldenImages.h"
 
-#include <BlenderSupport/BlenderSupport.h>
-#include <BlenderSupportRender/BlenderSupportRender.h>
+#include <EACPModels/EACPModels.h>
+#include <EACPModelsRender/EACPModelsRender.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Utils/Format.h>
@@ -12,8 +12,8 @@
 #include <optional>
 
 using namespace nano;
-using namespace BlenderSupport;
-using namespace BlenderSupport::Render;
+using namespace EACPModels;
+using namespace EACPModels::Render;
 using eacp::GPU::Device;
 using eacp::GPU::Frame;
 using eacp::GPU::GPUView;
@@ -257,7 +257,7 @@ auto tInstancesFollowNode = test("Instancing/instancesFollowAnimatedNode") = []
     check(isBlack(pixelAt(image, view.camera, {0.f, 0.f, 0.f})), "moved off origin");
 };
 
-#ifdef BLENDER_SAMPLE_DIRECTORY
+#ifdef EACP_MODELS_SAMPLE_DIRECTORY
 auto tSimpleInstancingDraws =
     test("Instancing/simpleInstancingDrawsEveryInstance") = []
 {
@@ -265,7 +265,7 @@ auto tSimpleInstancingDraws =
         return;
 
     auto result =
-        importGltf(FilePath {BLENDER_SAMPLE_DIRECTORY} / "SimpleInstancing.glb");
+        importGltf(FilePath {EACP_MODELS_SAMPLE_DIRECTORY} / "SimpleInstancing.glb");
     check(result.model.has_value(), result.error);
     if (!result.model)
         return;

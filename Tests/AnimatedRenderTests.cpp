@@ -1,5 +1,5 @@
-#include <BlenderSupport/BlenderSupport.h>
-#include <BlenderSupportRender/BlenderSupportRender.h>
+#include <EACPModels/EACPModels.h>
+#include <EACPModelsRender/EACPModelsRender.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/GPU/GPU.h>
@@ -12,8 +12,8 @@
 #include <string_view>
 
 using namespace nano;
-using namespace BlenderSupport;
-using namespace BlenderSupport::Render;
+using namespace EACPModels;
+using namespace EACPModels::Render;
 using eacp::GPU::Device;
 using eacp::GPU::Frame;
 using eacp::GPU::GPUView;
@@ -212,13 +212,14 @@ void checkModelAnimates(const FilePath& path, int minimumChanged, int clipIndex 
           std::string {fileName} + " changed " + std::to_string(mostChanged));
 }
 
-#ifdef BLENDER_SAMPLE_DIRECTORY
+#ifdef EACP_MODELS_SAMPLE_DIRECTORY
 void checkSampleAnimates(std::string_view fileName,
                          int minimumChanged,
                          int clipIndex = 0)
 {
-    checkModelAnimates(
-        FilePath {BLENDER_SAMPLE_DIRECTORY} / fileName, minimumChanged, clipIndex);
+    checkModelAnimates(FilePath {EACP_MODELS_SAMPLE_DIRECTORY} / fileName,
+                       minimumChanged,
+                       clipIndex);
 }
 #endif
 
@@ -273,7 +274,7 @@ auto tSkeletonOverlayDrawsBones =
     check(lit > 60 && lit < 2000, std::to_string(lit));
 };
 
-#ifdef BLENDER_SAMPLE_DIRECTORY
+#ifdef EACP_MODELS_SAMPLE_DIRECTORY
 auto tFoxAnimates = test("AnimatedRender/foxAnimatesInsideItsBounds") = []
 { checkSampleAnimates("Fox.glb", 200); };
 
@@ -294,10 +295,10 @@ auto tMorphStressAnimates = test("AnimatedRender/morphStressTestAnimates") = []
 { checkSampleAnimates("MorphStressTest.glb", 50, morphStressPulse); };
 #endif
 
-#ifdef BLENDER_OWN_ASSET_DIRECTORY
+#ifdef EACP_MODELS_OWN_ASSET_DIRECTORY
 auto tTwoBoneRigAnimates = test("AnimatedRender/twoBoneRigAnimates") = []
 {
-    checkModelAnimates(FilePath {BLENDER_OWN_ASSET_DIRECTORY} / "TwoBoneRig.glb",
+    checkModelAnimates(FilePath {EACP_MODELS_OWN_ASSET_DIRECTORY} / "TwoBoneRig.glb",
                        100);
 };
 #endif

@@ -1,4 +1,4 @@
-#include <BlenderSupport/BlenderSupport.h>
+#include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -6,7 +6,7 @@
 #include <string_view>
 
 using namespace nano;
-using namespace BlenderSupport;
+using namespace EACPModels;
 
 namespace
 {
@@ -214,7 +214,7 @@ auto tProcessedSmoothSphere =
           "welding takes it back to the vertices it started with");
 };
 
-#ifdef BLENDER_OWN_ASSET_DIRECTORY
+#ifdef EACP_MODELS_OWN_ASSET_DIRECTORY
 namespace
 {
 const Primitive* findPrimitive(const Model& model, std::string_view meshName)
@@ -227,7 +227,7 @@ const Primitive* findPrimitive(const Model& model, std::string_view meshName)
 
 FilePath shadingSampler(std::string_view name)
 {
-    return FilePath(BLENDER_OWN_ASSET_DIRECTORY) / name;
+    return FilePath(EACP_MODELS_OWN_ASSET_DIRECTORY) / name;
 }
 } // namespace
 

@@ -1,5 +1,5 @@
-#include <BlenderSupport/BlenderSupport.h>
-#include <BlenderSupportRender/BlenderSupportRender.h>
+#include <EACPModels/EACPModels.h>
+#include <EACPModelsRender/EACPModelsRender.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Maths/Maths.h>
@@ -15,8 +15,8 @@
 #include <utility>
 
 using namespace nano;
-using namespace BlenderSupport;
-using namespace BlenderSupport::Render;
+using namespace EACPModels;
+using namespace EACPModels::Render;
 using eacp::GPU::Device;
 using eacp::GPU::Frame;
 using eacp::GPU::GPUView;
@@ -116,11 +116,11 @@ float centreLuminance(const Image& image)
     return srgbToLinear(pixel.r) + srgbToLinear(pixel.g) + srgbToLinear(pixel.b);
 }
 
-BlenderSupport::Vertex vertexAt(const Vec3& position,
-                                const Array<std::uint16_t, 4>& joints,
-                                const Vec4& weights)
+EACPModels::Vertex vertexAt(const Vec3& position,
+                            const Array<std::uint16_t, 4>& joints,
+                            const Vec4& weights)
 {
-    auto vertex = BlenderSupport::Vertex {};
+    auto vertex = EACPModels::Vertex {};
     vertex.position = position;
     vertex.normal = {0.f, 0.f, 1.f};
     vertex.tangent = {1.f, 0.f, 0.f, 1.f};
@@ -129,14 +129,14 @@ BlenderSupport::Vertex vertexAt(const Vec3& position,
     return vertex;
 }
 
-BlenderSupport::Vertex rigidVertex(const Vec3& position, std::uint16_t joint)
+EACPModels::Vertex rigidVertex(const Vec3& position, std::uint16_t joint)
 {
     return vertexAt(position, {joint, 0, 0, 0}, {1.f, 0.f, 0.f, 0.f});
 }
 
-BlenderSupport::Material whiteMaterial()
+EACPModels::Material whiteMaterial()
 {
-    auto material = BlenderSupport::Material {};
+    auto material = EACPModels::Material {};
     material.metallicFactor = 0.f;
     material.roughnessFactor = 1.f;
     material.doubleSided = true;
@@ -144,7 +144,7 @@ BlenderSupport::Material whiteMaterial()
 }
 
 void addMeshAndNode(Model& model,
-                    BlenderSupport::Primitive primitive,
+                    EACPModels::Primitive primitive,
                     const Vec3& nodeOffset,
                     int skinIndex)
 {
@@ -153,21 +153,21 @@ void addMeshAndNode(Model& model,
     for (const auto& vertex: primitive.vertices)
         primitive.bounds.include(vertex.position);
 
-    auto mesh = BlenderSupport::Mesh {};
+    auto mesh = EACPModels::Mesh {};
     mesh.bounds = primitive.bounds;
     mesh.primitives.add(std::move(primitive));
     model.bounds.include(mesh.bounds);
     model.meshes.add(std::move(mesh));
     model.materials.add(whiteMaterial());
 
-    auto node = BlenderSupport::Node {};
+    auto node = EACPModels::Node {};
     node.meshIndex = 0;
     node.skinIndex = skinIndex;
     node.local.translation = nodeOffset;
     model.nodes.add(std::move(node));
 
     if (model.scenes.empty())
-        model.scenes.add(BlenderSupport::Scene {});
+        model.scenes.add(EACPModels::Scene {});
 
     model.scenes[0].roots.add(model.nodes.size() - 1);
     model.defaultScene = 0;
@@ -177,12 +177,12 @@ void addMeshAndNode(Model& model,
 // the given offsets from it, with inverse binds that undo its rest world.
 int addJointChain(Model& model, const Vector<Vec3>& offsets)
 {
-    auto skin = BlenderSupport::Skin {};
+    auto skin = EACPModels::Skin {};
     auto world = Vec3 {};
 
     for (int i = 0; i < offsets.size(); ++i)
     {
-        auto node = BlenderSupport::Node {};
+        auto node = EACPModels::Node {};
         node.local.translation = offsets[i];
         world = world + offsets[i];
 
@@ -196,7 +196,7 @@ int addJointChain(Model& model, const Vector<Vec3>& offsets)
         else
         {
             if (model.scenes.empty())
-                model.scenes.add(BlenderSupport::Scene {});
+                model.scenes.add(EACPModels::Scene {});
 
             model.scenes[0].roots.add(nodeIndex);
         }
@@ -212,9 +212,9 @@ int addJointChain(Model& model, const Vector<Vec3>& offsets)
 
 // A 0.2-wide bar from y = -0.5 to 0.5 in two segments: the bottom row follows
 // joint 0, the middle and top rows joint 1, which pivots at the origin.
-BlenderSupport::Primitive makeBar()
+EACPModels::Primitive makeBar()
 {
-    auto bar = BlenderSupport::Primitive {};
+    auto bar = EACPModels::Primitive {};
 
     for (auto row: {-0.5f, 0.f, 0.5f})
     {
@@ -250,11 +250,11 @@ Model makeUnskinnedBar()
     return model;
 }
 
-BlenderSupport::Primitive makeSquare(float half,
-                                     const Array<std::uint16_t, 4>& joints,
-                                     const Vec4& weights)
+EACPModels::Primitive makeSquare(float half,
+                                 const Array<std::uint16_t, 4>& joints,
+                                 const Vec4& weights)
 {
-    auto square = BlenderSupport::Primitive {};
+    auto square = EACPModels::Primitive {};
     square.vertices.add(vertexAt({-half, -half, 0.f}, joints, weights));
     square.vertices.add(vertexAt({half, -half, 0.f}, joints, weights));
     square.vertices.add(vertexAt({half, half, 0.f}, joints, weights));
@@ -265,12 +265,12 @@ BlenderSupport::Primitive makeSquare(float half,
 
 void addDirectionalLight(Model& model, float intensity)
 {
-    auto light = BlenderSupport::Light {};
+    auto light = EACPModels::Light {};
     light.type = LightType::Directional;
     light.intensity = intensity;
     model.lights.add(light);
 
-    auto node = BlenderSupport::Node {};
+    auto node = EACPModels::Node {};
     node.lightIndex = model.lights.size() - 1;
     model.nodes.add(std::move(node));
     model.scenes[0].roots.add(model.nodes.size() - 1);
@@ -319,10 +319,10 @@ bool isLit(const Color& pixel)
     return !isNearColor(pixel, {0.f, 0.f, 0.f, 1.f}, 0.03f);
 }
 
-#ifdef BLENDER_SAMPLE_DIRECTORY
+#ifdef EACP_MODELS_SAMPLE_DIRECTORY
 std::optional<Model> loadSample(std::string_view fileName)
 {
-    auto path = FilePath {BLENDER_SAMPLE_DIRECTORY} / fileName;
+    auto path = FilePath {EACP_MODELS_SAMPLE_DIRECTORY} / fileName;
     auto result = importGltf(path);
     check(result.model.has_value(), result.error);
     return result.model;
@@ -527,7 +527,7 @@ auto tMorphUsesLargestWeights = test("Skinning/MorphUsesLargestWeights") = []
     check(coveredAt(image, camera, {0.5f, 0.f, 0.f}));
 };
 
-#ifdef BLENDER_SAMPLE_DIRECTORY
+#ifdef EACP_MODELS_SAMPLE_DIRECTORY
 auto tRiggedSimpleRestPose = test("Skinning/RiggedSimpleRestPose") = []
 { checkSampleRendersInRestPose("RiggedSimple.glb"); };
 

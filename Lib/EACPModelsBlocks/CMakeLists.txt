@@ -1,0 +1,54 @@
+add_library(eacp-models-blocks STATIC)
+
+target_sources(eacp-models-blocks PRIVATE
+        Bloom/Bloom.cpp
+        Bloom/BloomChain.cpp
+        Bloom/BloomComposite.cpp
+        Bloom/BloomPrograms.cpp
+        Culling/Frustum.cpp
+        Instances/InstanceLists.cpp
+        Instances/InstanceStreams.cpp
+        Mesh/GpuMesh.cpp
+        Mesh/MeshVertices.cpp
+        Quality/QualityGovernor.cpp
+        Shading/Shading.cpp
+        Shadows/CascadedShadowMap.cpp
+        Shadows/CascadedShadowReceiver.cpp
+        Shadows/LocalShadowReceivers.cpp
+        Shadows/PointShadowMap.cpp
+        Shadows/ShadowFitting.cpp
+        Shadows/ShadowMap.cpp
+        Shadows/ShadowReceiver.cpp
+        Shadows/ShadowTargets.cpp
+        Shadows/SpotShadowMaps.cpp
+        Sky/GradientSkyProgram.cpp)
+
+target_include_directories(eacp-models-blocks PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
+
+# The blocks stand apart from eacp-models-render: a game links these and
+# its own shaders without the PBR renderer.
+target_link_libraries(eacp-models-blocks PUBLIC eacp-models eacp-gpu)
+
+set_default_target_setting(eacp-models-blocks)
+add_ide_sources(eacp-models-blocks)
+eacp_enable_unity_build(eacp-models-blocks)
+
+# The shader tool cannot link this library, whose embedded blobs are its
+# output, so it builds the shader-authoring sources (EDSL only, nothing that
+# needs more than eacp-gpu and eacp-models) itself.
+eacp_add_precompiled_shaders(eacp-models-blocks
+        SOURCES
+            Shaders/BlocksShaderSet.cpp
+            Bloom/BloomComposite.cpp
+            Bloom/BloomPrograms.cpp
+            Shading/Shading.cpp
+            Shadows/CascadedShadowReceiver.cpp
+            Shadows/LocalShadowReceivers.cpp
+            Shadows/ShadowReceiver.cpp
+            Sky/GradientSkyProgram.cpp
+        LINK eacp-models)
+
+if (TARGET eacp-models-blocks-shaders)
+    target_include_directories(eacp-models-blocks-shaders PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/..")
+endif ()

@@ -1,7 +1,7 @@
 #include "BlocksSceneView.h"
 
-#include <BlenderSupport/BlenderSupport.h>
-#include <BlenderSupportBlocks/Program/BlockVariants.h>
+#include <EACPModels/EACPModels.h>
+#include <EACPModelsBlocks/Program/BlockVariants.h>
 
 #include <cmath>
 
@@ -60,28 +60,28 @@ Blocks::GpuMesh makeGroundMesh()
     return Blocks::uploadMesh(geometry);
 }
 
-BlenderSupport::Model makeModelOf(const BlenderSupport::Primitive& primitive)
+EACPModels::Model makeModelOf(const EACPModels::Primitive& primitive)
 {
-    auto mesh = BlenderSupport::Mesh {};
+    auto mesh = EACPModels::Mesh {};
     mesh.bounds = primitive.bounds;
     mesh.primitives.add(primitive);
 
-    auto model = BlenderSupport::Model {};
+    auto model = EACPModels::Model {};
     model.meshes.add(mesh);
     model.bounds.include(mesh.bounds);
 
-    auto node = BlenderSupport::Node {};
+    auto node = EACPModels::Node {};
     node.meshIndex = 0;
     model.nodes.add(node);
     return model;
 }
 
-Blocks::GpuMesh uploadWholeModel(const BlenderSupport::Model& model)
+Blocks::GpuMesh uploadWholeModel(const EACPModels::Model& model)
 {
-    auto options = BlenderSupport::MeshExtractionOptions {};
-    options.grouping = BlenderSupport::MeshGrouping::OneForEverything;
+    auto options = EACPModels::MeshExtractionOptions {};
+    options.grouping = EACPModels::MeshGrouping::OneForEverything;
 
-    auto extracted = BlenderSupport::extractMeshes(model, options);
+    auto extracted = EACPModels::extractMeshes(model, options);
 
     if (extracted.empty())
         return {};
@@ -110,7 +110,7 @@ const Vector<Vec4>& propColours()
 }
 
 // What SceneShaderSet.cpp lists for each surface program, and what
-// blender-support-blocks' own set lists for the sky.
+// eacp-models-blocks' own set lists for the sky.
 Vector<GPU::OverrideValues> listEverySurfaceVariant()
 {
     return Blocks::makeBlockVariants(Blocks::listAllShadowFilters(),
@@ -167,9 +167,9 @@ BlocksSceneView::BlocksSceneView(const SceneSettings& settingsToUse)
     skyGradient.horizonColour = haze.colour;
 
     meshes.add(makeGroundMesh());
-    meshes.add(uploadWholeModel(BlenderSupport::makeColouredCube()));
-    meshes.add(uploadWholeModel(makeModelOf(BlenderSupport::makeUvSphere(
-        {.radius = 0.5f, .segments = 32, .rings = 16}))));
+    meshes.add(uploadWholeModel(EACPModels::makeColouredCube()));
+    meshes.add(uploadWholeModel(makeModelOf(
+        EACPModels::makeUvSphere({.radius = 0.5f, .segments = 32, .rings = 16}))));
     spheres = Blocks::boundingSpheresOf(meshes);
 
     instances.setNumMeshes(meshes.size());
@@ -208,9 +208,9 @@ Mat4 BlocksSceneView::getViewProjection(float aspect) const
     return projection * view;
 }
 
-BlenderSupport::SceneCamera BlocksSceneView::getCamera() const
+EACPModels::SceneCamera BlocksSceneView::getCamera() const
 {
-    auto camera = BlenderSupport::SceneCamera {};
+    auto camera = EACPModels::SceneCamera {};
     camera.view = Mat4::lookAt(getEye(), cameraTarget, {0.f, 1.f, 0.f});
     camera.eye = getEye();
     camera.verticalFov = fieldOfView;

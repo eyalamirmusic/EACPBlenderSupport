@@ -77,7 +77,7 @@ float distanceBetween(const Color& a, const Color& b)
 
 void saveForInspection(const Image& image, std::string_view name)
 {
-    auto directory = eacp::FilePath {BLENDER_GOLDEN_OUTPUT_DIRECTORY} / "Blocks";
+    auto directory = eacp::FilePath {EACP_MODELS_GOLDEN_OUTPUT_DIRECTORY} / "Blocks";
     eacp::Files::createDirectories(directory);
     image.save(directory / eacp::Strings::format("{}.png", name));
 }
@@ -254,7 +254,7 @@ auto tHaze = test("BlocksRender/hazeTakesOverWithDistance") = []
           "far ground fades toward the haze");
 };
 
-#if defined(BLENDER_BLOCKS_PRECOMPILED)
+#if defined(EACP_MODELS_BLOCKS_PRECOMPILED)
 auto tPrecompiled = test("BlocksRender/theBlocksOwnProgramsArePrecompiled") = []
 {
     if (!Device::shared().isValid())
@@ -511,9 +511,9 @@ namespace BloomRenderTests
 {
 namespace
 {
-using BlenderSupport::makeOwned;
-using BlenderSupport::OwningPointer;
-using BlenderSupport::Vec2;
+using EACPModels::makeOwned;
+using EACPModels::OwningPointer;
+using EACPModels::Vec2;
 
 constexpr auto bloomWidth = 320;
 constexpr auto bloomHeight = 200;

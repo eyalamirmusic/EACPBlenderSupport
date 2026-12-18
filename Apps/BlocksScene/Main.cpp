@@ -37,7 +37,7 @@ using BlocksSceneDemo::ProgramPrecompilation;
 // source and nothing is required.
 constexpr bool doesBuildPrecompileBlocksShaders()
 {
-#if defined(BLENDER_BLOCKS_PRECOMPILED)
+#if defined(EACP_MODELS_BLOCKS_PRECOMPILED)
     return true;
 #else
     return false;
@@ -185,7 +185,7 @@ int main(int argc, char** argv)
 
     auto cli = eacp::Args::Parser {
         "BlocksScene",
-        "A scene assembled from blender-support-blocks: instanced meshes, a "
+        "A scene assembled from eacp-models-blocks: instanced meshes, a "
         "shadow map or cascaded shadows, stylised lighting, haze and a gradient "
         "sky."};
     cli.flag("--check", checkOnly, "render one frame headlessly and verify it");

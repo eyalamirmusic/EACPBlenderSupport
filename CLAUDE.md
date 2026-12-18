@@ -12,19 +12,21 @@ with Claude" line in the message.
 
 ## Project Overview
 
-EACPBlenderSupport loads 3D models exported from Blender (glTF 2.0, `.gltf`
-and `.glb`) and renders them with [eacp](https://github.com/eyalamirmusic/eacp),
-plus demo apps that show them. It is a downstream eacp project: eacp is a
+EACPModels loads 3D models (glTF 2.0, `.gltf` and `.glb`, for example
+exported from Blender) and renders them with
+[eacp](https://github.com/eyalamirmusic/eacp), plus demo apps that show them. It is a downstream eacp project: eacp is a
 dependency fetched through CPM, never vendored or edited here.
 
-- `Lib/BlenderSupport` — the `blender-support` static library, namespace
-  `BlenderSupport`, included as `<BlenderSupport/BlenderSupport.h>`.
-- `Lib/BlenderSupportBlocks` — the `blender-support-blocks` static library,
-  namespace `BlenderSupport::Blocks`: pieces a game builds its own renderer
+- `Lib/EACPModels` — the `eacp-models` static library, namespace
+  `EACPModels`, included as `<EACPModels/EACPModels.h>`.
+- `Lib/EACPModelsBlocks` — the `eacp-models-blocks` static library,
+  namespace `EACPModels::Blocks`: pieces a game builds its own renderer
   from (`Program`, `Mesh`, `Culling`, `Instances`, `Shadows`, `Shading`,
   `Sky`, `Quality`, `Bloom`). `Apps/BlocksScene` assembles them as a game would.
+- `Lib/EACPModelsRender` — the `eacp-models-render` PBR renderer, namespace
+  `EACPModels::Render`, included as `<EACPModelsRender/EACPModelsRender.h>`.
 - `Apps/Viewer` — the `Viewer` demo: a `GPU::GPUView` in a window.
-- `Tests` — the `BlenderSupportTests` NanoTest suite (the framework eacp's own
+- `Tests` — the `EACPModelsTests` NanoTest suite (the framework eacp's own
   tests use).
 - `CMake/` — `CPM.cmake` (fetches CPM 0.40.2, eacp's version),
   `Findeacp.cmake` (eacp's `develop` branch), `FindNanoTest.cmake`.
@@ -46,7 +48,7 @@ cmake --build build --target Viewer
 
 # Tests
 ctest --test-dir build --output-on-failure
-./build/Tests/BlenderSupportTests
+./build/Tests/EACPModelsTests
 
 # The demo
 open build/Apps/Viewer/Viewer.app          # macOS
@@ -85,12 +87,12 @@ which fetch eacp themselves share one copy.
 - The library links `eacp-core`; the demos link `eacp-gpu`. `Apps` is added
   only where eacp reports `EACP_HAS_GPU` (eacp publishes its capability
   variables to the cache once it is added), so gate on those variables, never
-  on a platform test of our own. `blender-support-render` is built only
-  when `BLENDER_SUPPORT_BUILD_RENDER` is on (the default), so anything that
-  links it (the four PBR demos, `BlenderSupportRenderTests`, the web
-  golden page) is gated on `if (TARGET blender-support-render)`.
-- `blender-support-blocks` links only `blender-support` and `eacp-gpu`, never
-  `blender-support-render`, and is built only `if (EACP_HAS_GPU)`. Its
+  on a platform test of our own. `eacp-models-render` is built only
+  when `EACP_MODELS_BUILD_RENDER` is on (the default), so anything that
+  links it (the four PBR demos, `EACPModelsRenderTests`, the web
+  golden page) is gated on `if (TARGET eacp-models-render)`.
+- `eacp-models-blocks` links only `eacp-models` and `eacp-gpu`, never
+  `eacp-models-render`, and is built only `if (EACP_HAS_GPU)`. Its
   shaders are precompiled (`eacp_add_precompiled_shaders`), so new
   shader-authoring sources join that call's `SOURCES` too. Every block draws
   into a pass the caller opened. A program's only variants are the
@@ -101,7 +103,7 @@ which fetch eacp themselves share one copy.
   `InstanceTransform` at slot 1 and the game's own struct at slot 2.
   `CascadedShadowMap` keeps its cascades as layers of one depth 2D array
   (the layout every backend samples with a comparison), splits them with
-  `BlenderSupport`'s `cascadeSplits` and `cascadeSliceSphere`, and its
+  `EACPModels`'s `cascadeSplits` and `cascadeSliceSphere`, and its
   receiver reads the same `blocksShadowFilter` override, so it adds no
   variants; a game lists a cascaded program with the same
   `makeBlockVariants`. Every map (`ShadowMap`, `CascadedShadowMap`,
@@ -111,16 +113,16 @@ which fetch eacp themselves share one copy.
   what they read as expressions and their filter as a `ShadowFilterChoice`
   (the override, or one fixed), so the uniform receivers and the PBR
   renderer share them. Receiver sources join the shader tool's `SOURCES`.
-  `BlenderSupportBlocksTests` (`Tests/BlocksTests.cpp`, CPU;
+  `EACPModelsBlocksTests` (`Tests/BlocksTests.cpp`, CPU;
   `Tests/BlocksRenderTests.cpp`, GPU, skipped without a device) writes PNGs
   to `<build>/Tests/GoldenOutput/Blocks/`, and `BlocksScene --check` renders
   headlessly, failing unless the blocks' programs and its own loaded
   precompiled (every listed variant) where the build has that target's
-  `<target>-shaders` tool (`BLENDER_BLOCKS_PRECOMPILED`,
+  `<target>-shaders` tool (`EACP_MODELS_BLOCKS_PRECOMPILED`,
   `BLOCKS_SCENE_PRECOMPILED`).
-- `blender-support-render` links `blender-support-blocks` and builds on it
+- `eacp-models-render` links `eacp-models-blocks` and builds on it
   (the blocks are added first, and are built whether or not
-  `BLENDER_SUPPORT_BUILD_RENDER` is on): its instance buffers hold
+  `EACP_MODELS_BUILD_RENDER` is on): its instance buffers hold
   `Blocks::InstanceTransform` at `Blocks::instanceTransformSlot` (`PbrShader`
   and `ShadowCasterShader` derive from `Blocks::ComposedProgram` and pull it
   behind their `hasInstances` override), and `TonemapShader` maps through
@@ -142,17 +144,17 @@ which fetch eacp themselves share one copy.
   `CMake/TargetSetup.cmake`). Its `main()` returns
   `Graphics::runWindowedApp<View>()` or `Apps::run<App>()`. A new demo joins
   the `apps` list in `Apps/CMakeLists.txt`, which on the web also writes it
-  as one self-contained page (`blender_web_single_page`,
+  as one self-contained page (`eacp_models_web_single_page`,
   `CMake/WebPages.cmake`) that CI publishes to GitHub Pages.
 - Libraries call `set_default_target_setting` (warnings, LTO in Release) and
   `add_ide_sources`.
 - Apps stay thin: what a demo works out that another app could use goes in
-  the libraries. For mobile, `BlenderSupport::Render::TouchNavigable<View>`
+  the libraries. For mobile, `EACPModels::Render::TouchNavigable<View>`
   (`Input/TouchNavigation.h`) turns fingers into the mouse gestures the
-  views already answer, and `BlenderSupport::bundledAssetFile`
+  views already answer, and `EACPModels::bundledAssetFile`
   (`Files/BundledAssets.h`) reads back a model an app carries on iOS,
   Android and the web, where an app has no path to a file; `bundledAssetBytes` and
-  `importBundledGltf` read it in place, writing no file. `blender_bundle_assets`
+  `importBundledGltf` read it in place, writing no file. `eacp_models_bundle_assets`
   (`CMake/BundleAssets.cmake`, defined once the library is added, so
   downstream projects have it too) embeds it through eacp's ResEmbed.
   `blender_export_assets` (`CMake/BlenderExport.cmake`, its build and test
@@ -175,7 +177,7 @@ Use `auto` for local variables, including default construction (`auto value = Ty
 Signed loop counters may use `int`. Keep explicit types for data members and function
 signatures.
 
-Import common eacp types and functions into `BlenderSupport` in `Common.h`.
+Import common eacp types and functions into `EACPModels` in `Common.h`.
 Prefer eacp and EA types wherever available, including `Vector`, `Array`, `Span`
 and `OwningPointer` with `makeOwned`. Use `FilePath` and `Files` for all path and
 filesystem operations.

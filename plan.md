@@ -1,4 +1,4 @@
-# EACPBlenderSupport: work plan
+# EACPModels: work plan
 
 Goal: load models made in Blender into eacp apps, render them well (PBR, skinning,
 animation, lights, environment lighting) on every eacp GPU backend (Metal, D3D12,
@@ -67,7 +67,7 @@ is no GPU mip generation and threads exist only in `THREADS` apps.
 
 - **CPU side is GPU-free and unit-testable everywhere.** Parsing, the scene model,
   animation sampling and skinning palettes link `eacp-core` only, as
-  `blender-support` does, so tests run on Linux/web lanes without a device.
+  `eacp-models` does, so tests run on Linux/web lanes without a device.
 - **The GPU side is a separate target** that turns a `Model` into GPU resources and draws it.
 - Follow eacp style: C++20, Allman, 85 columns, RAII, `Vector`/`Array` from
   ea_data_structures, `std::function` members with no-op defaults, `Strings::format`,
@@ -75,12 +75,12 @@ is no GPU mip generation and threads exist only in `THREADS` apps.
 - One responsibility per file. Names over comments.
 
 ```
-Lib/BlenderSupport/          blender-support          (eacp-core; + cgltf, stb_image, mikktspace PRIVATE)
+Lib/EACPModels/              eacp-models              (eacp-core; + cgltf, stb_image, mikktspace PRIVATE)
   Model/      Model.h, Mesh.h, Material.h, Node.h, Skin.h, Animation.h, Light.h, Camera.h
   Import/     GltfImporter.{h,cpp}, ObjImporter (later), ImageDecode.{h,cpp}, Tangents.cpp
   Maths/      Bounds.h
   Animation/  Sampler.cpp (step/linear/cubic), Pose.cpp, SkinPalette.cpp, Morph.cpp
-Lib/BlenderSupportRender/    blender-support-render   (eacp-gpu)
+Lib/EACPModelsRender/        eacp-models-render       (eacp-gpu)
   GpuModel.{h,cpp}           buffers/textures/samplers per Model
   Shaders/                   PbrShader.h, SkyShader.h, ToneMapShader.h, ShadowShader.h, IblKernels.h
   Renderer.{h,cpp}           frame graph: shadow → opaque → sky → transparent → tonemap
@@ -93,11 +93,11 @@ Tools/blender/  export_gltf.py, eacp_live_link addon, batch re-export script
 ```
 
 The CPU library exposes glTF import, model types, bounds and format detection through
-`BlenderSupport.h`. The initial RGBA8 decoder lives in `Import/ImageDecode.h`.
+`EACPModels.h`. The initial RGBA8 decoder lives in `Import/ImageDecode.h`.
 The Viewer still draws a triangle. Phase 2 adds the separate
-`blender-support-render` target in `Lib/BlenderSupportRender/` (namespace
-`BlenderSupport::Render`). New test files go into `BlenderSupportTests`, plus a separate
-`BlenderSupportRenderTests` for device tests.
+`eacp-models-render` target in `Lib/EACPModelsRender/` (namespace
+`EACPModels::Render`). New test files go into `EACPModelsTests`, plus a separate
+`EACPModelsRenderTests` for device tests.
 
 ---
 
@@ -143,7 +143,7 @@ worth it. Note the decision in the repo's CLAUDE.md as the one exception to "JSO
 
 ### Image decoding
 
-Own `ImageDecode` in `blender-support` over **stb_image**, compiled in one TU with
+Own `ImageDecode` in `eacp-models` over **stb_image**, compiled in one TU with
 `STB_IMAGE_STATIC` + `STB_IMAGE_IMPLEMENTATION`, because eacp already compiles
 non-static stb implementations into `eacp-graphics` on Linux and the web and a second
 non-static copy would clash at link time. eacp's `Graphics::Image` lives in
@@ -156,7 +156,7 @@ uploaded on the main thread. Decoding runs on `ThreadPool::shared()`.
 
 ---
 
-## 4. Scene/data model (CPU, `blender-support`)
+## 4. Scene/data model (CPU, `eacp-models`)
 
 Plain value types, no GPU handles, built to be compared in tests:
 
@@ -197,7 +197,7 @@ inverseBind`) per skin. All deterministic and unit-tested against hand-computed 
 
 ---
 
-## 5. Renderer (`blender-support-render`)
+## 5. Renderer (`eacp-models-render`)
 
 **Forward PBR, HDR, linear; no deferred shading, no OIT.** Per frame: (shadow pass) →
 opaque + masked (front to back) → sky → blended (back to front, `depthWrite = false`)
@@ -307,7 +307,7 @@ prints/compares measurements so the demos double as integration tests.
   per-model licences (mostly CC0 / CC-BY 4.0, a few with other terms). **Don't vendor
   the repo.** Fetch a pinned list of individual models at configure time
   (`file(DOWNLOAD … EXPECTED_HASH)` or CPM `DOWNLOAD_ONLY` of a pinned commit with sparse
-  selection), behind an option `BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS` (default ON for
+  selection), behind an option `EACP_MODELS_FETCH_SAMPLE_ASSETS` (default ON for
   tests). Keep `Assets/ATTRIBUTION.md` generated from each model's `LICENSE.md`.
   Allow-list only CC0/CC-BY models. Candidates: Box, BoxTextured, Duck, Avocado,
   DamagedHelmet, FlightHelmet, MetalRoughSpheres, NormalTangentMirrorTest,
@@ -359,7 +359,7 @@ Never build or test on this MacBook. Remote machines, per the global instruction
 eacp's own web registration: both suites link `eacp_web_link_options(... NODE_FILESYSTEM)`
 (node's real file system, so the asset paths resolve) and are listed per group by
 `eacp_web_discover_tests`, the whole-suite entries ignored through `CTestCustom.cmake`.
-`BlenderSupportTests` runs in full under node; `BlenderSupportRenderTests` stands
+`EACPModelsTests` runs in full under node; `EACPModelsRenderTests` stands
 down there (node has no WebGPU device). `ViewerHeadless`, `MaterialShowcaseHeadless`
 and `AnimatedCharacterHeadless` (`eacp_web_add_app_tests(<app> RUN_FOR 3)`) run each
 app for 3 s in headless Chrome with WebGPU and pass when it presented frames that
@@ -384,7 +384,7 @@ headless Chrome, all 13 enabled. Other browsers: `node Tools/web/golden_browsers
 build-web/Tests/GoldenPage.js --browser Firefox --out <dir>` serves the page, runs
 every scene in one tab (an iframe each), saves the frames and prints a summary;
 `--no-open` prints the URL to open by hand. Safari needs an unlocked, visible
-screen (below). `BLENDER_SUPPORT_DRAWN_ENVIRONMENT_MIPS=1` makes the desktop
+screen (below). `EACP_MODELS_DRAWN_ENVIRONMENT_MIPS=1` makes the desktop
 golden scenes build the environment mips as the web does (the renderer's own
 box-filter passes instead of `generateMipmaps`).
 
@@ -396,10 +396,10 @@ box-filter passes instead of `generateMipmaps`).
 - GitHub Actions later, mirroring eacp's `build.yml` lanes (macOS, Windows MSVC, Linux
   clang with lavapipe + headless Weston, web). Cache CPM sources.
 - **When an eacp change is needed:** stage a workspace with the `workspace` skill
-  (sibling checkouts `eacp/` + `EACPBlenderSupport/` under one folder, master
+  (sibling checkouts `eacp/` + `EACPModels/` under one folder, master
   CMakeLists with `CPM_eacp_SOURCE` pointing at the sibling), configure **from the
   workspace root only**, commit inside each checkout, and land the eacp PR first.
-- Tests: `ctest` runs `BlenderSupportTests` (NanoTest, grouped by prefix).
+- Tests: `ctest` runs `EACPModelsTests` (NanoTest, grouped by prefix).
 - **Box checkouts (2026-12-16):** studio `~/Code/EACPBlenderSupport` and win
   `C:\Code\EACPBlenderSupport` were plain non-git copies; both are now git
   checkouts on `wip` (win's three differing old files backed up to
@@ -512,7 +512,7 @@ box-filter passes instead of `generateMipmaps`).
   rest mean ≤ 0.8, max ≤ 39). MaterialGridStudio (mean 0.94, max 66, 1.25%
   over), ClearCoatTest (mean 1.52, 0.43% over) and IORTestGrid (mean 4.6,
   4.0% over; the floor 7.5 steps darker) fail, and none of it is the browser:
-  Metal with `BLENDER_SUPPORT_DRAWN_ENVIRONMENT_MIPS=1` reproduces every web
+  Metal with `EACP_MODELS_DRAWN_ENVIRONMENT_MIPS=1` reproduces every web
   number, and the Chrome frames to within one step. The cause is the web's
   environment cube, whose levels are drawn from the equirect's CPU mip chain
   where the desktop box-filters them with `generateMipmaps`
@@ -533,7 +533,7 @@ box-filter passes instead of `generateMipmaps`).
   against `generateMipmaps` within 1%; the old path fails it at levels 1 to 5.
   Results: all 13 `WebGolden.*` enabled and the web ctest 77/77 on studio;
   headless Chrome and Firefox both match every Metal golden at mean 0.000,
-  max ≤ 1; desktop goldens with `BLENDER_SUPPORT_DRAWN_ENVIRONMENT_MIPS=1` are
+  max ≤ 1; desktop goldens with `EACP_MODELS_DRAWN_ENVIRONMENT_MIPS=1` are
   max 0 on Metal; the render suite is 109/109 on studio, linux and
   win-desktop with every golden unchanged.
 
@@ -612,7 +612,7 @@ box-filter passes instead of `generateMipmaps`).
     `.glb` renamed into place), the panel's operator exports too, and Python's
     `tempfile.gettempdir()` in Blender matches the Viewer's
     `defaultLiveLinkFolder()`. Nothing in the add-on needed changing.
-  - `.blend`: `findBlender` checks, in order, `--blender`, `BLENDER_SUPPORT_BLENDER`,
+  - `.blend`: `findBlender` checks, in order, `--blender`, `EACP_MODELS_BLENDER`,
     `blender` on PATH, then the standard installs (newest version first:
     `/Applications/Blender*.app`, `C:/Program Files/Blender Foundation/Blender*`,
     `/usr/bin`, snap, flatpak, `/opt/blender*`). `importBlend` and
@@ -642,7 +642,7 @@ box-filter passes instead of `generateMipmaps`).
   - Real Blender: `export_gltf.py` ran unchanged in Blender 5.3.1 (every pinned
     exporter option still exists under the same name and enum values). It now
     also writes `asset.extras.blenderVersion` into every `.glb` it exports, as
-    §12 asks. `rebuild_assets.py` also honours `BLENDER_SUPPORT_BLENDER`, runs
+    §12 asks. `rebuild_assets.py` also honours `EACP_MODELS_BLENDER`, runs
     the source builders (`make_two_bone_rig.py`) whose `.blend` is missing (all
     of them with `--regenerate`), and exports with `--factory-startup` and
     `--python-exit-code 1`, as `importBlend` does. Exports are deterministic:
@@ -767,10 +767,10 @@ web ctest 62/62 on studio.
 
 *Precompiled shader sets (2026-12-16, branch `phase8-shadersets`, merged into
 main):*
-`Lib/BlenderSupportRender/Shaders/ShaderSet.cpp` lists the 8 shader classes
+`Lib/EACPModelsRender/Shaders/ShaderSet.cpp` lists the 8 shader classes
 (PbrShader, ShadowCasterShader, TonemapShader, SkyShader, EquirectToCubeShader,
 PrefilterShader, BrdfLutShader, OverlayShader) once each in `EACP_SHADER_SET`,
-embedded with `eacp_add_precompiled_shaders(blender-support-render ...)`. One
+embedded with `eacp_add_precompiled_shaders(eacp-models-render ...)`. One
 blob per class covers every override variant on Metal (function constants) and
 Vulkan (spec constants). The web is not precompiled (eacp skips it when
 cross-compiling). Cost: the tool runs in < 2 s; Viewer grows 562 KB on linux
@@ -1013,8 +1013,8 @@ and merged into main (§11 Phase 5 and 8).
    - **win**: `C:/Program Files/Blender Foundation/Blender 5.3/blender.exe`, from
      the official x64 MSI (SHA256 matched the published `blender-5.3.1.sha256`,
      Authenticode signed by Blender Foundation). `findBlender` looks there
-     itself. The scripts look only at `BLENDER_SUPPORT_BLENDER`, PATH and
-     `/Applications`, so the machine-level `BLENDER_SUPPORT_BLENDER` points at
+     itself. The scripts look only at `EACP_MODELS_BLENDER`, PATH and
+     `/Applications`, so the machine-level `EACP_MODELS_BLENDER` points at
      it. Both `ssh win` and `ssh win-desktop` see it.
    - **linux**: none yet. blender.org has no Linux arm64 build and Flathub has
      no aarch64 `org.blender.Blender`. Fedora's `blender` 5.3.0-3.fc45 is the
@@ -1034,12 +1034,12 @@ and merged into main (§11 Phase 5 and 8).
 5. **Render goldens:** per-backend goldens committed to the repo, or tolerance-only
    structural checks plus manual comparison?
    *Decided (Phase 3):* both. Structural checks stay, and `Golden/*` tests in
-   `BlenderSupportRenderTests` render fixed scenes (the MaterialShowcase sphere grid
+   `EACPModelsRenderTests` render fixed scenes (the MaterialShowcase sphere grid
    with and without the studio environment, CheckerCube, MultiMaterial) at 160 to
    256 px with no MSAA, read back, and compare RGB against
    `Tests/Goldens/<metal|d3d12|vulkan>/<name>.png` (mean error ≤ 1, max ≤ 128,
    ≤ 0.5% of pixels over 24 steps). A failure writes actual, expected and diff
-   PNGs to `<build>/Tests/GoldenOutput/<backend>/`. `BLENDER_SUPPORT_UPDATE_GOLDENS=1`
+   PNGs to `<build>/Tests/GoldenOutput/<backend>/`. `EACP_MODELS_UPDATE_GOLDENS=1`
    rewrites the goldens instead; regenerate them on studio, linux and win-desktop
    and review the PNGs whenever the shading changes on purpose.
 6. **Scope of PBR extensions:** which KHR_materials_* matter for your Blender content
@@ -1053,7 +1053,7 @@ and merged into main (§11 Phase 5 and 8).
    LSEngine), i.e. a stable public API and maybe its own repo later, or is it demo-grade
    for now?
    *Decided (2026-12-16):* reusable by other eacp apps, kept in this repo. The public
-   headers of `blender-support` and `blender-support-render` are an API that other
+   headers of `eacp-models` and `eacp-models-render` are an API that other
    eacp projects fetch through CPM. Split into its own repo only if that becomes
    painful.
 8. **CI:** GitHub Actions from the start, or remote boxes only until Phase 3?

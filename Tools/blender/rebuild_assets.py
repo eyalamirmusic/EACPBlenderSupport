@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 MACOS_BLENDER_PATH = Path("/Applications/Blender.app/Contents/MacOS/Blender")
-BLENDER_VARIABLE = "BLENDER_SUPPORT_BLENDER"
+BLENDER_VARIABLE = "EACP_MODELS_BLENDER"
 
 # Assets/src/<name>.blend is made by Tools/blender/<script>.
 SOURCE_BUILDERS = {

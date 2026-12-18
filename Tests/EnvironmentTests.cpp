@@ -1,8 +1,8 @@
-#include <BlenderSupport/Lighting/Directions.h>
-#include <BlenderSupport/Lighting/HdrImage.h>
-#include <BlenderSupport/Lighting/NeutralEnvironment.h>
-#include <BlenderSupport/Lighting/SpecularBrdf.h>
-#include <BlenderSupport/Lighting/SphericalHarmonics.h>
+#include <EACPModels/Lighting/Directions.h>
+#include <EACPModels/Lighting/HdrImage.h>
+#include <EACPModels/Lighting/NeutralEnvironment.h>
+#include <EACPModels/Lighting/SpecularBrdf.h>
+#include <EACPModels/Lighting/SphericalHarmonics.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -12,7 +12,7 @@
 #include <string_view>
 
 using namespace nano;
-using namespace BlenderSupport;
+using namespace EACPModels;
 
 namespace
 {

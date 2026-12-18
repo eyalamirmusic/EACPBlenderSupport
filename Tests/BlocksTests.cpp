@@ -1,5 +1,5 @@
-#include <BlenderSupport/BlenderSupport.h>
-#include <BlenderSupportBlocks/BlenderSupportBlocks.h>
+#include <EACPModels/EACPModels.h>
+#include <EACPModelsBlocks/EACPModelsBlocks.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Maths/Maths.h>
@@ -7,8 +7,8 @@
 #include <cmath>
 
 using namespace nano;
-using namespace BlenderSupport;
-using namespace BlenderSupport::Blocks;
+using namespace EACPModels;
+using namespace EACPModels::Blocks;
 using eacp::Maths::nearlyEqual;
 
 namespace BlocksTests

@@ -26,8 +26,8 @@ std::optional<FilePath> firstSceneFile(const Vector<std::string>& files)
 
 std::optional<FilePath> defaultSceneFile()
 {
-#ifdef BLENDER_OWN_ASSET_DIRECTORY
-    auto path = FilePath {BLENDER_OWN_ASSET_DIRECTORY} / "LitRoom.glb";
+#ifdef EACP_MODELS_OWN_ASSET_DIRECTORY
+    auto path = FilePath {EACP_MODELS_OWN_ASSET_DIRECTORY} / "LitRoom.glb";
 
     if (Files::isFile(path))
         return path;

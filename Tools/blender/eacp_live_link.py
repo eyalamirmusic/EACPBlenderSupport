@@ -8,7 +8,7 @@ reloads the model and keeps its camera.
 
 Install: Preferences > Add-ons > Install from Disk, pick this file, then set the
 add-on's "Export script" preference to Tools/blender/export_gltf.py in the
-EACPBlenderSupport checkout (or install export_gltf.py beside it). For one
+EACPModels checkout (or install export_gltf.py beside it). For one
 session without installing:
 
     blender scene.blend --python Tools/blender/eacp_live_link.py
@@ -28,7 +28,7 @@ from bpy.props import BoolProperty, IntProperty, PointerProperty, StringProperty
 
 bl_info = {
     "name": "eacp Live Link",
-    "author": "EACPBlenderSupport",
+    "author": "EACPModels",
     "version": (1, 0, 0),
     "blender": (3, 6, 0),
     "location": "3D Viewport > Sidebar > eacp",
@@ -41,7 +41,7 @@ _export_module = None
 
 
 def default_folder() -> Path:
-    # The Viewer's BlenderSupport::defaultLiveLinkFolder(): <temp>/eacp_live_link.
+    # The Viewer's EACPModels::defaultLiveLinkFolder(): <temp>/eacp_live_link.
     return Path(tempfile.gettempdir()) / "eacp_live_link"
 
 
@@ -183,7 +183,7 @@ class EACP_AddonPreferences(bpy.types.AddonPreferences):
 
     export_script: StringProperty(
         name="Export script",
-        description="Tools/blender/export_gltf.py in the EACPBlenderSupport checkout",
+        description="Tools/blender/export_gltf.py in the EACPModels checkout",
         subtype="FILE_PATH",
         default="",
     )

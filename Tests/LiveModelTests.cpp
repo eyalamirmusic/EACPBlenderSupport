@@ -1,4 +1,4 @@
-#include <BlenderSupport/BlenderSupport.h>
+#include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Threads/EventLoop.h>
@@ -8,18 +8,18 @@
 
 #include <string>
 
-#if defined(BLENDER_OWN_ASSET_DIRECTORY) && !defined(__EMSCRIPTEN__)
+#if defined(EACP_MODELS_OWN_ASSET_DIRECTORY) && !defined(__EMSCRIPTEN__)
 using namespace nano;
 using eacp::TemporaryFile;
 using eacp::Time::MS;
 namespace Files = eacp::Files;
-using namespace BlenderSupport;
+using namespace EACPModels;
 
 namespace
 {
 FilePath ownAsset(std::string_view name)
 {
-    return FilePath(BLENDER_OWN_ASSET_DIRECTORY) / name;
+    return FilePath(EACP_MODELS_OWN_ASSET_DIRECTORY) / name;
 }
 
 LiveModelOptions fastOptions()

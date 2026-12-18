@@ -1,7 +1,7 @@
 #pragma once
 
-#include <BlenderSupport/BlenderSupport.h>
-#include <BlenderSupportRender/BlenderSupportRender.h>
+#include <EACPModels/EACPModels.h>
+#include <EACPModelsRender/EACPModelsRender.h>
 
 #include <eacp/GPU/GPU.h>
 
@@ -16,8 +16,8 @@
 // draws the same scenes in a browser.
 namespace GoldenScenes
 {
-using namespace BlenderSupport;
-using namespace BlenderSupport::Render;
+using namespace EACPModels;
+using namespace EACPModels::Render;
 
 // An orbit camera framing the model's bounds, turned and then moved in or out.
 using FramedOrbit = OrbitFraming;
@@ -47,7 +47,7 @@ Vector<std::string> names();
 SceneResult makeScene(std::string_view name);
 
 // Draws a scene unmultisampled with the neutral environment. With
-// BLENDER_SUPPORT_DRAWN_ENVIRONMENT_MIPS=1 its cube's mips are drawn from the
+// EACP_MODELS_DRAWN_ENVIRONMENT_MIPS=1 its cube's mips are drawn from the
 // equirect, as on the web, rather than generated on the GPU.
 struct SceneView final : ModelImageView
 {

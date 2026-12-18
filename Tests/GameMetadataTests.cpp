@@ -1,4 +1,4 @@
-#include <BlenderSupport/BlenderSupport.h>
+#include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Utils/Base64.h>
@@ -11,7 +11,7 @@
 #include <string_view>
 
 using namespace nano;
-using namespace BlenderSupport;
+using namespace EACPModels;
 namespace Base64 = eacp::Base64;
 
 namespace
@@ -380,12 +380,12 @@ auto tCollisionLevels = test("GameMetadata/collisionDropsItsLevelsOfDetail") = [
           "the chain's mesh indices follow the meshes that moved");
 };
 
-#ifdef BLENDER_OWN_ASSET_DIRECTORY
+#ifdef EACP_MODELS_OWN_ASSET_DIRECTORY
 namespace
 {
 FilePath gameMarkersAsset(std::string_view name)
 {
-    return FilePath(BLENDER_OWN_ASSET_DIRECTORY) / name;
+    return FilePath(EACP_MODELS_OWN_ASSET_DIRECTORY) / name;
 }
 } // namespace
 

@@ -1,7 +1,7 @@
 #include "SceneSurfaceProgram.h"
 
-#include <BlenderSupportBlocks/Mesh/MeshVertices.h>
-#include <BlenderSupportBlocks/Shading/ToneCurve.h>
+#include <EACPModelsBlocks/Mesh/MeshVertices.h>
+#include <EACPModelsBlocks/Shading/ToneCurve.h>
 
 namespace BlocksSceneDemo
 {

@@ -4,14 +4,14 @@ include(WebPages)
 
 # iOS, Android and the web start an app with no path to a file and no source
 # tree beside it, so there a demo carries its default model inside itself
-# (blender_bundle_assets), read back with BlenderSupport::bundledAssetFile.
-set(BLENDER_SUPPORT_ASSET_DIRECTORY "${PROJECT_SOURCE_DIR}/Assets")
+# (eacp_models_bundle_assets), read back with EACPModels::bundledAssetFile.
+set(EACP_MODELS_ASSET_DIRECTORY "${PROJECT_SOURCE_DIR}/Assets")
 
 set(apps BlocksScene)
 
-# These draw through the PBR renderer, which BLENDER_SUPPORT_BUILD_RENDER can
+# These draw through the PBR renderer, which EACP_MODELS_BUILD_RENDER can
 # leave out.
-if (TARGET blender-support-render)
+if (TARGET eacp-models-render)
     list(APPEND apps AnimatedCharacter ClockworkWorkshop LitScene MaterialShowcase
             Viewer)
 endif ()
@@ -20,7 +20,7 @@ endif ()
 # an index.html beside them, to <build>/WebPages.
 foreach (app IN LISTS apps)
     add_subdirectory(${app})
-    blender_web_single_page(${app})
+    eacp_models_web_single_page(${app})
 endforeach ()
 
-blender_web_write_page_index("EACPBlenderSupport demos")
+eacp_models_web_write_page_index("EACPModels demos")

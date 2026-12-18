@@ -1,5 +1,5 @@
-#include <BlenderSupport/BlenderSupport.h>
-#include <BlenderSupportRender/BlenderSupportRender.h>
+#include <EACPModels/EACPModels.h>
+#include <EACPModelsRender/EACPModelsRender.h>
 
 #include <eacp/Core/App/App.h>
 #include <eacp/Core/App/Args.h>
@@ -19,8 +19,8 @@
 namespace ViewerDemo
 {
 using namespace eacp;
-using namespace BlenderSupport;
-using namespace BlenderSupport::Render;
+using namespace EACPModels;
+using namespace EACPModels::Render;
 
 namespace
 {
@@ -610,7 +610,7 @@ int main(int argc, char** argv)
     cli.option("--blender",
                blender,
                "the Blender executable for opening .blend files "
-               "(default: BLENDER_SUPPORT_BLENDER, PATH, standard installs)");
+               "(default: EACP_MODELS_BLENDER, PATH, standard installs)");
     cli.positional(
         paths,
         "files",
@@ -633,19 +633,19 @@ int main(int argc, char** argv)
     auto files = ViewerDemo::sortFiles(paths);
 
     if (files.empty())
-        files.model = BlenderSupport::bundledAssetFile("MultiMaterial.glb");
+        files.model = EACPModels::bundledAssetFile("MultiMaterial.glb");
 
     files.blender = blender;
     files.shadows = shadows;
 
     if (liveLink)
-        files.watch = BlenderSupport::defaultLiveLinkFolder();
+        files.watch = EACPModels::defaultLiveLinkFolder();
     else if (!watch.empty())
         files.watch = watch;
 
     if (checkLiveLinkReloads > 0)
         return ViewerDemo::runCheckLiveLink(
-            files.watch.value_or(BlenderSupport::defaultLiveLinkFolder()),
+            files.watch.value_or(EACPModels::defaultLiveLinkFolder()),
             checkLiveLinkReloads);
 
     if (checkOnly)

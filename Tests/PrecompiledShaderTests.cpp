@@ -1,20 +1,20 @@
-#include <BlenderSupportRender/BlenderSupportRender.h>
-#include <BlenderSupportRender/Environment/IblShaders.h>
-#include <BlenderSupportRender/Environment/SkyShader.h>
-#include <BlenderSupportRender/PbrBinding.h>
-#include <BlenderSupportRender/Shaders/OverlayShader.h>
-#include <BlenderSupportRender/Shaders/PbrShader.h>
-#include <BlenderSupportRender/Shaders/PrecompiledVariants.h>
-#include <BlenderSupportRender/Shaders/ResolveExpandShader.h>
-#include <BlenderSupportRender/Shaders/ShadowCasterShader.h>
-#include <BlenderSupportRender/Shaders/TonemapShader.h>
-#include <BlenderSupportRender/Transmission/SceneColourKernels.h>
+#include <EACPModelsRender/EACPModelsRender.h>
+#include <EACPModelsRender/Environment/IblShaders.h>
+#include <EACPModelsRender/Environment/SkyShader.h>
+#include <EACPModelsRender/PbrBinding.h>
+#include <EACPModelsRender/Shaders/OverlayShader.h>
+#include <EACPModelsRender/Shaders/PbrShader.h>
+#include <EACPModelsRender/Shaders/PrecompiledVariants.h>
+#include <EACPModelsRender/Shaders/ResolveExpandShader.h>
+#include <EACPModelsRender/Shaders/ShadowCasterShader.h>
+#include <EACPModelsRender/Shaders/TonemapShader.h>
+#include <EACPModelsRender/Transmission/SceneColourKernels.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/GPU/GPU.h>
 
 using namespace nano;
-using namespace BlenderSupport::Render;
+using namespace EACPModels::Render;
 using namespace eacp::GPU;
 
 namespace

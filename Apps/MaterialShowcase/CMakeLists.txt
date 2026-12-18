@@ -1,10 +1,10 @@
 eacp_add_app(MaterialShowcase
         Main.cpp
-        BUNDLE_ID com.eacpblendersupport.materialshowcase
+        BUNDLE_ID com.eacpmodels.materialshowcase
         DISPLAY_NAME "Material Showcase"
         DESCRIPTION "Spheres sweeping metallic, roughness and the KHR_materials_* extensions under image-based lighting.")
 
-target_link_libraries(MaterialShowcase PRIVATE blender-support-render)
+target_link_libraries(MaterialShowcase PRIVATE eacp-models-render)
 set_target_properties(MaterialShowcase PROPERTIES MACOSX_BUNDLE TRUE)
 
 eacp_set_gui_subsystem(MaterialShowcase)

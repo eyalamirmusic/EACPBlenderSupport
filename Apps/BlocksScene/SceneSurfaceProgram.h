@@ -1,9 +1,9 @@
 #pragma once
 
-#include <BlenderSupportBlocks/Instances/InstanceTransform.h>
-#include <BlenderSupportBlocks/Shading/SceneUniforms.h>
-#include <BlenderSupportBlocks/Shadows/CascadedShadowReceiver.h>
-#include <BlenderSupportBlocks/Shadows/ShadowReceiver.h>
+#include <EACPModelsBlocks/Instances/InstanceTransform.h>
+#include <EACPModelsBlocks/Shading/SceneUniforms.h>
+#include <EACPModelsBlocks/Shadows/CascadedShadowReceiver.h>
+#include <EACPModelsBlocks/Shadows/ShadowReceiver.h>
 
 // The one shader the demo writes itself, as a game would: its own instance
 // struct, the blocks' uniform groups as members, and define() calling the
@@ -12,7 +12,7 @@
 // programs that differ only in the shadow they read: one map, or cascades.
 namespace BlocksSceneDemo
 {
-namespace Blocks = BlenderSupport::Blocks;
+namespace Blocks = EACPModels::Blocks;
 namespace GPU = eacp::GPU;
 
 using eacp::Maths::Vec4;

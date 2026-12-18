@@ -1,9 +1,9 @@
-#include <BlenderSupport/Maths/Bounds.h>
+#include <EACPModels/Maths/Bounds.h>
 
 #include <NanoTest/NanoTest.h>
 
 using namespace nano;
-using namespace BlenderSupport;
+using namespace EACPModels;
 
 auto tEmptyBounds = test("Bounds/emptyAndSinglePoint") = []
 {

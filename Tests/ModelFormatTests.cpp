@@ -1,9 +1,9 @@
-#include <BlenderSupport/BlenderSupport.h>
+#include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
 
 using namespace nano;
-using namespace BlenderSupport;
+using namespace EACPModels;
 
 auto tGltf = test("ModelFormat/gltfExtensions") = []
 {

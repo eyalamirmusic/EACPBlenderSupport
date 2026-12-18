@@ -49,7 +49,7 @@ function(configure_project)
     string(REPLACE ";" "\\;" asset_options "${ASSET_OPTIONS}")
     run(configure "${CMAKE_COMMAND}" -S "${ROOT}/Tests/BuildExport/Project"
             -B "${build}" ${arguments}
-            "-DBLENDER_SUPPORT_ROOT=${ROOT}"
+            "-DEACP_MODELS_ROOT=${ROOT}"
             "-DSOURCE_DIRECTORY=${sources}"
             "-DCOMMITTED_DIRECTORY=${committed}"
             "-DASSET_SOURCES=${asset_sources}"
@@ -121,7 +121,7 @@ set(ASSET_SOURCES Box.py)
 
 if (MODE STREQUAL "committedWithoutBlender")
     file(COPY_FILE "${FIXTURES}/Box.glb" "${committed}/Box.glb")
-    configure_project_or_fail(-DBLENDER_SUPPORT_EXPORT_ASSETS=OFF)
+    configure_project_or_fail(-DEACP_MODELS_EXPORT_ASSETS=OFF)
     expect_used_assets("${committed}/Box.glb")
     build_project_or_fail(output)
     expect_same_file("${FIXTURES}/Box.glb" "${committed}/Box.glb")
@@ -129,7 +129,7 @@ if (MODE STREQUAL "committedWithoutBlender")
     # The committed Box.glb is current, so its freshness test passes, whether
     # the export call registers it or a separate call in Tests/ does.
     foreach (way keyword separate)
-        configure_project_or_fail(-DBLENDER_SUPPORT_EXPORT_ASSETS=OFF
+        configure_project_or_fail(-DEACP_MODELS_EXPORT_ASSETS=OFF
                 -DFRESHNESS_TESTS=${way})
         run(ctest "${CMAKE_CTEST_COMMAND}" --test-dir "${build}"
                 --output-on-failure)
@@ -141,7 +141,7 @@ if (MODE STREQUAL "committedWithoutBlender")
         endif ()
     endforeach ()
 elseif (MODE STREQUAL "missingWithoutBlender")
-    configure_project(-DBLENDER_SUPPORT_EXPORT_ASSETS=OFF)
+    configure_project(-DEACP_MODELS_EXPORT_ASSETS=OFF)
 
     if (configure_result EQUAL 0)
         fail("configuring succeeded with nothing to use for Box.glb")

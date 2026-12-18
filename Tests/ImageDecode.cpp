@@ -1,9 +1,9 @@
-#include <BlenderSupport/Import/ImageDecode.h>
+#include <EACPModels/Import/ImageDecode.h>
 
 #include <NanoTest/NanoTest.h>
 
 using namespace nano;
-using namespace BlenderSupport;
+using namespace EACPModels;
 
 // One RGBA pixel with partial alpha, no colour profile.
 constexpr std::uint8_t png[] {

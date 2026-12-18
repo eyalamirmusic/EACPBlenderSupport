@@ -1,12 +1,12 @@
 eacp_add_app(Viewer Main.cpp
-        BUNDLE_ID com.eacpblendersupport.viewer
+        BUNDLE_ID com.eacpmodels.viewer
         DISPLAY_NAME "Blender Model Viewer"
         DESCRIPTION "A GPU view that will show a model exported from Blender.")
 
-target_link_libraries(Viewer PRIVATE blender-support-render)
+target_link_libraries(Viewer PRIVATE eacp-models-render)
 set_target_properties(Viewer PROPERTIES MACOSX_BUNDLE TRUE)
-blender_bundle_assets(Viewer
-        DIRECTORY "${BLENDER_SUPPORT_ASSET_DIRECTORY}"
+eacp_models_bundle_assets(Viewer
+        DIRECTORY "${EACP_MODELS_ASSET_DIRECTORY}"
         FILES MultiMaterial.glb)
 
 eacp_set_gui_subsystem(Viewer)

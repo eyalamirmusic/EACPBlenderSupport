@@ -1,4 +1,4 @@
-#include <BlenderSupport/BlenderSupport.h>
+#include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -7,7 +7,7 @@
 #include <string>
 
 using namespace nano;
-using namespace BlenderSupport;
+using namespace EACPModels;
 
 namespace
 {
@@ -387,13 +387,13 @@ auto tMatchesRenderer = test("PoseEvaluation/matchesTheRenderersPerNodeMaths") =
     }
 };
 
-#ifdef BLENDER_OWN_ASSET_DIRECTORY
+#ifdef EACP_MODELS_OWN_ASSET_DIRECTORY
 // The Blender-made rig (Tools/blender/make_two_bone_rig.py): "Bend" folds the
 // upper bone 70 degrees against the lower one at its middle and back.
 auto tTwoBoneRig = test("PoseEvaluation/twoBoneRigBendsAtTheMiddle") = []
 {
     auto result =
-        importGltf(FilePath(BLENDER_OWN_ASSET_DIRECTORY) / "TwoBoneRig.glb");
+        importGltf(FilePath(EACP_MODELS_OWN_ASSET_DIRECTORY) / "TwoBoneRig.glb");
     check(result.model.has_value(), result.error);
     if (!result.model)
         return;

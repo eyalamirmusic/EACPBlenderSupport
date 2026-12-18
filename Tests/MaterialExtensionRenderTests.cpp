@@ -1,7 +1,7 @@
 #include "GoldenImages.h"
 
-#include <BlenderSupport/BlenderSupport.h>
-#include <BlenderSupportRender/BlenderSupportRender.h>
+#include <EACPModels/EACPModels.h>
+#include <EACPModelsRender/EACPModelsRender.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/GPU/GPU.h>
@@ -14,8 +14,8 @@
 #include <string_view>
 
 using namespace nano;
-using namespace BlenderSupport;
-using namespace BlenderSupport::Render;
+using namespace EACPModels;
+using namespace EACPModels::Render;
 using eacp::GPU::Device;
 using eacp::GPU::Frame;
 using eacp::GPU::GPUView;

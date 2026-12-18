@@ -1,6 +1,6 @@
 #include "SceneSurfaceProgram.h"
 
-#include <BlenderSupportBlocks/Program/BlockVariants.h>
+#include <EACPModelsBlocks/Program/BlockVariants.h>
 
 #include <eacp/GPU/Codegen/ShaderSets.h>
 
@@ -8,10 +8,10 @@
 // Metal and SPIR-V whatever the knobs, and on D3D12 one per pairing it may
 // draw with, listed by makeBlockVariants. The cascaded program reads the same
 // two overrides, so it takes the same list. The blocks' own programs (the
-// casters, the sky) come precompiled with blender-support-blocks.
+// casters, the sky) come precompiled with eacp-models-blocks.
 EACP_SHADER_SET()
 {
-    using namespace BlenderSupport::Blocks;
+    using namespace EACPModels::Blocks;
 
     auto variants = makeBlockVariants(listAllShadowFilters(), listAllToneCurves());
 

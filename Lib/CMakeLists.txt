@@ -1,12 +1,12 @@
-set(CMAKE_FOLDER BlenderSupport)
+set(CMAKE_FOLDER EACPModels)
 
-add_subdirectory(BlenderSupport)
+add_subdirectory(EACPModels)
 
 if (EACP_HAS_GPU)
     # The renderer links the blocks, so they come first.
-    add_subdirectory(BlenderSupportBlocks)
+    add_subdirectory(EACPModelsBlocks)
 
-    if (BLENDER_SUPPORT_BUILD_RENDER)
-        add_subdirectory(BlenderSupportRender)
+    if (EACP_MODELS_BUILD_RENDER)
+        add_subdirectory(EACPModelsRender)
     endif ()
 endif ()

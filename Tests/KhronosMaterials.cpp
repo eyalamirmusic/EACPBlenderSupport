@@ -1,4 +1,4 @@
-#include <BlenderSupport/BlenderSupport.h>
+#include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -7,14 +7,14 @@
 #include <string_view>
 
 using namespace nano;
-using namespace BlenderSupport;
+using namespace EACPModels;
 
-#ifdef BLENDER_SAMPLE_DIRECTORY
+#ifdef EACP_MODELS_SAMPLE_DIRECTORY
 namespace
 {
 std::optional<Model> loadSample(std::string_view relativePath)
 {
-    auto result = importGltf(FilePath {BLENDER_SAMPLE_DIRECTORY} / relativePath);
+    auto result = importGltf(FilePath {EACP_MODELS_SAMPLE_DIRECTORY} / relativePath);
     check(result.model.has_value(), result.error);
     check(result.error.empty(), result.error);
 

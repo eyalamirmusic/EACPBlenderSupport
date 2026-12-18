@@ -7,7 +7,7 @@
 cmake_minimum_required(VERSION 3.31)
 project(BlenderExportProject LANGUAGES NONE)
 
-include("${BLENDER_SUPPORT_ROOT}/CMake/BlenderExport.cmake")
+include("${EACP_MODELS_ROOT}/CMake/BlenderExport.cmake")
 
 if (FRESHNESS_TESTS)
     enable_testing()

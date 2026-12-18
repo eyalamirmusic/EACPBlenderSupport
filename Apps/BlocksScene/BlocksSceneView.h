@@ -2,14 +2,14 @@
 
 #include "SceneSurfaceProgram.h"
 
-#include <BlenderSupportBlocks/BlenderSupportBlocks.h>
+#include <EACPModelsBlocks/EACPModelsBlocks.h>
 
 #include <eacp/Graphics/Graphics.h>
 
 #include <optional>
 #include <string>
 
-// A small scene assembled from blender-support-blocks the way a game would:
+// A small scene assembled from eacp-models-blocks the way a game would:
 // meshes in the compact 24-byte layout (a ground quad built here, a cube and a
 // sphere extracted from models), one instance list with a per-instance colour
 // and look, culled per pass, a shadow map or cascaded shadows, the stylised
@@ -17,7 +17,7 @@
 // BlocksScene app shows it; BlocksRenderTests checks it.
 namespace BlocksSceneDemo
 {
-namespace Blocks = BlenderSupport::Blocks;
+namespace Blocks = EACPModels::Blocks;
 namespace GPU = eacp::GPU;
 
 using eacp::Vector;
@@ -49,7 +49,7 @@ struct SceneSettings final
     bool cullInstances = true;
 };
 
-// Whose shader set precompiles a program: blender-support-blocks' own (the
+// Whose shader set precompiles a program: eacp-models-blocks' own (the
 // casters, the sky), or this app's (the surface).
 enum class ProgramOwner
 {
@@ -94,7 +94,7 @@ public:
 
     Mat4 getViewProjection(float aspect) const;
     Vec3 getEye() const;
-    BlenderSupport::SceneCamera getCamera() const;
+    EACPModels::SceneCamera getCamera() const;
 
     // Where on the ground the pillar's shadow falls, halfway up it, or of
     // what is `height` up it.

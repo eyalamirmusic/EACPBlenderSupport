@@ -47,7 +47,7 @@ auto tGoldenShadowedCube =
 auto tGoldenLitRoom =
     test("Golden/litRoomFromItsCamera") = [] { checkSceneGolden("LitRoom"); };
 
-#ifdef BLENDER_SAMPLE_DIRECTORY
+#ifdef EACP_MODELS_SAMPLE_DIRECTORY
 // The Khronos KHR_materials_* models from the front, as glTF-Sample-Viewer's
 // screenshots show them.
 auto tEmissiveGolden = test("ExtensionGolden/emissiveStrengthTest") = []

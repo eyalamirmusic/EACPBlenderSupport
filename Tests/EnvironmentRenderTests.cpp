@@ -1,6 +1,6 @@
-#include <BlenderSupport/Lighting/Directions.h>
-#include <BlenderSupport/Lighting/SpecularBrdf.h>
-#include <BlenderSupportRender/BlenderSupportRender.h>
+#include <EACPModels/Lighting/Directions.h>
+#include <EACPModels/Lighting/SpecularBrdf.h>
+#include <EACPModelsRender/EACPModelsRender.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Maths/Maths.h>
@@ -13,8 +13,8 @@
 #include <cstdint>
 
 using namespace nano;
-using namespace BlenderSupport;
-using namespace BlenderSupport::Render;
+using namespace EACPModels;
+using namespace EACPModels::Render;
 using namespace eacp::GPU;
 using namespace eacp::Graphics;
 using namespace eacp::Testing;

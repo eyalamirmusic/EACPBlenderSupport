@@ -1,4 +1,4 @@
-#include <BlenderSupport/BlenderSupport.h>
+#include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Utils/Files.h>
@@ -10,7 +10,7 @@
 using namespace nano;
 using eacp::TemporaryFile;
 namespace Files = eacp::Files;
-using namespace BlenderSupport;
+using namespace EACPModels;
 
 namespace
 {

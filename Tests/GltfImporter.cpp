@@ -1,4 +1,4 @@
-#include <BlenderSupport/BlenderSupport.h>
+#include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Utils/Base64.h>
@@ -12,7 +12,7 @@ using namespace nano;
 using eacp::TemporaryFile;
 namespace Base64 = eacp::Base64;
 namespace Files = eacp::Files;
-using namespace BlenderSupport;
+using namespace EACPModels;
 
 namespace
 {
@@ -234,10 +234,10 @@ auto tExtensions = test("GltfImporter/extensions") = []
         R"({"asset":{"version":"2.0"},"extensionsRequired":["VENDOR_unknown"]})");
 };
 
-#ifdef BLENDER_SAMPLE_DIRECTORY
+#ifdef EACP_MODELS_SAMPLE_DIRECTORY
 auto tBoxSample = test("Khronos/Box") = []
 {
-    auto result = importGltf(BLENDER_SAMPLE_DIRECTORY "/Box.glb");
+    auto result = importGltf(EACP_MODELS_SAMPLE_DIRECTORY "/Box.glb");
     check(result.model.has_value(), result.error);
     if (result.model)
     {
@@ -250,7 +250,7 @@ auto tBoxSample = test("Khronos/Box") = []
 
 auto tAvocadoSample = test("Khronos/Avocado") = []
 {
-    auto result = importGltf(BLENDER_SAMPLE_DIRECTORY "/Avocado.glb");
+    auto result = importGltf(EACP_MODELS_SAMPLE_DIRECTORY "/Avocado.glb");
     check(result.model.has_value(), result.error);
     if (result.model)
     {

@@ -1,4 +1,4 @@
-#include <BlenderSupport/BlenderSupport.h>
+#include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -6,15 +6,15 @@
 #include <string>
 #include <string_view>
 
-#ifdef BLENDER_OWN_ASSET_DIRECTORY
+#ifdef EACP_MODELS_OWN_ASSET_DIRECTORY
 using namespace nano;
-using namespace BlenderSupport;
+using namespace EACPModels;
 
 namespace
 {
 FilePath ownAssetPath(std::string_view name)
 {
-    return FilePath(BLENDER_OWN_ASSET_DIRECTORY) / name;
+    return FilePath(EACP_MODELS_OWN_ASSET_DIRECTORY) / name;
 }
 
 bool nearVec3(const Vec3& a, const Vec3& b)

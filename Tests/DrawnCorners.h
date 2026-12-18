@@ -1,6 +1,6 @@
 #pragma once
 
-#include <BlenderSupport/BlenderSupport.h>
+#include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -12,7 +12,7 @@
 // node that scales them back, compares with the full float export.
 namespace DrawnCorners
 {
-using namespace BlenderSupport;
+using namespace EACPModels;
 
 struct Corner
 {

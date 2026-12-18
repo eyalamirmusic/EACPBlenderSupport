@@ -7,7 +7,7 @@ set(NANO_TEST_GROUP_BY PREFIX)
 # Android runs the suites through adb on a device, which has none of the host's
 # paths, so there they read the copies RunOnAndroid.cmake pushes to it.
 if (ANDROID)
-    set(android_test_root "/data/local/tmp/BlenderSupportTests")
+    set(android_test_root "/data/local/tmp/EACPModelsTests")
     set(test_asset_directory "${android_test_root}/Assets")
     set(test_sample_directory "${android_test_root}/Samples")
     set(test_golden_directory "${android_test_root}/Goldens")
@@ -21,7 +21,7 @@ endif ()
 
 # On iOS a suite is an app the simulator installs and launches, as eacp's own
 # VideoTests is: xcrun simctl launch --console-pty <bundle id> prints the run.
-function(blender_add_ios_test_bundle target bundle_id)
+function(eacp_models_add_ios_test_bundle target bundle_id)
     if (IOS)
         eacp_bundle_plist_template(plist)
         set_target_properties(${target} PROPERTIES
@@ -32,7 +32,7 @@ function(blender_add_ios_test_bundle target bundle_id)
     endif ()
 endfunction()
 
-nano_add_executable(BlenderSupportTests
+nano_add_executable(EACPModelsTests
         SOURCES
             AnimationTests.cpp
             AntialiasingTests.cpp
@@ -60,12 +60,12 @@ nano_add_executable(BlenderSupportTests
             PoseEvaluationTests.cpp
             ProceduralTests.cpp
             ShadowMathsTests.cpp
-        TARGETS blender-support)
+        TARGETS eacp-models)
 
-target_compile_definitions(BlenderSupportTests PRIVATE
-        BLENDER_OWN_ASSET_DIRECTORY="${test_asset_directory}")
-blender_add_ios_test_bundle(BlenderSupportTests com.eacpblendersupport.tests)
-blender_bundle_assets(BlenderSupportTests ALL_PLATFORMS
+target_compile_definitions(EACPModelsTests PRIVATE
+        EACP_MODELS_OWN_ASSET_DIRECTORY="${test_asset_directory}")
+eacp_models_add_ios_test_bundle(EACPModelsTests com.eacpmodels.tests)
+eacp_models_bundle_assets(EACPModelsTests ALL_PLATFORMS
         DIRECTORY "${PROJECT_SOURCE_DIR}/Assets"
         FILES CheckerCube.glb)
 
@@ -76,8 +76,8 @@ if (NOT EMSCRIPTEN AND NOT IOS AND NOT ANDROID)
     add_executable(FakeBlender FakeBlender.cpp)
     target_link_libraries(FakeBlender PRIVATE eacp-core)
     set_default_target_setting(FakeBlender)
-    add_dependencies(BlenderSupportTests FakeBlender)
-    target_compile_definitions(BlenderSupportTests PRIVATE
+    add_dependencies(EACPModelsTests FakeBlender)
+    target_compile_definitions(EACPModelsTests PRIVATE
             BLENDER_FAKE_BLENDER="$<TARGET_FILE:FakeBlender>")
 endif ()
 
@@ -85,20 +85,20 @@ endif ()
 # where Blender is found and otherwise the committed Box.glb, embedded for
 # BuildExportTests.cpp, with its freshness test.
 set(build_export_directory "${CMAKE_CURRENT_SOURCE_DIR}/BuildExport")
-blender_export_assets(BlenderSupportTests
+blender_export_assets(EACPModelsTests
         DIRECTORY "${build_export_directory}"
         SOURCES Box.py
         OUTPUT_DIR "${build_export_directory}"
         EMBED)
-blender_add_export_freshness_tests(BlenderSupportTests)
+blender_add_export_freshness_tests(EACPModelsTests)
 
 include("${PROJECT_SOURCE_DIR}/CMake/BlenderExport/AssetProvenance.cmake")
 blender_hash_asset_source(box_source_hash "${build_export_directory}/Box.py")
-target_compile_definitions(BlenderSupportTests PRIVATE
+target_compile_definitions(EACPModelsTests PRIVATE
         BLENDER_BOX_SOURCE_SHA256="${box_source_hash}")
 
 if (NOT ANDROID)
-    target_compile_definitions(BlenderSupportTests PRIVATE
+    target_compile_definitions(EACPModelsTests PRIVATE
             BLENDER_BOX_SOURCE="${build_export_directory}/Box.py")
 endif ()
 
@@ -165,13 +165,13 @@ if (NOT CMAKE_CROSSCOMPILING)
             TIMEOUT 600)
 endif ()
 
-option(BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS "Test pinned Khronos glTF samples" ON)
-if (BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS)
+option(EACP_MODELS_FETCH_SAMPLE_ASSETS "Test pinned Khronos glTF samples" ON)
+if (EACP_MODELS_FETCH_SAMPLE_ASSETS)
     include(SampleAssets)
 endif ()
 
-if (TARGET blender-support-render)
-    nano_add_executable(BlenderSupportRenderTests
+if (TARGET eacp-models-render)
+    nano_add_executable(EACPModelsRenderTests
             SOURCES
                 AnimatedRenderTests.cpp
                 EnvironmentRenderTests.cpp
@@ -188,68 +188,68 @@ if (TARGET blender-support-render)
                 SkinningRenderTests.cpp
                 TouchNavigationTests.cpp
                 TransmissionRenderTests.cpp
-            TARGETS blender-support-render eacp-test-support)
+            TARGETS eacp-models-render eacp-test-support)
 
-    if (BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS)
-        target_compile_definitions(BlenderSupportRenderTests PRIVATE
-                BLENDER_SAMPLE_DIRECTORY="${test_sample_directory}")
+    if (EACP_MODELS_FETCH_SAMPLE_ASSETS)
+        target_compile_definitions(EACPModelsRenderTests PRIVATE
+                EACP_MODELS_SAMPLE_DIRECTORY="${test_sample_directory}")
     endif ()
 
-    target_compile_definitions(BlenderSupportRenderTests PRIVATE
-            BLENDER_OWN_ASSET_DIRECTORY="${test_asset_directory}"
-            BLENDER_GOLDEN_DIRECTORY="${test_golden_directory}"
-            BLENDER_GOLDEN_OUTPUT_DIRECTORY="${test_golden_output_directory}")
-    blender_add_ios_test_bundle(BlenderSupportRenderTests
-            com.eacpblendersupport.rendertests)
+    target_compile_definitions(EACPModelsRenderTests PRIVATE
+            EACP_MODELS_OWN_ASSET_DIRECTORY="${test_asset_directory}"
+            EACP_MODELS_GOLDEN_DIRECTORY="${test_golden_directory}"
+            EACP_MODELS_GOLDEN_OUTPUT_DIRECTORY="${test_golden_output_directory}")
+    eacp_models_add_ios_test_bundle(EACPModelsRenderTests
+            com.eacpmodels.rendertests)
 
     # Only where the build compiles the renderer's shaders ahead of time.
-    if (TARGET blender-support-render-shaders)
-        target_sources(BlenderSupportRenderTests PRIVATE PrecompiledShaderTests.cpp)
+    if (TARGET eacp-models-render-shaders)
+        target_sources(EACPModelsRenderTests PRIVATE PrecompiledShaderTests.cpp)
     endif ()
 endif ()
 
 # The building blocks on their own: CPU tests of culling, instance lists,
 # shadow fitting and the governor, and renders of the BlocksScene demo's
 # scene, which assembles them as a game would. The renders skip without a GPU.
-if (TARGET blender-support-blocks)
-    nano_add_executable(BlenderSupportBlocksTests
+if (TARGET eacp-models-blocks)
+    nano_add_executable(EACPModelsBlocksTests
             SOURCES
                 BlocksTests.cpp
                 BlocksRenderTests.cpp
                 "${PROJECT_SOURCE_DIR}/Apps/BlocksScene/BlocksSceneView.cpp"
                 "${PROJECT_SOURCE_DIR}/Apps/BlocksScene/SceneSurfaceProgram.cpp"
-            TARGETS blender-support-blocks)
+            TARGETS eacp-models-blocks)
 
-    target_compile_definitions(BlenderSupportBlocksTests PRIVATE
-            BLENDER_GOLDEN_OUTPUT_DIRECTORY="${test_golden_output_directory}")
+    target_compile_definitions(EACPModelsBlocksTests PRIVATE
+            EACP_MODELS_GOLDEN_OUTPUT_DIRECTORY="${test_golden_output_directory}")
 
     # Only where the build compiles the blocks' own shaders ahead of time.
-    if (TARGET blender-support-blocks-shaders)
-        target_compile_definitions(BlenderSupportBlocksTests PRIVATE
-                BLENDER_BLOCKS_PRECOMPILED=1)
+    if (TARGET eacp-models-blocks-shaders)
+        target_compile_definitions(EACPModelsBlocksTests PRIVATE
+                EACP_MODELS_BLOCKS_PRECOMPILED=1)
     endif ()
-    blender_add_ios_test_bundle(BlenderSupportBlocksTests
-            com.eacpblendersupport.blockstests)
+    eacp_models_add_ios_test_bundle(EACPModelsBlocksTests
+            com.eacpmodels.blockstests)
 endif ()
 
 # Android runs nothing at build time: Run<suite>OnAndroid pushes a suite and
 # what it reads to the device or emulator adb reaches, and runs it there.
 if (ANDROID)
-    find_program(BLENDER_SUPPORT_ADB adb
+    find_program(EACP_MODELS_ADB adb
             HINTS "$ENV{ANDROID_HOME}/platform-tools"
                 "$ENV{ANDROID_SDK_ROOT}/platform-tools"
                 "${ANDROID_NDK}/../../platform-tools")
 
-    if (BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS)
+    if (EACP_MODELS_FETCH_SAMPLE_ASSETS)
         set(android_samples "${sample_directory}")
     endif ()
 
-    foreach (suite BlenderSupportTests BlenderSupportRenderTests
-            BlenderSupportBlocksTests)
+    foreach (suite EACPModelsTests EACPModelsRenderTests
+            EACPModelsBlocksTests)
         if (TARGET ${suite})
             add_custom_target(Run${suite}OnAndroid
                     COMMAND "${CMAKE_COMMAND}"
-                        "-DADB=${BLENDER_SUPPORT_ADB}"
+                        "-DADB=${EACP_MODELS_ADB}"
                         "-DSUITE=$<TARGET_FILE:${suite}>"
                         "-DDEVICE_ROOT=${android_test_root}"
                         "-DASSETS=${PROJECT_SOURCE_DIR}/Assets"
@@ -273,7 +273,7 @@ if (TARGET Viewer AND NOT EMSCRIPTEN)
 
     # Save in a real headless Blender with the eacp_live_link add-on, reload in
     # the Viewer in under two seconds with the camera kept. Skipped where no
-    # Blender is found (BLENDER_SUPPORT_BLENDER, PATH, /Applications).
+    # Blender is found (EACP_MODELS_BLENDER, PATH, /Applications).
     find_package(Python3 COMPONENTS Interpreter QUIET)
 
     if (Python3_Interpreter_FOUND)
@@ -301,7 +301,7 @@ if (TARGET MaterialShowcase AND NOT EMSCRIPTEN)
     add_test(NAME MaterialShowcase.check COMMAND MaterialShowcase --check)
 endif ()
 
-# The scene assembled from blender-support-blocks, rendered headlessly.
+# The scene assembled from eacp-models-blocks, rendered headlessly.
 if (TARGET BlocksScene AND NOT EMSCRIPTEN)
     add_test(NAME BlocksScene.check COMMAND BlocksScene --check)
 endif ()
@@ -325,8 +325,8 @@ if (EMSCRIPTEN)
     eacp_web_link_options(node_link_options NODE_FILESYSTEM)
     set(web_suites "")
 
-    foreach (suite BlenderSupportTests BlenderSupportRenderTests
-            BlenderSupportBlocksTests)
+    foreach (suite EACPModelsTests EACPModelsRenderTests
+            EACPModelsBlocksTests)
         if (TARGET ${suite})
             target_link_options(${suite} PRIVATE ${node_link_options})
             eacp_web_discover_tests(${suite})
@@ -373,9 +373,9 @@ if (EMSCRIPTEN)
     # The Viewer again, as a test harness with the instancing and
     # KHR_materials_* samples and the lit room embedded in its page's file
     # system, so headless Chrome draws each one, and some with shadows on.
-    if (TARGET Viewer AND BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS)
+    if (TARGET Viewer AND EACP_MODELS_FETCH_SAMPLE_ASSETS)
         add_executable(ViewerSamples "${PROJECT_SOURCE_DIR}/Apps/Viewer/Main.cpp")
-        target_link_libraries(ViewerSamples PRIVATE blender-support-render)
+        target_link_libraries(ViewerSamples PRIVATE eacp-models-render)
         set_default_target_setting(ViewerSamples)
         eacp_web_executable(ViewerSamples NO_GALLERY)
 
@@ -419,9 +419,9 @@ if (EMSCRIPTEN)
     # back and compared with the desktop goldens, which it embeds with the
     # models: one headless-Chrome entry per golden, and GoldenPage-run (or
     # Launch.mjs browser) to open one in any browser.
-    if (TARGET blender-support-render)
+    if (TARGET eacp-models-render)
         add_executable(GoldenPage GoldenPage.cpp GoldenImages.cpp GoldenScenes.cpp)
-        target_link_libraries(GoldenPage PRIVATE blender-support-render)
+        target_link_libraries(GoldenPage PRIVATE eacp-models-render)
         set_default_target_setting(GoldenPage)
         eacp_web_executable(GoldenPage NO_GALLERY)
         target_link_options(GoldenPage PRIVATE
@@ -430,9 +430,9 @@ if (EMSCRIPTEN)
                 "${CMAKE_CURRENT_SOURCE_DIR}/GoldenPage.js")
 
         target_compile_definitions(GoldenPage PRIVATE
-                BLENDER_OWN_ASSET_DIRECTORY="/assets"
-                BLENDER_GOLDEN_DIRECTORY="/goldens"
-                BLENDER_GOLDEN_OUTPUT_DIRECTORY="/golden-output")
+                EACP_MODELS_OWN_ASSET_DIRECTORY="/assets"
+                EACP_MODELS_GOLDEN_DIRECTORY="/goldens"
+                EACP_MODELS_GOLDEN_OUTPUT_DIRECTORY="/golden-output")
 
         set(golden_page_files "")
 
@@ -444,9 +444,9 @@ if (EMSCRIPTEN)
         set(golden_names MaterialGridStudio MaterialGridDirectOnly CheckerCube
                 MultiMaterial ShadowedCube LitRoom)
 
-        if (BLENDER_SUPPORT_FETCH_SAMPLE_ASSETS)
+        if (EACP_MODELS_FETCH_SAMPLE_ASSETS)
             target_compile_definitions(GoldenPage PRIVATE
-                    BLENDER_SAMPLE_DIRECTORY="/samples")
+                    EACP_MODELS_SAMPLE_DIRECTORY="/samples")
             set(golden_samples EmissiveStrengthTest UnlitTest ClearCoatTest
                     SpecularTest TransmissionTest IORTestGrid AttenuationTest)
 

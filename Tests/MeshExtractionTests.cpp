@@ -1,4 +1,4 @@
-#include <BlenderSupport/BlenderSupport.h>
+#include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Maths/Maths.h>
@@ -6,7 +6,7 @@
 #include <cmath>
 
 using namespace nano;
-using namespace BlenderSupport;
+using namespace EACPModels;
 using eacp::Maths::nearlyEqual;
 
 namespace
@@ -395,7 +395,7 @@ auto tSkipsLinesAndHiddenNodes =
 auto tMultiMaterialAsset = test("MeshExtraction/multiMaterialAssetByName") = []
 {
     auto result =
-        importGltf(FilePath {BLENDER_OWN_ASSET_DIRECTORY} / "MultiMaterial.glb");
+        importGltf(FilePath {EACP_MODELS_OWN_ASSET_DIRECTORY} / "MultiMaterial.glb");
     check(result.model.has_value());
 
     if (!result.model)

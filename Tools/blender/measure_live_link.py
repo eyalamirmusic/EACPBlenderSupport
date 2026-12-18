@@ -29,7 +29,7 @@ from pathlib import Path
 
 SKIP = 77
 TOOLS = Path(__file__).resolve().parent
-BLENDER_VARIABLE = "BLENDER_SUPPORT_BLENDER"
+BLENDER_VARIABLE = "EACP_MODELS_BLENDER"
 MACOS_BLENDER = Path("/Applications/Blender.app/Contents/MacOS/Blender")
 
 VIEWER_UPDATE = re.compile(r"--check-live-link: update (\d+) (\w+) at ([\d.]+)")

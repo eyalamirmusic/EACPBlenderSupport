@@ -1,5 +1,5 @@
-#include <BlenderSupport/BlenderSupport.h>
-#include <BlenderSupportRender/BlenderSupportRender.h>
+#include <EACPModels/EACPModels.h>
+#include <EACPModelsRender/EACPModelsRender.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Maths/Maths.h>
@@ -11,8 +11,8 @@
 #include <string_view>
 
 using namespace nano;
-using namespace BlenderSupport;
-using namespace BlenderSupport::Render;
+using namespace EACPModels;
+using namespace EACPModels::Render;
 using namespace eacp::GPU;
 using namespace eacp::Graphics;
 using namespace eacp::Testing;
@@ -82,18 +82,18 @@ struct QuadSpec
     AlphaMode alphaMode = AlphaMode::Opaque;
 };
 
-BlenderSupport::Primitive makeQuad(float z, int materialIndex)
+EACPModels::Primitive makeQuad(float z, int materialIndex)
 {
     constexpr auto half = 0.5f;
-    auto primitive = BlenderSupport::Primitive {};
+    auto primitive = EACPModels::Primitive {};
     primitive.materialIndex = materialIndex;
 
-    const auto corners = BlenderSupport::Array<Vec3, 4> {
+    const auto corners = EACPModels::Array<Vec3, 4> {
         {{-half, -half, z}, {half, -half, z}, {half, half, z}, {-half, half, z}}};
 
     for (const auto& corner: corners)
     {
-        auto vertex = BlenderSupport::Vertex {};
+        auto vertex = EACPModels::Vertex {};
         vertex.position = corner;
         vertex.normal = {0.f, 0.f, 1.f};
         primitive.vertices.add(vertex);
@@ -107,11 +107,11 @@ BlenderSupport::Primitive makeQuad(float z, int materialIndex)
 Model makeQuadsModel(const Vector<QuadSpec>& quads)
 {
     auto model = Model {};
-    auto mesh = BlenderSupport::Mesh {};
+    auto mesh = EACPModels::Mesh {};
 
     for (const auto& quad: quads)
     {
-        auto material = BlenderSupport::Material {};
+        auto material = EACPModels::Material {};
         material.baseColourFactor = quad.colour;
         material.alphaMode = quad.alphaMode;
         material.metallicFactor = 0.f;
@@ -125,11 +125,11 @@ Model makeQuadsModel(const Vector<QuadSpec>& quads)
     model.bounds = mesh.bounds;
     model.meshes.add(std::move(mesh));
 
-    auto node = BlenderSupport::Node {};
+    auto node = EACPModels::Node {};
     node.meshIndex = 0;
     model.nodes.add(std::move(node));
 
-    auto scene = BlenderSupport::Scene {};
+    auto scene = EACPModels::Scene {};
     scene.roots.add(0);
     model.scenes.add(std::move(scene));
     model.defaultScene = 0;
@@ -141,12 +141,12 @@ Model makeQuadsModel(const Vector<QuadSpec>& quads)
 // default rig: only the environment lights it.
 void addDarkLight(Model& model)
 {
-    auto light = BlenderSupport::Light {};
+    auto light = EACPModels::Light {};
     light.type = LightType::Directional;
     light.intensity = 0.f;
     model.lights.add(light);
 
-    auto node = BlenderSupport::Node {};
+    auto node = EACPModels::Node {};
     node.lightIndex = model.lights.size() - 1;
     model.nodes.add(std::move(node));
     model.scenes[0].roots.add(model.nodes.size() - 1);
@@ -256,10 +256,10 @@ Vec3 environmentLitCentre(const HdrImage& environment,
     return linearOf(centrePixel(image));
 }
 
-#ifdef BLENDER_OWN_ASSET_DIRECTORY
+#ifdef EACP_MODELS_OWN_ASSET_DIRECTORY
 std::optional<Model> loadOwnAsset(std::string_view fileName)
 {
-    auto path = FilePath {BLENDER_OWN_ASSET_DIRECTORY} / fileName;
+    auto path = FilePath {EACP_MODELS_OWN_ASSET_DIRECTORY} / fileName;
     auto result = importGltf(path);
     check(result.model.has_value(), result.error);
     return result.model;
@@ -307,7 +307,7 @@ auto tOrbitCameraFrameAndProjection =
     check(ndc.z > 0.f && ndc.z < 1.f);
 };
 
-#ifdef BLENDER_OWN_ASSET_DIRECTORY
+#ifdef EACP_MODELS_OWN_ASSET_DIRECTORY
 auto tCheckerCubeLitAndBackground = test("Render/CheckerCubeLitAndBackground") = []
 {
     if (!Device::shared().isValid())

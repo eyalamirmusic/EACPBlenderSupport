@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministically generate EACPBlenderSupport's own glTF 2.0 (.glb) test assets."""
+"""Deterministically generate EACPModels' own glTF 2.0 (.glb) test assets."""
 
 import json
 import struct

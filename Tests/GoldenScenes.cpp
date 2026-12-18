@@ -34,7 +34,7 @@ SceneResult loadModel(const FilePath& path)
 
 SceneResult ownAsset(std::string_view fileName)
 {
-    return loadModel(FilePath {BLENDER_OWN_ASSET_DIRECTORY} / fileName);
+    return loadModel(FilePath {EACP_MODELS_OWN_ASSET_DIRECTORY} / fileName);
 }
 
 SceneResult materialGrid(bool showSky, float environmentIntensity)
@@ -103,13 +103,13 @@ SceneResult litRoom()
     return result;
 }
 
-#ifdef BLENDER_SAMPLE_DIRECTORY
+#ifdef EACP_MODELS_SAMPLE_DIRECTORY
 // A Khronos KHR_materials_* model from the front, as glTF-Sample-Viewer's
 // screenshots show it.
 SceneResult
     sample(std::string_view fileName, float zoom, int width = 320, int height = 240)
 {
-    auto result = loadModel(FilePath {BLENDER_SAMPLE_DIRECTORY} / fileName);
+    auto result = loadModel(FilePath {EACP_MODELS_SAMPLE_DIRECTORY} / fileName);
 
     if (result.scene)
     {
@@ -139,7 +139,7 @@ Vector<Entry> entries()
         {"LitRoom", litRoom},
     };
 
-#ifdef BLENDER_SAMPLE_DIRECTORY
+#ifdef EACP_MODELS_SAMPLE_DIRECTORY
     // Portrait for the clearcoat, so all six rows and the column labels fit.
     list.add({"EmissiveStrengthTest",
               [] { return sample("EmissiveStrengthTest.glb", 0.6f); }});
@@ -196,7 +196,7 @@ SceneView::SceneView(const Scene& scene)
 
     auto environment = EnvironmentSettings {};
     environment.useGpuMipGeneration =
-        !eacp::getEnvFlag("BLENDER_SUPPORT_DRAWN_ENVIRONMENT_MIPS");
+        !eacp::getEnvFlag("EACP_MODELS_DRAWN_ENVIRONMENT_MIPS");
     renderer.setEnvironment(EnvironmentLighting::neutral(environment));
 }
 

@@ -17,10 +17,10 @@ constexpr auto scrubStep = 1.f / 30.f;
 
 std::optional<FilePath> defaultCharacterFile()
 {
-#ifdef BLENDER_SAMPLE_DIRECTORY
+#ifdef EACP_MODELS_SAMPLE_DIRECTORY
     for (auto name: {"Fox.glb", "CesiumMan.glb"})
     {
-        auto path = FilePath {BLENDER_SAMPLE_DIRECTORY} / name;
+        auto path = FilePath {EACP_MODELS_SAMPLE_DIRECTORY} / name;
 
         if (Files::isFile(path))
             return path;

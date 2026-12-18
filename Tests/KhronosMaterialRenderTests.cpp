@@ -1,7 +1,7 @@
 #include "GoldenImages.h"
 
-#include <BlenderSupport/BlenderSupport.h>
-#include <BlenderSupportRender/BlenderSupportRender.h>
+#include <EACPModels/EACPModels.h>
+#include <EACPModelsRender/EACPModelsRender.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/GPU/GPU.h>
@@ -14,8 +14,8 @@
 #include <string_view>
 
 using namespace nano;
-using namespace BlenderSupport;
-using namespace BlenderSupport::Render;
+using namespace EACPModels;
+using namespace EACPModels::Render;
 using eacp::GPU::Device;
 using eacp::GPU::Frame;
 using eacp::GPU::GPUView;
@@ -26,7 +26,7 @@ using eacp::Testing::isNearColor;
 // Render smoke tests of the Khronos material models, from the front as the
 // glTF-Sample-Viewer screenshots show them. Each render is also written to
 // GoldenOutput/<backend>/<model>.png for comparing by eye.
-#ifdef BLENDER_SAMPLE_DIRECTORY
+#ifdef EACP_MODELS_SAMPLE_DIRECTORY
 namespace
 {
 constexpr auto viewWidth = 640.f;
@@ -195,7 +195,7 @@ float luminanceRange(const Vector<Color>& pixels)
 
 std::optional<Model> loadSample(std::string_view relativePath)
 {
-    auto result = importGltf(FilePath {BLENDER_SAMPLE_DIRECTORY} / relativePath);
+    auto result = importGltf(FilePath {EACP_MODELS_SAMPLE_DIRECTORY} / relativePath);
     check(result.model.has_value(), result.error);
     return result.model;
 }

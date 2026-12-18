@@ -1,33 +1,33 @@
-# EACPBlenderSupport
+# EACPModels
 
-Models made in [Blender](https://www.blender.org), rendered with
-[eacp](https://github.com/eyalamirmusic/eacp).
+3D models (glTF 2.0, for example made in [Blender](https://www.blender.org)),
+loaded and rendered with [eacp](https://github.com/eyalamirmusic/eacp).
 
 Three static libraries and six demo apps:
 
-- `blender-support` (`<BlenderSupport/BlenderSupport.h>`) loads glTF 2.0
+- `eacp-models` (`<EACPModels/EACPModels.h>`) loads glTF 2.0
   (`.gltf`, `.glb`), OBJ and, through a headless Blender, `.blend` scenes into
   CPU memory without a GPU. It reads meshes, PBR materials and their
   extensions, textures, nodes, cameras, punctual lights, skins, morph targets
   and animation clips, and plays the clips back.
-- `blender-support-render` (`<BlenderSupportRender/BlenderSupportRender.h>`)
+- `eacp-models-render` (`<EACPModelsRender/EACPModelsRender.h>`)
   draws a loaded model with eacp's GPU layer on Metal, Vulkan, D3D12 and
   WebGPU: metallic-roughness PBR with image-based lighting from an `.hdr`,
   punctual lights with shadow maps, GPU skinning and morphs, instancing,
   alpha mask and blend, and a tonemapping pass. It is built on
-  `blender-support-blocks`: its instances are the blocks' `InstanceTransform`,
+  `eacp-models-blocks`: its instances are the blocks' `InstanceTransform`,
   its tonemappers the blocks' tone curves, and its shadow maps and lookups
   the blocks' cascaded, spot and point shadows.
-- `blender-support-blocks` (`<BlenderSupportBlocks/BlenderSupportBlocks.h>`)
+- `eacp-models-blocks` (`<EACPModelsBlocks/EACPModelsBlocks.h>`)
   is the pieces a game assembles its own renderer from, around its own
   shaders: vertex layouts, instancing, culling, shadow maps (directional,
   cascaded, spot and point), stylised shading, a sky and a quality governor. See
   [Building blocks for a game's own shaders](#building-blocks-for-a-games-own-shaders).
 
 ```cpp
-#include <BlenderSupport/BlenderSupport.h>
+#include <EACPModels/EACPModels.h>
 
-auto result = BlenderSupport::importGltf("Scene.glb");
+auto result = EACPModels::importGltf("Scene.glb");
 ```
 
 On success, `result.model` contains the scene and any warnings. On failure,
@@ -46,13 +46,13 @@ attributes asked for) and `uint32_t` indices, with its bounds, its bounding
 radius around the origin, its material's name and its colour.
 
 ```cpp
-auto options = BlenderSupport::MeshExtractionOptions {};
+auto options = EACPModels::MeshExtractionOptions {};
 options.attributes.uv0 = true;
-options.colours = BlenderSupport::VertexColours::FromMesh;
+options.colours = EACPModels::VertexColours::FromMesh;
 options.palette.setSrgbColour("Hay", {0.93f, 0.78f, 0.35f, 1.f});
 
-auto meshes = BlenderSupport::extractMeshes(model, options);
-const auto* hay = BlenderSupport::findExtractedMesh(meshes, "Hay");
+auto meshes = EACPModels::extractMeshes(model, options);
+const auto* hay = EACPModels::findExtractedMesh(meshes, "Hay");
 ```
 
 - `transforms`: `BakeIntoVertices` (the default) applies each node's world
@@ -78,7 +78,7 @@ A game that draws a character its own way poses it on the CPU with
 crossfade between two clips, an `AnimationPlayer` or any `Pose`:
 
 ```cpp
-auto evaluator = BlenderSupport::PoseEvaluator {model};
+auto evaluator = EACPModels::PoseEvaluator {model};
 evaluator.setOverride("Head", turnTowardsTarget); // (local, parentWorld) -> local
 
 const auto& pose = evaluator.evaluate(player);
@@ -101,8 +101,8 @@ renderer's `PoseDeformation` and `AnimatedModel` are built on the same
 
 ## Building blocks for a game's own shaders
 
-`blender-support-blocks` (namespace `BlenderSupport::Blocks`) links only
-`blender-support` and `eacp-gpu`, not `blender-support-render`, so a game
+`eacp-models-blocks` (namespace `EACPModels::Blocks`) links only
+`eacp-models` and `eacp-gpu`, not `eacp-models-render`, so a game
 can use it without the PBR renderer; the renderer links the blocks, not the
 other way round. It is built where eacp reports
 `EACP_HAS_GPU`, and its own shaders are precompiled
@@ -136,7 +136,7 @@ into a pass the caller opened.
   makes one instanced draw per mesh.
 - **Cascaded shadows.** `CascadedShadowMap` splits the view from the camera's
   near plane to `shadowDistance` into up to four cascades with
-  `BlenderSupport::cascadeSplits`, fits each slice's bounding sphere
+  `EACPModels::cascadeSplits`, fits each slice's bounding sphere
   (`cascadeSliceSphere`, the same however the camera turns) with
   `fitOrthographicShadow`, snapped to whole texels, and keeps one layer per
   cascade in a depth 2D array, which Metal, Vulkan, D3D12 and WebGPU all
@@ -159,7 +159,7 @@ into a pass the caller opened.
   storage buffer, as the PBR renderer does, reads them with the same code.
   Their filter is a `ShadowFilterChoice`: the `blocksShadowFilter` override,
   or a `ShadowFilter` fixed in the program, which adds no variants.
-- **The PBR renderer on the blocks.** `blender-support-render`'s
+- **The PBR renderer on the blocks.** `eacp-models-render`'s
   `ShadowRenderer` keeps its cascades in a `CascadedShadowMap` (fitted to the
   scene's bounds and handed over with `setCascades`), its spot lights in
   `SpotShadowMaps` and its point light in a `PointShadowMap`, draws its
@@ -296,12 +296,12 @@ To change them at import, pass a `MeshProcessing` to `importGltf` (or set
 `BlendImportOptions::meshes`):
 
 ```cpp
-auto processing = BlenderSupport::MeshProcessing {};
-processing.normals = BlenderSupport::NormalShading::SmoothByAngle; // or Flat
+auto processing = EACPModels::MeshProcessing {};
+processing.normals = EACPModels::NormalShading::SmoothByAngle; // or Flat
 processing.smoothingAngleDegrees = 30.f;
 processing.weldVertices = true;
 
-auto result = BlenderSupport::importGltf("Prop.glb", processing);
+auto result = EACPModels::importGltf("Prop.glb", processing);
 ```
 
 `Flat` gives each triangle its face normal; `SmoothByAngle` averages, at each
@@ -391,16 +391,16 @@ with its node, mesh, `detailShare` (its triangles over the finest's) and
 screen coverage. `LevelOfDetail/LevelsOfDetail.h` chooses among them:
 
 ```cpp
-auto mesh = BlenderSupport::chooseMeshForDetailShare(model, nodeIndex, 0.5f);
+auto mesh = EACPModels::chooseMeshForDetailShare(model, nodeIndex, 0.5f);
 
 // Or point every chained scene node at its level, for a renderer that knows
 // nothing of levels of detail; 1 brings the finest back.
-BlenderSupport::showLevelsOfDetailForDetailShare(model, 0.75f);
+EACPModels::showLevelsOfDetailForDetailShare(model, 0.75f);
 
 // MSFT_screencoverage: -1 when the model is too small to draw at all.
-auto coverage = BlenderSupport::estimateScreenCoverage(
+auto coverage = EACPModels::estimateScreenCoverage(
     worldBounds, cameraPosition, verticalFieldOfView, aspectRatio);
-auto level = BlenderSupport::chooseLevelForScreenCoverage(*chain, coverage);
+auto level = EACPModels::chooseLevelForScreenCoverage(*chain, coverage);
 ```
 
 A model without levels can get them at load time from meshoptimizer's
@@ -410,7 +410,7 @@ at `SimplificationSettings::maximumError` of the mesh's size:
 
 ```cpp
 auto shares = std::array {0.75f, 0.5f};
-BlenderSupport::generateLevelsOfDetail(model, shares);
+EACPModels::generateLevelsOfDetail(model, shares);
 ```
 
 ## Game data from Blender
@@ -522,7 +522,7 @@ frames headlessly and verifies them, with no window.
   fails on a load error, a black or blown-out frame, a still scene, a
   seam, or bloom that darkens any pixel, hazes the frame or its dark
   regions, or haloes the brightest pixels in fewer than half the frames.
-- **BlocksScene**: a scene built from `blender-support-blocks` rather than
+- **BlocksScene**: a scene built from `eacp-models-blocks` rather than
   opened from a file: instanced cubes and spheres on a ground, shadowed,
   hazed and under a gradient sky, with the camera turning round it.
   `--cascades` shadows the whole field with cascaded shadows. Its `--check`
@@ -544,24 +544,24 @@ script and its models inside, beside an `index.html` linking them; it opens
 from any static host or straight from the file. Build it Release: a Debug
 page is around 100 MB, a Release one a few. Each push to `main` publishes them to the repository's
 GitHub Pages (the `Web pages` job in `.github/workflows/build.yml`).
-`blender_web_single_page(<target>)` (`CMake/WebPages.cmake`, called for
+`eacp_models_web_single_page(<target>)` (`CMake/WebPages.cmake`, called for
 every demo in `Apps/CMakeLists.txt`) makes each one: it puts the `.js` eacp
 writes, linked `-sSINGLE_FILE=1` (`EACP_WEB_SINGLE_FILE`, on by default),
 inside the page eacp writes beside it.
 
 Both come from the libraries, for apps of your own:
-`BlenderSupport::Render::TouchNavigable<View>` (`Input/TouchNavigation.h`)
+`EACPModels::Render::TouchNavigable<View>` (`Input/TouchNavigation.h`)
 gives a view those touch gestures wherever touch is the primary pointer, and
-`BlenderSupport::bundledAssetFile(name)` (`Files/BundledAssets.h`) returns a
+`EACPModels::bundledAssetFile(name)` (`Files/BundledAssets.h`) returns a
 path to a file the app carries, written out to the app's cache.
 `bundledAssetBytes(name)` gives its bytes where they lie in the app, writing
 nothing (they last as long as the program), and `importBundledGltf(name)`
 imports a bundled `.glb` straight from them:
 
 ```cpp
-auto room = BlenderSupport::importBundledGltf("LitRoom.glb");
-auto bytes = BlenderSupport::bundledAssetBytes("LitRoom.glb");
-auto provenance = BlenderSupport::readAssetProvenance(*bytes);
+auto room = EACPModels::importBundledGltf("LitRoom.glb");
+auto bytes = EACPModels::bundledAssetBytes("LitRoom.glb");
+auto provenance = EACPModels::readAssetProvenance(*bytes);
 ```
 
 A `.gltf` that names other files has no folder to find them in that way:
@@ -570,7 +570,7 @@ library defines the CMake function that bundles such files:
 
 ```cmake
 # Only on iOS, Android and the web, unless ALL_PLATFORMS is given.
-blender_bundle_assets(MyApp DIRECTORY "${PROJECT_SOURCE_DIR}/Assets"
+eacp_models_bundle_assets(MyApp DIRECTORY "${PROJECT_SOURCE_DIR}/Assets"
         FILES Scene.glb)
 ```
 
@@ -607,17 +607,17 @@ blender_add_export_freshness_tests(MyGame)
   export would record now, so a fresh checkout with current committed files
   never starts it.
 - `EMBED` embeds the `.glb` files in the target on every platform, read
-  back with `BlenderSupport::bundledAssetBytes("<name>.glb")` or
+  back with `EACPModels::bundledAssetBytes("<name>.glb")` or
   `importBundledGltf("<name>.glb")`, with no file written, or as a file with
   `bundledAssetFile("<name>.glb")`.
   `OUTPUT_VARIABLE <var>` gives the paths of the `.glb` files the build uses.
-- Blender is found as `BlenderSupport::findBlender` finds it when opening a
+- Blender is found as `EACPModels::findBlender` finds it when opening a
   `.blend`: the `BLENDER_EXECUTABLE` cache variable (the `explicitPath`),
-  else the `BLENDER_SUPPORT_BLENDER` environment variable, either of which
+  else the `EACP_MODELS_BLENDER` environment variable, either of which
   may name a `Blender.app`, else `blender` on `PATH`, else the installers'
   locations. A path that is named but missing is not found and never falls
   through to another Blender: the build uses the committed files and says
-  so. `-DBLENDER_SUPPORT_EXPORT_ASSETS=OFF` uses the committed files even
+  so. `-DEACP_MODELS_EXPORT_ASSETS=OFF` uses the committed files even
   where Blender is found.
 - `OPTIONS` are `export_gltf.py`'s own arguments, passed as given: the same
   ones `BlendImportOptions::exportSettings` produces (`--no-tangents`,
@@ -664,7 +664,7 @@ the calling directory, for existing callers.
 which is off by default so that updating this library does not fail a
 project's tests before its assets are exported again.
 
-At run time, `BlenderSupport::readAssetProvenance(file or bytes)`
+At run time, `EACPModels::readAssetProvenance(file or bytes)`
 (`Files/AssetProvenance.h`) reads the record back from a `.glb` or `.gltf`,
 and `computeAssetSourceSha256(file)` hashes a source the same way.
 
@@ -682,17 +682,17 @@ CPM fetches eacp from the `develop` branch. Pass
 Tests fetch pinned Khronos glTF sample models (CC0 and CC-BY 4.0 only) by
 default. CMake verifies their hashes and writes the credits and licenses to
 `build/Tests/Assets/ATTRIBUTION.md`. Pass
-`-DBLENDER_SUPPORT_FETCH_SAMPLE_ASSETS=OFF` to skip these downloads and tests.
+`-DEACP_MODELS_FETCH_SAMPLE_ASSETS=OFF` to skip these downloads and tests.
 
-A game that draws with `blender-support-blocks` or a renderer of its own can
-pass `-DBLENDER_SUPPORT_BUILD_RENDER=OFF` to leave out
-`blender-support-render`, the PBR renderer, with the demos and the test suite
-that use it. `blender-support`, `blender-support-blocks`, `BlocksScene` and
+A game that draws with `eacp-models-blocks` or a renderer of its own can
+pass `-DEACP_MODELS_BUILD_RENDER=OFF` to leave out
+`eacp-models-render`, the PBR renderer, with the demos and the test suite
+that use it. `eacp-models`, `eacp-models-blocks`, `BlocksScene` and
 their tests still build.
 
 Render tests compare against golden images per backend in `Tests/Goldens/`.
-Run them with `BLENDER_SUPPORT_UPDATE_GOLDENS=1` to rewrite the goldens.
-`BlenderSupportBlocksTests` checks the blocks on the CPU and renders
+Run them with `EACP_MODELS_UPDATE_GOLDENS=1` to rewrite the goldens.
+`EACPModelsBlocksTests` checks the blocks on the CPU and renders
 BlocksScene's scene, skipping the renders without a GPU; it writes its
 images to `build/Tests/GoldenOutput/Blocks/`.
 
@@ -710,11 +710,11 @@ suites are apps too, which the simulator runs, reading the assets from the
 source and build trees:
 
 ```bash
-xcrun simctl install booted build-ios/Tests/Debug-iphonesimulator/BlenderSupportTests.app
-xcrun simctl launch --console-pty booted com.eacpblendersupport.tests
+xcrun simctl install booted build-ios/Tests/Debug-iphonesimulator/EACPModelsTests.app
+xcrun simctl launch --console-pty booted com.eacpmodels.tests
 ```
 
-`BlenderSupportRenderTests` is `com.eacpblendersupport.rendertests`.
+`EACPModelsRenderTests` is `com.eacpmodels.rendertests`.
 
 ### Android
 
@@ -730,18 +730,18 @@ the SDK (`$ANDROID_HOME`, else Android Studio's). The configure writes an
 Android Studio project, one module per app, into
 `build-android/AndroidStudio`; open it in Studio, or build the APKs with
 `./gradlew assembleDebug` there (`-DEACP_ANDROID_ABIS=arm64-v8a` builds one
-ABI rather than two). `RunBlenderSupportTestsOnAndroid` and
-`RunBlenderSupportRenderTestsOnAndroid` push a suite and the files it reads
+ABI rather than two). `RunEACPModelsTestsOnAndroid` and
+`RunEACPModelsRenderTestsOnAndroid` push a suite and the files it reads
 to the device or emulator `adb` reaches and run it there:
 
 ```bash
-cmake --build build-android --target RunBlenderSupportTestsOnAndroid
+cmake --build build-android --target RunEACPModelsTestsOnAndroid
 ```
 
 ## Import dependencies
 
 CPM fetches pinned revisions from `CMake/ImportDependencies.cmake`. These are
-private to `blender-support`.
+private to `eacp-models`.
 
 - [cgltf](https://github.com/jkuhlmann/cgltf) (MIT) parses glTF and GLB.
 - [stb_image](https://github.com/nothings/stb) (public domain or MIT) provides

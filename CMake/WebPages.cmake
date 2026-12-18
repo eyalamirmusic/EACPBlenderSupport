@@ -1,7 +1,7 @@
-# blender_web_single_page(<target>)
+# eacp_models_web_single_page(<target>)
 #
 # On the web (Emscripten), adds <target>-page, not part of all, which writes
-# <target>.html to BLENDER_WEB_PAGES_DIRECTORY (default <build>/WebPages):
+# <target>.html to EACP_MODELS_WEB_PAGES_DIRECTORY (default <build>/WebPages):
 # eacp's own page for the app, <target>.html beside <target>.js, with the
 # script inside it (WebPages/SinglePage.mjs, run with the toolchain's node).
 # The script carries the wasm and whatever the app embeds, so the one file is
@@ -9,46 +9,46 @@
 # 100 MB, a Release one a few. Needs EACP_WEB_SINGLE_FILE (eacp's default),
 # and does nothing without it or off the web.
 #
-# blender_web_write_page_index(<title>)
+# eacp_models_web_write_page_index(<title>)
 #
-# Writes index.html to BLENDER_WEB_PAGES_DIRECTORY, linking every page
-# blender_web_single_page made so far under its app's DISPLAY_NAME and
+# Writes index.html to EACP_MODELS_WEB_PAGES_DIRECTORY, linking every page
+# eacp_models_web_single_page made so far under its app's DISPLAY_NAME and
 # DESCRIPTION, and adds web-pages, which builds them all.
 
-set(BLENDER_WEB_SINGLE_PAGE_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/WebPages/SinglePage.mjs")
+set(EACP_MODELS_WEB_SINGLE_PAGE_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/WebPages/SinglePage.mjs")
 
-if (NOT BLENDER_WEB_PAGES_DIRECTORY)
-    set(BLENDER_WEB_PAGES_DIRECTORY "${PROJECT_BINARY_DIR}/WebPages")
+if (NOT EACP_MODELS_WEB_PAGES_DIRECTORY)
+    set(EACP_MODELS_WEB_PAGES_DIRECTORY "${PROJECT_BINARY_DIR}/WebPages")
 endif ()
 
-function(blender_web_single_page target)
+function(eacp_models_web_single_page target)
     if (NOT EMSCRIPTEN OR NOT EACP_WEB_SINGLE_FILE)
         return()
     endif ()
 
     if (NOT CMAKE_CROSSCOMPILING_EMULATOR)
-        message(FATAL_ERROR "blender_web_single_page(${target}): no node "
+        message(FATAL_ERROR "eacp_models_web_single_page(${target}): no node "
                 "(CMAKE_CROSSCOMPILING_EMULATOR) to write the page with")
     endif ()
 
     set(page "$<TARGET_FILE_DIR:${target}>/$<TARGET_FILE_BASE_NAME:${target}>.html")
-    set(output "${BLENDER_WEB_PAGES_DIRECTORY}/${target}.html")
+    set(output "${EACP_MODELS_WEB_PAGES_DIRECTORY}/${target}.html")
 
     add_custom_command(OUTPUT "${output}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory
-            "${BLENDER_WEB_PAGES_DIRECTORY}"
+            "${EACP_MODELS_WEB_PAGES_DIRECTORY}"
             COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR}
-            "${BLENDER_WEB_SINGLE_PAGE_SCRIPT}"
+            "${EACP_MODELS_WEB_SINGLE_PAGE_SCRIPT}"
             "${page}" "$<TARGET_FILE:${target}>" "${output}"
-            DEPENDS ${target} "${page}" "${BLENDER_WEB_SINGLE_PAGE_SCRIPT}"
+            DEPENDS ${target} "${page}" "${EACP_MODELS_WEB_SINGLE_PAGE_SCRIPT}"
             COMMENT "Writing ${target} as one page"
             VERBATIM)
 
     add_custom_target(${target}-page DEPENDS "${output}")
-    set_property(GLOBAL APPEND PROPERTY BLENDER_WEB_PAGES ${target})
+    set_property(GLOBAL APPEND PROPERTY EACP_MODELS_WEB_PAGES ${target})
 endfunction()
 
-function(blender_web_html_escape out_var text)
+function(eacp_models_web_html_escape out_var text)
     string(REPLACE "&" "&amp;" text "${text}")
     string(REPLACE "<" "&lt;" text "${text}")
     string(REPLACE ">" "&gt;" text "${text}")
@@ -56,14 +56,14 @@ function(blender_web_html_escape out_var text)
     set(${out_var} "${text}" PARENT_SCOPE)
 endfunction()
 
-function(blender_web_write_page_index title)
-    get_property(apps GLOBAL PROPERTY BLENDER_WEB_PAGES)
+function(eacp_models_web_write_page_index title)
+    get_property(apps GLOBAL PROPERTY EACP_MODELS_WEB_PAGES)
 
     if (NOT apps)
         return()
     endif ()
 
-    blender_web_html_escape(title "${title}")
+    eacp_models_web_html_escape(title "${title}")
     set(entries "")
 
     foreach (app IN LISTS apps)
@@ -78,13 +78,13 @@ function(blender_web_write_page_index title)
             set(description "")
         endif ()
 
-        blender_web_html_escape(name "${name}")
-        blender_web_html_escape(description "${description}")
+        eacp_models_web_html_escape(name "${name}")
+        eacp_models_web_html_escape(description "${description}")
         string(APPEND entries "    <li><a href=\"${app}.html\">${name}</a>"
                 "<p>${description}</p></li>\n")
     endforeach ()
 
-    file(WRITE "${BLENDER_WEB_PAGES_DIRECTORY}/index.html" "<!DOCTYPE html>
+    file(WRITE "${EACP_MODELS_WEB_PAGES_DIRECTORY}/index.html" "<!DOCTYPE html>
 <html lang=\"en\">
 <head>
 <meta charset=\"utf-8\">

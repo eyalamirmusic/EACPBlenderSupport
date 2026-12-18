@@ -1,11 +1,11 @@
-#include <BlenderSupport/BlenderSupport.h>
+#include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
 
 #include <cmath>
 
 using namespace nano;
-using namespace BlenderSupport;
+using namespace EACPModels;
 using eacp::Maths::dot;
 
 namespace

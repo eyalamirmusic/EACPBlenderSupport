@@ -1,6 +1,6 @@
 #include "DrawnCorners.h"
 
-#include <BlenderSupport/BlenderSupport.h>
+#include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Threads/EventLoop.h>
@@ -19,7 +19,7 @@ using eacp::ScopedEnv;
 using eacp::TemporaryFile;
 using eacp::Time::MS;
 namespace Files = eacp::Files;
-using namespace BlenderSupport;
+using namespace EACPModels;
 
 namespace
 {
@@ -149,7 +149,7 @@ auto tBlendMissingFile = test("BlendImport/missingBlendFileIsAnError") = []
     check(contains(result.error, "no-such-scene.blend"), result.error);
 };
 
-#if defined(BLENDER_FAKE_BLENDER) && defined(BLENDER_OWN_ASSET_DIRECTORY)
+#if defined(BLENDER_FAKE_BLENDER) && defined(EACP_MODELS_OWN_ASSET_DIRECTORY)
 namespace
 {
 FilePath fakeBlender()
@@ -166,7 +166,7 @@ BlendImportOptions withFakeBlender()
 
 FilePath ownAsset(std::string_view name)
 {
-    return FilePath(BLENDER_OWN_ASSET_DIRECTORY) / name;
+    return FilePath(EACP_MODELS_OWN_ASSET_DIRECTORY) / name;
 }
 
 // A .glb under a .blend name: what the fake Blender "exports" is the file.
@@ -275,7 +275,7 @@ auto tLiveBlend = test("LiveModel/blendIsExportedThroughBlenderOnEverySave") = [
 };
 
 // The RealBlender tests run a Blender that findBlender finds (set
-// BLENDER_SUPPORT_BLENDER to pick one) and pass without checking anything
+// EACP_MODELS_BLENDER to pick one) and pass without checking anything
 // where there is none, so boxes without Blender stay green.
 namespace
 {
