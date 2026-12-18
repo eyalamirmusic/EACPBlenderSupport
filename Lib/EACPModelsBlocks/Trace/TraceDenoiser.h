@@ -1,0 +1,129 @@
+#pragma once
+
+#include "TraceTypes.h"
+
+#include <optional>
+
+// A traced signal's denoiser: temporal accumulation, then an edge-aware
+// a-trous wavelet filter (5x5 B3-spline taps, the step doubling each pass),
+// both steered by a guide of each pixel's normal and depth, and the result
+// written to an RGBA16Float texture a composite samples.
+//
+// The signal is one float4 per pixel, pixel (x, y) at y * width + x. The guide
+// is one float4 (normal, depth) per pixel, every guideStride records: 2 reads
+// the closest hits of the primary rays (a TraceHit's first record) directly.
+// A depth below zero is a pixel with nothing in it, which no neighbour is
+// blended into. History is rejected where the normal or depth moved; there is
+// no reprojection yet, so a moving camera resets it.
+namespace EACPModels::Blocks
+{
+struct TraceDenoiserSettings
+{
+    bool temporal = true;
+    float maxHistory = 32.f;
+    // A pixel keeps its history while its normal stays within this cosine and
+    // its depth within this fraction.
+    float historyNormal = 0.9f;
+    float historyDepth = 0.05f;
+    int iterations = 3;
+    // The filter's edge stops: the power of the normals' cosine, the allowed
+    // depth difference as a fraction of depth per pixel of step, and the
+    // allowed luminance difference (narrowed as history grows).
+    float normalPower = 64.f;
+    float depthSigma = 0.02f;
+    float luminanceSigma = 1.f;
+};
+
+struct TemporalAccumulationKernel final : GPU::ComputeProgram
+{
+    TemporalAccumulationKernel() { compile(); }
+
+    void define() override;
+
+    GPU::Uniform<GPU::InputBuffer> signal;
+    GPU::Uniform<GPU::InputBuffer> guide;
+    GPU::Uniform<GPU::OutputBuffer> history;
+    GPU::Uniform<GPU::OutputBuffer> historyGuide;
+    GPU::Uniform<GPU::UInt> guideStride;
+    // x: the longest history, y: the normal cosine, z: the depth fraction.
+    GPU::Uniform<GPU::Float4> limits;
+
+    EACP_SHADER(signal, guide, history, historyGuide, guideStride, limits)
+};
+
+// One a-trous pass: source to target, taps step pixels apart. The source's
+// w is the history length the luminance stop narrows with.
+struct AtrousKernel final : GPU::ComputeProgram
+{
+    AtrousKernel() { compile(); }
+
+    void define() override;
+
+    GPU::Uniform<GPU::InputBuffer> source;
+    GPU::Uniform<GPU::InputBuffer> guide;
+    GPU::Uniform<GPU::OutputBuffer> target;
+    GPU::Uniform<GPU::UInt> guideStride;
+    GPU::Uniform<GPU::Int> step;
+    // x: normal power, y: depth sigma, z: luminance sigma.
+    GPU::Uniform<GPU::Float4> stops;
+
+    EACP_SHADER(source, guide, target, guideStride, step, stops)
+};
+
+// A signal buffer into an RGBA16Float texture, pixel for pixel.
+struct SignalToTextureKernel final : GPU::ComputeProgram
+{
+    SignalToTextureKernel() { compile(); }
+
+    void define() override;
+
+    GPU::Uniform<GPU::InputBuffer> source;
+    GPU::Uniform<GPU::StorageTexture2D<GPU::TextureFormat::RGBA16Float>> target;
+
+    EACP_SHADER(source, target)
+};
+
+class TraceDenoiser
+{
+public:
+    TraceDenoiser();
+    ~TraceDenoiser();
+
+    // Sizes the history and the result, clearing the history when the size
+    // changes. False without a device or when the kernels did not build.
+    bool resize(int width, int height);
+
+    // Forgets the history: the next frame starts accumulating afresh.
+    void reset();
+
+    // Records the denoise of signal into the pass: result() and
+    // resultBuffer() hold it once the pass has run.
+    void denoise(GPU::ComputePass& pass,
+                 const GPU::Buffer& signal,
+                 const GPU::Buffer& guide,
+                 int guideStride,
+                 const TraceDenoiserSettings& settings = {});
+
+    const GPU::Texture* result() const;
+
+    // The same pixels as float4 records.
+    const GPU::Buffer* resultBuffer() const;
+
+    int width() const { return currentWidth; }
+    int height() const { return currentHeight; }
+
+private:
+    bool prepareKernels();
+
+    int currentWidth = 0;
+    int currentHeight = 0;
+    OwningPointer<TemporalAccumulationKernel> temporal;
+    OwningPointer<AtrousKernel> atrous;
+    OwningPointer<SignalToTextureKernel> toTexture;
+    std::optional<GPU::Buffer> history;
+    std::optional<GPU::Buffer> historyGuide;
+    Array<std::optional<GPU::Buffer>, 2> scratch;
+    std::optional<GPU::Texture> texture;
+    const GPU::Buffer* lastResult = nullptr;
+};
+} // namespace EACPModels::Blocks

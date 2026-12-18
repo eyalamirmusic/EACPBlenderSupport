@@ -41,3 +41,4 @@
 #include "Temporal/TemporalResolveProgram.h"
 #include "Textures/ImageTextures.h"
 #include "Textures/TextureArrays.h"
+#include "Trace/Trace.h"

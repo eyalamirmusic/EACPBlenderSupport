@@ -31,7 +31,15 @@ target_sources(eacp-models-blocks PRIVATE
         Temporal/TemporalJitter.cpp
         Temporal/TemporalResolveProgram.cpp
         Textures/ImageTextures.cpp
-        Textures/TextureArrays.cpp)
+        Textures/TextureArrays.cpp
+        Trace/Bvh.cpp
+        Trace/CameraRays.cpp
+        Trace/ComputeTraceKernels.cpp
+        Trace/ComputeTracer.cpp
+        Trace/SceneBvh.cpp
+        Trace/TraceComposite.cpp
+        Trace/TraceDenoiser.cpp
+        Trace/Tracer.cpp)
 
 target_include_directories(eacp-models-blocks PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 

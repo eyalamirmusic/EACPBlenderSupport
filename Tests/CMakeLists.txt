@@ -190,6 +190,7 @@ if (TARGET eacp-models-render)
                 SkinningRenderTests.cpp
                 TemporalRenderTests.cpp
                 TouchNavigationTests.cpp
+                TraceRenderTests.cpp
                 TransmissionRenderTests.cpp
             TARGETS eacp-models-render eacp-test-support)
 
@@ -221,6 +222,7 @@ if (TARGET eacp-models-blocks)
                 BlocksRenderTests.cpp
                 BlocksTextureTests.cpp
                 TemporalTests.cpp
+                TraceTests.cpp
                 "${PROJECT_SOURCE_DIR}/Apps/BlocksScene/BlocksSceneView.cpp"
                 "${PROJECT_SOURCE_DIR}/Apps/BlocksScene/SceneSurfaceProgram.cpp"
             TARGETS eacp-models-blocks)
@@ -232,6 +234,12 @@ if (TARGET eacp-models-blocks)
     if (TARGET eacp-models-blocks-shaders)
         target_compile_definitions(EACPModelsBlocksTests PRIVATE
                 EACP_MODELS_BLOCKS_PRECOMPILED=1)
+    endif ()
+
+    # The trace back end on the device. On the web these run as pages in
+    # headless Chrome instead (EACPModelsTraceWebTests), node having no WebGPU.
+    if (NOT EMSCRIPTEN)
+        target_sources(EACPModelsBlocksTests PRIVATE TraceDeviceTests.cpp)
     endif ()
     eacp_models_add_ios_test_bundle(EACPModelsBlocksTests
             com.eacpmodels.blockstests)
@@ -343,6 +351,23 @@ if (EMSCRIPTEN)
             list(APPEND web_suites ${suite})
         endif ()
     endforeach ()
+
+    # The trace kernels on WebGPU: the compute back end's device cases as
+    # pages in headless Chrome, which is what shows they fit WebGPU's default
+    # limits. A page has no file system, and a readback waits on the nested
+    # pump, as in eacp's own GPUTests.
+    if (TARGET eacp-models-blocks)
+        nano_add_executable(EACPModelsTraceWebTests
+                SOURCES TraceDeviceTests.cpp
+                TARGETS eacp-models-blocks)
+        eacp_web_link_options(trace_web_link_options)
+        target_link_options(EACPModelsTraceWebTests PRIVATE ${trace_web_link_options})
+        target_link_libraries(EACPModelsTraceWebTests PRIVATE eacp-core-nested-pump)
+        set_target_properties(EACPModelsTraceWebTests PROPERTIES
+                EACP_WEB_NESTED_PUMP TRUE)
+        eacp_web_discover_tests(EACPModelsTraceWebTests HEADLESS)
+        list(APPEND web_suites EACPModelsTraceWebTests)
+    endif ()
 
     file(WRITE "${CMAKE_BINARY_DIR}/CTestCustom.cmake"
             "set(CTEST_CUSTOM_TESTS_IGNORE ${web_suites})\n")
