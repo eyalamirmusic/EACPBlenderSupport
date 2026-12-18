@@ -318,6 +318,11 @@ if (TARGET ClockworkWorkshop)
     endif ()
 endif ()
 
+# The vault Assets/src/Vault.py generates: its committed export is current.
+if (TARGET VaultAsset)
+    blender_add_export_freshness_tests(VaultAsset)
+endif ()
+
 # The web runs the suites under node on the host's file system, so the asset
 # paths above resolve, with one ctest entry per group, as eacp registers its
 # own; the render suite stands down there, node having no WebGPU device. The
