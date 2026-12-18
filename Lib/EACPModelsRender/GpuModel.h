@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MaterialMaps.h"
+#include "Tracing/TraceGeometry.h"
 
 #include <EACPModels/Maths/UvTransform.h>
 #include <EACPModels/Model/Model.h>
@@ -221,6 +222,10 @@ struct GpuModel
 
     // The LTC and sheen tables (shadingTableRecords) PbrShader reads.
     std::optional<GPU::Buffer> shadingTables;
+
+    // The geometry RenderOptions' ray-traced lighting runs over, kept on the
+    // CPU (makeTraceGeometry).
+    TraceGeometry traceGeometry;
 
     static GpuModel upload(const Model& model);
     bool isValid() const;

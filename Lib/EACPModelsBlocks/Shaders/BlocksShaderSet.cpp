@@ -1,13 +1,19 @@
 #include "../Bloom/BloomComposite.h"
 #include "../Exposure/ExposurePrograms.h"
+#include "../Focus/DepthOfFieldPrograms.h"
 #include "../Program/BlockVariants.h"
 #include "../Shadows/ShadowCasters.h"
 #include "../Sky/GradientSkyProgram.h"
 #include "../Temporal/TemporalResolveProgram.h"
 #include "../Trace/CameraRays.h"
 #include "../Trace/ComputeTraceKernels.h"
+#include "../Trace/HitShading.h"
+#include "../Trace/SurfaceRays.h"
 #include "../Trace/TraceComposite.h"
 #include "../Trace/TraceDenoiser.h"
+#include "../Trace/TraceResolve.h"
+#include "../Trace/TraceSurfaces.h"
+#include "../Volumetrics/LightShaftPrograms.h"
 
 #include <eacp/GPU/Codegen/ShaderSets.h>
 
@@ -36,4 +42,12 @@ EACP_SHADER_SET()
     visit<CameraRayKernel, ClosestHitKernel, AnyHitKernel>();
     visit<TemporalAccumulationKernel, AtrousKernel, SignalToTextureKernel>();
     visit<TraceCompositeKernel>();
+    visit<GBufferSurfaceKernel, HitSurfaceKernel>();
+    visit<OcclusionRayKernel, ShadowRayKernel, ReflectionRayKernel>();
+    visit<ReflectionShadingKernel>();
+    visit<VisibilityResolveKernel,
+          RadianceResolveKernel,
+          TracedLightingComposeKernel>();
+    visit<LightShaftMarchProgram, LightShaftCompositeProgram>();
+    visit<DepthOfFieldProgram>();
 }

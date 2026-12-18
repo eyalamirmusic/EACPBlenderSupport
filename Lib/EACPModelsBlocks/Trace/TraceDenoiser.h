@@ -13,8 +13,11 @@
 // is one float4 (normal, depth) per pixel, every guideStride records: 2 reads
 // the closest hits of the primary rays (a TraceHit's first record) directly.
 // A depth below zero is a pixel with nothing in it, which no neighbour is
-// blended into. History is rejected where the normal or depth moved; there is
-// no reprojection yet, so a moving camera resets it.
+// blended into. Given a G-buffer's motion target (GBufferTargets::getMotion,
+// uv motion in xy), each pixel's history is read where its surface was last
+// frame, so it survives the camera and objects moving; without one it is read
+// in place. Either way it is rejected where the normal or depth it was
+// gathered on differs, or where the surface came from off the screen.
 namespace EACPModels::Blocks
 {
 struct TraceDenoiserSettings
@@ -34,21 +37,36 @@ struct TraceDenoiserSettings
     float luminanceSigma = 1.f;
 };
 
+// Last frame's history and guide in, this frame's out: two buffers each,
+// swapped every frame, since a pixel reads its history from where it moved
+// from.
 struct TemporalAccumulationKernel final : GPU::ComputeProgram
 {
-    TemporalAccumulationKernel() { compile(); }
+    TemporalAccumulationKernel();
 
     void define() override;
 
     GPU::Uniform<GPU::InputBuffer> signal;
     GPU::Uniform<GPU::InputBuffer> guide;
+    GPU::Uniform<GPU::InputBuffer> previousHistory;
+    GPU::Uniform<GPU::InputBuffer> previousGuide;
     GPU::Uniform<GPU::OutputBuffer> history;
     GPU::Uniform<GPU::OutputBuffer> historyGuide;
+    GPU::Uniform<GPU::Texture2D> motion;
     GPU::Uniform<GPU::UInt> guideStride;
-    // x: the longest history, y: the normal cosine, z: the depth fraction.
+    // x: the longest history, y: the normal cosine, z: the depth fraction,
+    // w: 1 to reproject through motion, 0 to read in place.
     GPU::Uniform<GPU::Float4> limits;
 
-    EACP_SHADER(signal, guide, history, historyGuide, guideStride, limits)
+    EACP_SHADER(signal,
+                guide,
+                previousHistory,
+                previousGuide,
+                history,
+                historyGuide,
+                motion,
+                guideStride,
+                limits)
 };
 
 // One a-trous pass: source to target, taps step pixels apart. The source's
@@ -88,6 +106,8 @@ class TraceDenoiser
 public:
     TraceDenoiser();
     ~TraceDenoiser();
+    TraceDenoiser(TraceDenoiser&&) noexcept;
+    TraceDenoiser& operator=(TraceDenoiser&&) noexcept;
 
     // Sizes the history and the result, clearing the history when the size
     // changes. False without a device or when the kernels did not build.
@@ -97,12 +117,15 @@ public:
     void reset();
 
     // Records the denoise of signal into the pass: result() and
-    // resultBuffer() hold it once the pass has run.
+    // resultBuffer() hold it once the pass has run. motion, when given, is a
+    // G-buffer motion target the history is reprojected through, of any size
+    // (it is read at each pixel's centre in uv).
     void denoise(GPU::ComputePass& pass,
                  const GPU::Buffer& signal,
                  const GPU::Buffer& guide,
                  int guideStride,
-                 const TraceDenoiserSettings& settings = {});
+                 const TraceDenoiserSettings& settings = {},
+                 const GPU::Texture* motion = nullptr);
 
     const GPU::Texture* result() const;
 
@@ -120,9 +143,12 @@ private:
     OwningPointer<TemporalAccumulationKernel> temporal;
     OwningPointer<AtrousKernel> atrous;
     OwningPointer<SignalToTextureKernel> toTexture;
-    std::optional<GPU::Buffer> history;
-    std::optional<GPU::Buffer> historyGuide;
-    Array<std::optional<GPU::Buffer>, 2> scratch;
+    // Two of each once sized.
+    Vector<GPU::Buffer> histories;
+    Vector<GPU::Buffer> historyGuides;
+    int latestHistory = 0;
+    Vector<GPU::Buffer> scratch;
+    std::optional<GPU::Texture> stillMotion;
     std::optional<GPU::Texture> texture;
     const GPU::Buffer* lastResult = nullptr;
 };

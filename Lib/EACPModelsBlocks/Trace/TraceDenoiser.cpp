@@ -1,5 +1,6 @@
 #include "TraceDenoiser.h"
 
+#include <algorithm>
 #include <cstdlib>
 
 namespace EACPModels::Blocks
@@ -21,23 +22,45 @@ Buffer zeroedRecords(int count)
     return Device::shared().makeBuffer(records, BufferUsage::Storage);
 }
 
-bool valid(const std::optional<Buffer>& buffer)
+bool allValid(const Vector<Buffer>& buffers)
 {
-    return buffer.has_value() && buffer->isValid();
+    return buffers.size() == 2
+           && std::all_of(buffers.begin(),
+                          buffers.end(),
+                          [](const Buffer& buffer) { return buffer.isValid(); });
 }
 } // namespace
+
+TemporalAccumulationKernel::TemporalAccumulationKernel()
+{
+    motion.sampling =
+        TextureSampling {TextureFilter::Nearest, TextureAddressMode::Clamp};
+    compile();
+}
 
 void TemporalAccumulationKernel::define()
 {
     auto p = threadPosition();
-    auto index = p.y * gridWidth() + p.x;
+    auto width = gridWidth();
+    auto height = gridHeight();
+    auto index = p.y * width + p.x;
     auto current = signal.read4(index);
     auto surface = guide.read4(index * guideStride);
-    auto previous = historyGuide.read4(index);
-    auto past = history.read4(index);
+
+    auto size = float2(toFloat(width), toFloat(height));
+    auto uv = (float2(toFloat(p.x), toFloat(p.y)) + 0.5f) / size;
+    auto moved = sampleLevel(motion, uv, 0.f).xy() * limits.w();
+    auto previousUv = uv - moved;
+    auto onScreen = previousUv.x() >= 0.f && previousUv.x() < 1.f
+                    && previousUv.y() >= 0.f && previousUv.y() < 1.f;
+    auto previousPixel = min(max(floor(previousUv * size), 0.f), size - 1.f);
+    auto previousIndex =
+        toUInt(previousPixel.y()) * width + toUInt(previousPixel.x());
+    auto previous = previousGuide.read4(previousIndex);
+    auto past = previousHistory.read4(previousIndex);
 
     auto sameSurface =
-        surface.w() >= 0.f && previous.w() >= 0.f
+        onScreen && surface.w() >= 0.f && previous.w() >= 0.f
         && dot(surface.xyz(), previous.xyz()) > limits.y()
         && abs(surface.w() - previous.w()) <= limits.z() * surface.w();
     auto count = select(sameSurface, min(past.w() + 1.f, limits.x()), 1.f);
@@ -105,6 +128,8 @@ void SignalToTextureKernel::define()
 
 TraceDenoiser::TraceDenoiser() = default;
 TraceDenoiser::~TraceDenoiser() = default;
+TraceDenoiser::TraceDenoiser(TraceDenoiser&&) noexcept = default;
+TraceDenoiser& TraceDenoiser::operator=(TraceDenoiser&&) noexcept = default;
 
 bool TraceDenoiser::prepareKernels()
 {
@@ -135,10 +160,19 @@ bool TraceDenoiser::resize(int width, int height)
     lastResult = nullptr;
 
     auto pixels = width * height;
-    history = zeroedRecords(pixels);
-    historyGuide = zeroedRecords(pixels);
-    scratch[0] = zeroedRecords(pixels);
-    scratch[1] = zeroedRecords(pixels);
+
+    histories.clear();
+    historyGuides.clear();
+    scratch.clear();
+
+    for (int i = 0; i < 2; ++i)
+    {
+        histories.add(zeroedRecords(pixels));
+        historyGuides.add(zeroedRecords(pixels));
+        scratch.add(zeroedRecords(pixels));
+    }
+
+    latestHistory = 0;
 
     auto descriptor = TextureDescriptor {};
     descriptor.width = width;
@@ -147,28 +181,43 @@ bool TraceDenoiser::resize(int width, int height)
     descriptor.computeWrite = true;
     texture = Device::shared().makeTexture(descriptor);
 
-    return valid(history) && valid(historyGuide) && valid(scratch[0])
-           && valid(scratch[1]) && texture->isValid();
+    if (!stillMotion.has_value())
+    {
+        auto still = TextureDescriptor {};
+        still.width = 1;
+        still.height = 1;
+        still.format = TextureFormat::RGBA16Float;
+        auto zero = Array<std::uint16_t, 4> {};
+        stillMotion = Device::shared().makeTexture(still, zero.data());
+    }
+
+    return allValid(histories) && allValid(historyGuides) && allValid(scratch)
+           && texture->isValid() && stillMotion->isValid();
 }
 
 void TraceDenoiser::reset()
 {
-    if (!valid(history))
+    if (!allValid(histories) || !allValid(historyGuides))
         return;
 
     auto zeroes = Vector<Vec4>(currentWidth * currentHeight);
     auto bytes = static_cast<std::int64_t>(zeroes.size() * sizeof(Vec4));
-    history->update(zeroes.data(), bytes);
-    historyGuide->update(zeroes.data(), bytes);
+
+    for (int i = 0; i < 2; ++i)
+    {
+        histories[i].update(zeroes.data(), bytes);
+        historyGuides[i].update(zeroes.data(), bytes);
+    }
 }
 
 void TraceDenoiser::denoise(ComputePass& pass,
                             const Buffer& signal,
                             const Buffer& guide,
                             int guideStride,
-                            const TraceDenoiserSettings& settings)
+                            const TraceDenoiserSettings& settings,
+                            const Texture* motion)
 {
-    if (!valid(history) || !prepareKernels())
+    if (!allValid(histories) || !allValid(scratch) || !prepareKernels())
         return;
 
     auto stride = static_cast<std::uint32_t>(guideStride);
@@ -176,20 +225,29 @@ void TraceDenoiser::denoise(ComputePass& pass,
 
     if (settings.temporal)
     {
+        auto previous = latestHistory;
+        auto next = 1 - previous;
+        auto reprojects = motion != nullptr && motion->isValid();
         temporal->signal = signal;
         temporal->guide = guide;
-        temporal->history = *history;
-        temporal->historyGuide = *historyGuide;
+        temporal->previousHistory = histories[previous];
+        temporal->previousGuide = historyGuides[previous];
+        temporal->history = histories[next];
+        temporal->historyGuide = historyGuides[next];
+        temporal->motion = reprojects ? *motion : *stillMotion;
         temporal->guideStride = stride;
-        temporal->limits = Vec4 {
-            settings.maxHistory, settings.historyNormal, settings.historyDepth, 0.f};
+        temporal->limits = Vec4 {settings.maxHistory,
+                                 settings.historyNormal,
+                                 settings.historyDepth,
+                                 reprojects ? 1.f : 0.f};
         pass.dispatch(*temporal, currentWidth, currentHeight);
-        current = &*history;
+        current = &histories[next];
+        latestHistory = next;
     }
 
     for (int i = 0; i < settings.iterations; ++i)
     {
-        auto& target = *scratch[i % 2];
+        auto& target = scratch[i % 2];
         atrous->source = *current;
         atrous->guide = guide;
         atrous->target = target;

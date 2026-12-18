@@ -124,6 +124,9 @@ into a pass the caller opened.
 | `Exposure/` | `AutoExposure`, the scene's mean log luminance measured and adapted on the GPU into a 1 x 1 texture; `ExposureUniforms` with `exposureOf` for a game's present program; `AutoExposureSettings`, `adaptLuminance` |
 | `Grading/` | `ColourGradingUniforms` with `applyColourGrading` (contrast, saturation, lift, gamma, gain) for a game's present program; `ColourGradingSettings`, `gradeColour` |
 | `Quality/` | `QualityGovernor`, a level picked from the GPU's frame times |
+| `Trace/` | Ray tracing on compute: `Tracer` (`makeTracer`, the `ComputeTracer` back end over a two-level `SceneBvh` of `Bvh`s), camera and G-buffer rays, shading at hits, `TraceDenoiser` (temporal accumulation and a-trous passes); `TracedLighting`, ray-traced reflections, shadows and ambient occlusion from a G-buffer; `RayTracingTier` (`chooseRayTracingTier`: `Full`, or `Reduced` on the web) |
+| `Volumetrics/` | `LightShafts`, the light a thin haze scatters toward the camera, marched against the shadow maps for a sun and a spot; `LightShaftSettings` |
+| `Focus/` | `DepthOfField`, a thin lens's circle of confusion (`circleOfConfusion`) from the G-buffer's view depth, near and far in one gather; `DepthOfFieldSettings` |
 
 - **Variants.** A program's only variants are two pipeline overrides,
   `blocksShadowFilter` (0, 1, 4, 9 or 16 taps) and `blocksToneCurve` (0 to
@@ -220,6 +223,42 @@ into a pass the caller opened.
   curve. Disabled, both leave the picture exactly as it was. The PBR
   renderer has them as `RenderOptions::autoExposure` (with `exposure` as the
   compensation) and `RenderOptions::colourGrading`.
+- **Ray-traced lighting.** `TracedLighting` traces from the G-buffer's
+  surfaces, after the G-buffer and before the scene pass, in compute passes
+  of its own: `setScene` with the geometry and each instance's
+  `TraceMaterial` (refitted, not rebuilt, by `updateInstances`), `setLights`,
+  `setEnvironment`, then `render(frame, gBuffer, camera, settings)`.
+  Reflections are one bounce deep and replace the environment's where a
+  surface is smoother than the tier's `reflectionRoughnessCutoff`; shadows
+  cover up to three lights (rect lights first, which have no map), soft
+  from each light's size; occlusion darkens the ambient light within
+  `occlusionRadius`. Each effect is denoised on its own, reprojected through
+  the G-buffer's motion, and `result()` holds three records per trace pixel
+  for the scene's shader to read. The `RayTracingTier` sets the trace grid's
+  size, the rays per pixel, the roughness reached and the denoiser's passes:
+  `Full` traces every pixel, `Reduced` (the web's, by
+  `chooseRayTracingTier`) a quarter, with one ray of each kind. Either way
+  `fitTraceGrid` shrinks the grid where its largest buffer would pass
+  `maxTraceBindingBytes` (128 MiB, the smallest storage binding every
+  backend allows, WebGPU's default included), so a 1080p `Full` trace runs
+  on about two thirds of the pixels. The PBR
+  renderer turns them on with `RenderOptions::rtReflections`, `rtShadows`
+  and `rtAo` (`rayTracingTier`, `rtAoRadius`), all off by default, over the
+  trace geometry each `GpuModel` builds at upload (rest pose: skinning and
+  morphs are not followed; instanced nodes are), where glass and blended
+  surfaces leave `tracedOccluderMask` out of their instances' masks, so
+  they show in reflections but cast no traced shadow. Its `PbrShader` reads the
+  records in the `hasTracedLighting` variant.
+- **Light shafts and depth of field.** `LightShafts::render` marches the
+  haze behind each pixel at a reduced size against the shadow maps drawn
+  this frame, for the first sun and the first spot, and adds it to the
+  scene before the temporal resolve, which smooths the march's jitter.
+  `DepthOfField::render` blurs the scene by a thin lens's circle of
+  confusion (focus distance, focal length, f-number, sensor height, capped
+  at `maxRadiusPixels`), after the temporal resolve and before
+  auto-exposure and bloom. The PBR renderer has them as
+  `RenderOptions::lightShafts` and `RenderOptions::depthOfField`, off by
+  default; either turns the G-buffer on.
 
 `Apps/BlocksScene` is the worked example a game would follow: its view
 assembles every block in passes it opens, with one shadow map or, with

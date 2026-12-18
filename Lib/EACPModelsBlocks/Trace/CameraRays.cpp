@@ -28,6 +28,22 @@ TraceCamera TraceCamera::lookAt(
     return camera;
 }
 
+TraceCamera TraceCamera::fromView(const Mat4& view, float fovY, float aspect)
+{
+    auto row = [&](int index)
+    { return Vec3 {view.at(0, index), view.at(1, index), view.at(2, index)}; };
+
+    auto toWorld = view.inverted();
+    auto halfHeight = std::tan(fovY * 0.5f);
+
+    auto camera = TraceCamera {};
+    camera.eye = {toWorld.at(3, 0), toWorld.at(3, 1), toWorld.at(3, 2)};
+    camera.forward = normalize(row(2) * -1.f);
+    camera.right = normalize(row(0)) * (halfHeight * aspect);
+    camera.up = normalize(row(1)) * halfHeight;
+    return camera;
+}
+
 TraceRay TraceCamera::rayThrough(int x, int y, int width, int height) const
 {
     auto u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width) * 2.f - 1.f;

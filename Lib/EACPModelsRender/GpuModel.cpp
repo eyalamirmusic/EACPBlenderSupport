@@ -1,6 +1,7 @@
 #include "GpuModel.h"
 
 #include "PbrBinding.h"
+#include "Tracing/TracedScene.h"
 
 #include <EACPModels/Animation/Hierarchy.h>
 #include <EACPModels/Animation/SkinPalette.h>
@@ -664,6 +665,7 @@ GpuModel GpuModel::upload(const Model& model)
     uploadMaterialMaps(device, model, result);
     uploadMeshes(device, model, result);
     collectDrawInstances(device, model, result);
+    result.traceGeometry = makeTraceGeometry(model, result);
     uploadLights(device, model, result);
     result.fallbackStorageBuffer.emplace(makeFallbackStorageBuffer(device));
     result.identityInstanceBuffer.emplace(makeIdentityInstanceBuffer(device));

@@ -22,7 +22,8 @@ dependency fetched through CPM, never vendored or edited here.
 - `Lib/EACPModelsBlocks` — the `eacp-models-blocks` static library,
   namespace `EACPModels::Blocks`: pieces a game builds its own renderer
   from (`Program`, `Mesh`, `Culling`, `Instances`, `Shadows`, `Shading`,
-  `Sky`, `Quality`, `Bloom`, `GBuffer`, `Temporal`, `Exposure`, `Grading`).
+  `Sky`, `Quality`, `Bloom`, `GBuffer`, `Temporal`, `Exposure`, `Grading`,
+  `Trace`, `Volumetrics`, `Focus`).
   `Apps/BlocksScene` assembles them as a game would.
 - `Lib/EACPModelsRender` — the `eacp-models-render` PBR renderer, namespace
   `EACPModels::Render`, included as `<EACPModelsRender/EACPModelsRender.h>`.
@@ -142,7 +143,17 @@ which fetch eacp themselves share one copy.
   transforms it keeps, then resolves through the blocks'
   `TemporalAntialiasing`; `TonemapShader` reads the blocks' `AutoExposure`
   and colour grading through uniforms, which add no variants. Keep the
-  jitter, resolve, exposure and grading maths in the blocks.
+  jitter, resolve, exposure and grading maths in the blocks. Its ray-traced
+  lighting (`RenderOptions::rtReflections`, `rtShadows`, `rtAo`, all off by
+  default) runs the blocks' `TracedLighting` over the trace geometry each
+  `GpuModel` builds at upload (`Tracing/`, rest pose, placements refitted
+  per frame) after the G-buffer, and `PbrShader` reads its records in the
+  `hasTracedLighting` variant (listed for D3D12 in `PrecompiledVariants.h`);
+  the blocks' trace kernels are compute programs precompiled with the
+  blocks' other programs. `RenderOptions::lightShafts` and `depthOfField`
+  draw the blocks' `LightShafts` (before the temporal resolve) and
+  `DepthOfField` (after it). Keep the tracing, denoising, march and lens
+  maths in the blocks.
 - New sources go in the module's `CMakeLists.txt` under `target_sources(...)`.
   Platform-specific ones carry the platform as a suffix, as in eacp:
   `Thing-Linux.cpp`, `-Windows`, `-macOS`, `-Apple` (`.mm` for Objective-C++).

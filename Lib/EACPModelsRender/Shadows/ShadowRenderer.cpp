@@ -534,6 +534,17 @@ void ShadowRenderer::writeRecords(const ShadowSettings& settings,
     records = recordBuffers->write(data.data(), bytes);
 }
 
+Blocks::CascadedShadowMap* ShadowRenderer::drawnCascades()
+{
+    return hasMaps() && !frameDrawn.cascades.empty() ? &cascadeMaps : nullptr;
+}
+
+Blocks::SpotShadowMaps* ShadowRenderer::drawnSpots()
+{
+    return hasMaps() && !frameDrawn.spotViewProjections.empty() ? &spotMaps
+                                                                : nullptr;
+}
+
 void ShadowRenderer::bind(PbrShader& shader, const GpuModel& model)
 {
     ensureStandIns(nullptr);

@@ -48,6 +48,7 @@ struct PbrFeatures
     bool diffuseTransmission = false;
     bool flakes = false;
     bool multiscatter = false;
+    bool tracedLighting = false;
 
     bool operator==(const PbrFeatures&) const = default;
 
@@ -77,6 +78,7 @@ struct PbrFeatures
         values.set("hasDiffuseTransmission", diffuseTransmission);
         values.set("hasFlakes", flakes);
         values.set("multiscatterSpecular", multiscatter);
+        values.set("hasTracedLighting", tracedLighting);
         return values;
     }
 };

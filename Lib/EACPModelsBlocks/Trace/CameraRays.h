@@ -15,6 +15,11 @@ struct TraceCamera
                               float fovY,
                               float aspect);
 
+    // The camera a view matrix (world to view, looking down -z) and a
+    // perspective lens describe: what turns a G-buffer's view depth back
+    // into a world position.
+    static TraceCamera fromView(const Mat4& view, float fovY, float aspect);
+
     // The ray through the centre of pixel (x, y) of a width x height image,
     // normalised, from tMin 0 to tMax.
     TraceRay rayThrough(int x, int y, int width, int height) const;

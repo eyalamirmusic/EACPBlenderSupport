@@ -1,6 +1,7 @@
 #include "TraceScenes.h"
 
 #include <NanoTest/NanoTest.h>
+#include <eacp/GPU/Codegen/PackedScalars.h>
 
 #include <algorithm>
 #include <cmath>
@@ -459,4 +460,286 @@ auto tAccumulate = test("TraceDevice/historyAccumulatesWhileTheSurfaceStays") = 
                   { denoiser.denoise(pass, fresh, guideBuffer, 1, settings); });
     output = readBack<Vec4>(*denoiser.resultBuffer(), width * height);
     check(std::abs(output[0].x - 1.f) < 1e-3f, "reset forgets");
+};
+
+namespace TraceDeviceTests
+{
+namespace
+{
+// Surface records (TraceSurfaces.h) for a row of pixels, each facing `normal`
+// at view depth 3 with the given roughness, the last pixel empty.
+Vector<Vec4> surfaceRow(int count, const Vec3& normal, float roughness)
+{
+    auto records = Vector<Vec4> {};
+
+    for (int i = 0; i < count; ++i)
+    {
+        auto empty = i == count - 1;
+        records.add({normal.x, normal.y, normal.z, empty ? -1.f : 3.f});
+        records.add({static_cast<float>(i), 0.f, 0.f, roughness});
+    }
+
+    return records;
+}
+
+Vector<TraceRay> raysOf(const Buffer& buffer, int count)
+{
+    return readBack<TraceRay>(buffer, count);
+}
+
+Buffer rayBuffer(int count)
+{
+    return Device::shared().makeBuffer(
+        static_cast<std::int64_t>(sizeof(TraceRay)) * count, BufferUsage::Storage);
+}
+
+bool isActive(const TraceRay& ray)
+{
+    return ray.tMax > ray.tMin;
+}
+} // namespace
+} // namespace TraceDeviceTests
+
+auto tOcclusionRays = test("TraceDevice/occlusionRaysMatchTheCpu") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    constexpr auto pixels = 8;
+    constexpr auto samples = 3;
+    constexpr auto frame = 5;
+    auto normal = normalize(Vec3 {0.3f, 0.9f, -0.2f});
+    auto surfaces = storageOf(surfaceRow(pixels, normal, 1.f));
+    auto rays = rayBuffer(pixels * samples);
+
+    auto kernel = OcclusionRayKernel {};
+    kernel.prepare();
+    kernel.common.set(surfaces, rays, samples, frame, 0.01f, 0.f);
+    kernel.parameters = Vec4 {2.f, 0.f, 0.f, 0.f};
+    recordAndWait([&](auto& pass) { pass.dispatch(kernel, pixels * samples, 1); });
+
+    auto actual = raysOf(rays, pixels * samples);
+    auto frameAround = tangentFrameOf(normal);
+    auto agree = true;
+
+    for (int pixel = 0; pixel < pixels; ++pixel)
+        for (int sample = 0; sample < samples; ++sample)
+        {
+            const auto& ray = actual[pixel * samples + sample];
+
+            if (pixel == pixels - 1)
+            {
+                agree = agree && !isActive(ray);
+                continue;
+            }
+
+            auto pair = traceRandomPair(pixel, sample, frame);
+            auto direction =
+                frameAround.toWorld(sampleCosineHemisphere(pair.first, pair.second));
+            auto origin =
+                Vec3 {static_cast<float>(pixel), 0.f, 0.f} + normal * 0.01f;
+            agree = agree && length(ray.direction - direction) < 1e-4f
+                    && length(ray.origin - origin) < 1e-5f
+                    && std::abs(ray.tMax - 2.f) < 1e-6f;
+        }
+
+    check(agree);
+};
+
+auto tShadowRays = test("TraceDevice/shadowRaysReachTheirLights") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    constexpr auto pixels = 4;
+    constexpr auto samples = 8;
+    constexpr auto lanes = maxTracedShadowLights;
+
+    auto lights = Vector<PunctualLight> {};
+    auto sun = makeSunLight(normalize(Vec3 {0.2f, -1.f, 0.1f}));
+    sun.size = 0.1f;
+    lights.add(sun);
+    lights.add(makeRectLight({1.f, 4.f, 0.f}, {1.f, 0.f, 2.f}, 2.f, 1.f));
+    lights.add(makePointLight({0.f, -3.f, 0.f}));
+
+    auto lightBuffer =
+        storageOf(traceLightRecords(Span<const PunctualLight>(lights.data(), 3)));
+    auto surfaces = storageOf(surfaceRow(pixels, {0.f, 1.f, 0.f}, 1.f));
+    auto rays = rayBuffer(pixels * lanes * samples);
+
+    auto kernel = ShadowRayKernel {};
+    kernel.prepare();
+    kernel.common.set(surfaces, rays, samples, 0, 0.f, 0.f);
+    kernel.lights = lightBuffer;
+    kernel.lightIndices = Vec4 {0.f, 1.f, 2.f, 0.f};
+    recordAndWait([&](auto& pass)
+                  { pass.dispatch(kernel, pixels * lanes * samples, 1); });
+
+    auto actual = raysOf(rays, pixels * lanes * samples);
+    auto sunInCone = true;
+    auto onTheRect = true;
+    auto behindInactive = true;
+    auto emptyInactive = true;
+    auto cosHalf = std::cos(0.05f);
+
+    for (int pixel = 0; pixel < pixels; ++pixel)
+        for (int lane = 0; lane < lanes; ++lane)
+            for (int sample = 0; sample < samples; ++sample)
+            {
+                const auto& ray = actual[(pixel * lanes + lane) * samples + sample];
+
+                if (pixel == pixels - 1)
+                {
+                    emptyInactive = emptyInactive && !isActive(ray);
+                    continue;
+                }
+
+                if (lane == 0)
+                    sunInCone = sunInCone && isActive(ray)
+                                && dot(normalize(ray.direction), -sun.direction)
+                                       >= cosHalf - 1e-4f;
+                else if (lane == 1)
+                {
+                    const auto& rect = lights[1];
+                    auto offset = ray.origin + ray.direction - rect.position;
+                    auto along = [&](const Vec3& half)
+                    { return std::abs(dot(offset, half)) / dot(half, half); };
+                    onTheRect = onTheRect && isActive(ray)
+                                && std::abs(dot(offset, rect.direction)) < 1e-3f
+                                && along(rect.halfWidth) <= 1.f + 1e-3f
+                                && along(rect.halfHeight) <= 1.f + 1e-3f;
+                }
+                else
+                    behindInactive = behindInactive && !isActive(ray);
+            }
+
+    check(sunInCone, "sun rays within its angular size");
+    check(onTheRect, "rect rays end on the rectangle");
+    check(behindInactive, "a light below the surface casts no rays");
+    check(emptyInactive, "an empty pixel casts no rays");
+};
+
+auto tReflectionRays = test("TraceDevice/reflectionRaysMirrorSmoothSurfaces") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    constexpr auto pixels = 4;
+    constexpr auto samples = 2;
+    auto eye = Vec3 {0.f, 3.f, 4.f};
+
+    auto traceRow = [&](float roughness)
+    {
+        auto surfaces = storageOf(surfaceRow(pixels, {0.f, 1.f, 0.f}, roughness));
+        auto rays = rayBuffer(pixels * samples);
+        auto kernel = ReflectionRayKernel {};
+        kernel.prepare();
+        kernel.common.set(surfaces, rays, samples, 0, 0.f, 0.f);
+        kernel.eye = Vec4 {eye.x, eye.y, eye.z, 0.f};
+        kernel.parameters = Vec4 {0.6f, 0.05f, 0.f, 0.f};
+        recordAndWait([&](auto& pass)
+                      { pass.dispatch(kernel, pixels * samples, 1); });
+        return raysOf(rays, pixels * samples);
+    };
+
+    auto mirror = traceRow(0.f);
+    auto mirrored = true;
+
+    for (int pixel = 0; pixel < pixels - 1; ++pixel)
+    {
+        auto position = Vec3 {static_cast<float>(pixel), 0.f, 0.f};
+        auto view = normalize(eye - position);
+        auto expected = Vec3 {-view.x, view.y, -view.z};
+        mirrored = mirrored && isActive(mirror[pixel * samples])
+                   && length(mirror[pixel * samples].direction - expected) < 1e-4f
+                   && !isActive(mirror[pixel * samples + 1]);
+    }
+
+    check(mirrored, "one mirror ray per pixel");
+
+    auto glossy = traceRow(0.4f);
+    auto spread = true;
+
+    for (int pixel = 0; pixel < pixels - 1; ++pixel)
+        for (int sample = 0; sample < samples; ++sample)
+        {
+            const auto& ray = glossy[pixel * samples + sample];
+            spread = spread && isActive(ray) && ray.direction.y > 0.f;
+        }
+
+    check(spread, "glossy rays leave above the surface");
+
+    auto rough = traceRow(0.9f);
+    auto noneRough = true;
+
+    for (const auto& ray: rough)
+        noneRough = noneRough && !isActive(ray);
+
+    check(noneRough, "rougher than the cutoff traces nothing");
+};
+
+auto tReproject = test("TraceDevice/historyFollowsTheMotionVectors") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    constexpr auto width = 32;
+    constexpr auto height = 4;
+    constexpr auto shift = 4;
+    auto guide = storageOf(filled(width * height, {0.f, 0.f, 1.f, 2.f}));
+
+    // A stripe of 1 that moves shift pixels right between the two frames.
+    auto stripeAt = [&](int column)
+    {
+        auto values = filled(width * height, {0.f, 0.f, 0.f, 1.f});
+
+        for (int y = 0; y < height; ++y)
+            for (int x = column; x < column + 2; ++x)
+                values[y * width + x] = {1.f, 1.f, 1.f, 1.f};
+
+        return storageOf(values);
+    };
+
+    auto motionDescriptor = eacp::GPU::TextureDescriptor {};
+    motionDescriptor.width = width;
+    motionDescriptor.height = height;
+    motionDescriptor.format = eacp::GPU::TextureFormat::RGBA16Float;
+    auto motionTexels = Vector<std::uint16_t> {};
+
+    for (int i = 0; i < width * height; ++i)
+        for (auto value: {static_cast<float>(shift) / width, 0.f, 2.f, 1.f})
+            motionTexels.add(eacp::GPU::halfFromFloat(value));
+
+    auto motion =
+        Device::shared().makeTexture(motionDescriptor, motionTexels.data());
+
+    auto settings = TraceDenoiserSettings {};
+    settings.iterations = 0;
+
+    auto run = [&](const eacp::GPU::Texture* motionTexture)
+    {
+        auto denoiser = TraceDenoiser {};
+        denoiser.resize(width, height);
+        auto first = stripeAt(8);
+        auto second = stripeAt(8 + shift);
+        recordAndWait(
+            [&](auto& pass)
+            { denoiser.denoise(pass, first, guide, 1, settings, motionTexture); });
+        recordAndWait(
+            [&](auto& pass)
+            { denoiser.denoise(pass, second, guide, 1, settings, motionTexture); });
+        return readBack<Vec4>(*denoiser.resultBuffer(), width * height);
+    };
+
+    auto still = run(nullptr);
+    auto moving = run(&motion);
+    auto at = [&](const Vector<Vec4>& values, int x) { return values[width + x]; };
+
+    check(std::abs(at(still, 8 + shift).x - 0.5f) < 1e-2f,
+          "without motion the stripe blends with what was there");
+    check(std::abs(at(moving, 8 + shift).x - 1.f) < 1e-2f,
+          "with motion it meets its own history");
+    check(std::abs(at(moving, 8 + shift).w - 2.f) < 1e-2f, "two frames of history");
+    check(std::abs(at(moving, 1).w - 1.f) < 1e-2f,
+          "history from off screen is dropped");
 };

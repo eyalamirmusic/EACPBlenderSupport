@@ -36,10 +36,23 @@ target_sources(eacp-models-blocks PRIVATE
         Trace/CameraRays.cpp
         Trace/ComputeTraceKernels.cpp
         Trace/ComputeTracer.cpp
+        Trace/HitShading.cpp
+        Trace/RayTracingTier.cpp
         Trace/SceneBvh.cpp
+        Trace/SurfaceRays.cpp
         Trace/TraceComposite.cpp
         Trace/TraceDenoiser.cpp
-        Trace/Tracer.cpp)
+        Trace/TracedLighting.cpp
+        Trace/TraceLights.cpp
+        Trace/TraceResolve.cpp
+        Trace/TraceSampling.cpp
+        Trace/TraceSurfaces.cpp
+        Trace/Tracer.cpp
+        Volumetrics/LightShafts.cpp
+        Volumetrics/LightShaftPrograms.cpp
+        Focus/DepthOfField.cpp
+        Focus/DepthOfFieldPrograms.cpp
+        Focus/FocusMaths.cpp)
 
 target_include_directories(eacp-models-blocks PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
@@ -68,8 +81,17 @@ eacp_add_precompiled_shaders(eacp-models-blocks
             Temporal/TemporalResolveProgram.cpp
             Trace/CameraRays.cpp
             Trace/ComputeTraceKernels.cpp
+            Trace/HitShading.cpp
+            Trace/SurfaceRays.cpp
             Trace/TraceComposite.cpp
             Trace/TraceDenoiser.cpp
+            Trace/TraceLights.cpp
+            Trace/TraceResolve.cpp
+            Trace/TraceSampling.cpp
+            Trace/TraceSurfaces.cpp
+            Volumetrics/LightShaftPrograms.cpp
+            Focus/DepthOfFieldPrograms.cpp
+            Focus/FocusMaths.cpp
         LINK eacp-models)
 
 if (TARGET eacp-models-blocks-shaders)

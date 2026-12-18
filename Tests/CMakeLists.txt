@@ -191,6 +191,7 @@ if (TARGET eacp-models-render)
                 TemporalRenderTests.cpp
                 TouchNavigationTests.cpp
                 TraceRenderTests.cpp
+                TracedRenderTests.cpp
                 TransmissionRenderTests.cpp
             TARGETS eacp-models-render eacp-test-support)
 

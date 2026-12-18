@@ -194,10 +194,23 @@ struct PbrShader final : Blocks::ComposedProgram
     // texture slot, filtered by hand.
     GPU::Uniform<GPU::InputBuffer> shadingTables;
 
+    // Ray-traced lighting (the hasTracedLighting variant): the records
+    // Blocks::TracedLighting composed this frame, a storage buffer as no
+    // texture slot is left, three per trace pixel (TraceResolve.h), read
+    // under the fragment with a depth-aware bilinear filter. tracedGrid: the
+    // trace grid's width and height, then one over the target's width and
+    // height. tracedLights: the light each of the three visibility channels
+    // holds, -1 for none. tracedView: the view direction in xyz, which the
+    // fragment's depth is measured along.
+    GPU::Uniform<GPU::InputBuffer> traced;
+    GPU::Uniform<GPU::Float4> tracedGrid;
+    GPU::Uniform<GPU::Float4> tracedLights;
+    GPU::Uniform<GPU::Float4> tracedView;
+
     // EACP_SHADER's list stops at 27 members, so the reflection is written
     // out as lists, the shadow members after the rest, then the material
-    // extensions and the scene colour, then the layered materials, so every
-    // slot the others had stays where it was.
+    // extensions and the scene colour, then the layered materials, then the
+    // traced lighting, so every slot the others had stays where it was.
     void reflectMembers(eacp::GPU::ShaderVisitor& visitor) override
     {
         reflectSurfaceMembers(visitor);
@@ -218,6 +231,7 @@ struct PbrShader final : Blocks::ComposedProgram
                         materialLayers,
                         flakeParameters,
                         shadingTables)
+        EACP_GPU_FIELDS(visitor, traced, tracedGrid, tracedLights, tracedView)
     }
 
     void reflectSurfaceMembers(eacp::GPU::ShaderVisitor& visitor) {
@@ -338,6 +352,7 @@ struct PbrShader final : Blocks::ComposedProgram
         auto hasFlakes = overrideConstant<Bool>("hasFlakes", false);
         auto multiscatterSpecular =
             overrideConstant<Bool>("multiscatterSpecular", false);
+        auto hasTracedLighting = overrideConstant<Bool>("hasTracedLighting", false);
 
         auto restPosition = vertexInput(&GpuVertex::position);
         auto restNormal = vertexInput(&GpuVertex::normal);
@@ -482,7 +497,78 @@ struct PbrShader final : Blocks::ComposedProgram
             select(hasOcclusionMap,
                    sample(occlusionTexture, occlusionSampler, occlusionUv),
                    white);
-        auto occlusion = 1.f + occlusionStrength * (occlusionSample.x() - 1.f);
+        auto materialOcclusion =
+            1.f + occlusionStrength * (occlusionSample.x() - 1.f);
+
+        // The traced lighting under this fragment: the reflected radiance
+        // and its weight, and the three lights' visibility and the
+        // occlusion, each a bilinear blend of the four trace pixels around
+        // it weighted toward those at its own depth.
+        auto tracedReflection = var(float4(constant(0.f), 0.f, 0.f, 0.f));
+        auto tracedVisibility = var(float4(constant(1.f), 1.f, 1.f, 1.f));
+
+        ifThen(
+            hasTracedLighting,
+            [&]
+            {
+                auto gridSize = tracedGrid.xy();
+                auto screenUv = fragmentCoordinate().xy() * tracedGrid.zw();
+                auto texel = screenUv * gridSize - 0.5f;
+                auto origin = floor(texel);
+                auto blend = texel - origin;
+                auto depth =
+                    max(dot(fragPosition - cameraPosition, tracedView.xyz()), 1e-3f);
+
+                auto reflectionSum = var(float4(constant(0.f), 0.f, 0.f, 0.f));
+                auto visibilitySum = var(float4(constant(0.f), 0.f, 0.f, 0.f));
+                auto weightSum = var(constant(0.f));
+                auto plainReflection = var(float4(constant(0.f), 0.f, 0.f, 0.f));
+                auto plainVisibility = var(float4(constant(0.f), 0.f, 0.f, 0.f));
+
+                for (int corner = 0; corner < 4; ++corner)
+                {
+                    auto dx = static_cast<float>(corner % 2);
+                    auto dy = static_cast<float>(corner / 2);
+                    auto x = clamp(origin.x() + dx, 0.f, gridSize.x() - 1.f);
+                    auto y = clamp(origin.y() + dy, 0.f, gridSize.y() - 1.f);
+                    auto record = toUInt(y * gridSize.x() + x) * 3u;
+                    auto reflected = traced.read4(record);
+                    auto visible = traced.read4(record + 1u);
+                    auto tapDepth = traced.read4(record + 2u).x();
+                    auto across = corner % 2 == 0 ? 1.f - blend.x() : blend.x();
+                    auto down = corner / 2 == 0 ? 1.f - blend.y() : blend.y();
+                    auto bilinear = across * down;
+                    auto sameSurface = exp(-abs(tapDepth - depth) / (depth * 0.05f))
+                                       * select(tapDepth >= 0.f, 1.f, 0.f);
+                    auto weight = bilinear * sameSurface;
+                    reflectionSum = reflectionSum.get() + reflected * weight;
+                    visibilitySum = visibilitySum.get() + visible * weight;
+                    weightSum = weightSum.get() + weight;
+                    plainReflection = plainReflection.get() + reflected * bilinear;
+                    plainVisibility = plainVisibility.get() + visible * bilinear;
+                }
+
+                auto kept = weightSum.get() > 1e-4f;
+                auto scale = 1.f / max(weightSum.get(), 1e-4f);
+                tracedReflection =
+                    select(kept, reflectionSum.get() * scale, plainReflection.get());
+                tracedVisibility =
+                    select(kept, visibilitySum.get() * scale, plainVisibility.get());
+            });
+
+        auto tracedVisibilityOf = [&](const GPU::UInt& light)
+        {
+            auto index = GPU::toFloat(light);
+            auto visible = tracedVisibility.get();
+            return select(
+                index == tracedLights.x(),
+                visible.x(),
+                select(index == tracedLights.y(),
+                       visible.y(),
+                       select(index == tracedLights.z(), visible.z(), 1.f)));
+        };
+
+        auto occlusion = materialOcclusion * tracedVisibility.get().w();
 
         auto emissiveTexCoords = uvFor(emissiveUv[0], emissiveUv[1]);
         auto emissiveSample =
@@ -953,7 +1039,8 @@ struct PbrShader final : Blocks::ComposedProgram
             auto corners = Array<Float3, 4> {
                 centre - w - h, centre - w + h, centre + w + h, centre + w - h};
             auto area = max(length(w) * length(h) * 4.f, 1e-6f);
-            auto radiance = light.colour * (light.intensity / area);
+            auto radiance = light.colour * (light.intensity / area)
+                            * tracedVisibilityOf(lightIndex.get());
 
             auto integralFor = [&](const Float3& normal, const Float4& inverse)
             {
@@ -1076,6 +1163,19 @@ struct PbrShader final : Blocks::ComposedProgram
                            lightIndex.get(), light.position, light.direction);
                    });
 
+            // A traced shadow replaces the map's.
+            ifThen(hasTracedLighting,
+                   [&]
+                   {
+                       auto index = GPU::toFloat(lightIndex.get());
+                       auto isTraced = index == tracedLights.x()
+                                       || index == tracedLights.y()
+                                       || index == tracedLights.z();
+                       shadowing = select(isTraced,
+                                          tracedVisibilityOf(lightIndex.get()),
+                                          shadowing.get());
+                   });
+
             auto arriving = radiance * (nDotL * shadowing.get());
             auto diffuseLight = var(arriving * diffuse);
 
@@ -1193,9 +1293,22 @@ struct PbrShader final : Blocks::ComposedProgram
                                        const Float& cosine,
                                        const Float& surfaceRoughness,
                                        const Float3& normalF0,
-                                       const Float3& grazingF90)
+                                       const Float3& grazingF90,
+                                       bool withTraced = false)
         {
             auto reflected = reflect(-v, normal);
+
+            // The base layer's reflection blends toward the traced one where
+            // it was traced (weight 0 everywhere else).
+            auto tracedOver = [&](const Float3& incoming)
+            {
+                if (!withTraced)
+                    return incoming;
+
+                auto tracedLight = tracedReflection.get();
+                return mix(
+                    incoming, tracedLight.xyz(), clamp(tracedLight.w(), 0.f, 1.f));
+            };
 
             auto smoothness = 1.f - surfaceRoughness;
             auto fresnelRoughness =
@@ -1204,21 +1317,22 @@ struct PbrShader final : Blocks::ComposedProgram
                       * schlickWeight(cosine);
             auto table = brdfTable(cosine, surfaceRoughness);
             auto prefilterLevel = surfaceRoughness * specularMaxLevel;
-            auto prefiltered =
+            auto prefiltered = tracedOver(
                 sampleLevel(specularEnvironment, reflected, prefilterLevel).xyz()
-                * environmentIntensity;
+                * environmentIntensity);
             auto iblSpecular =
                 prefiltered
                 * (fresnelRoughness * table.x() + grazingF90 * table.y());
 
-            auto shSpecular = ambientRadiance(reflected)
+            auto shSpecular = tracedOver(ambientRadiance(reflected))
                               * (normalF0 * table.x() + grazingF90 * table.y());
 
             return select(hasSpecularIbl, iblSpecular, shSpecular);
         };
 
         auto ambientSpecular =
-            environmentSpecular(specularNormal, nDotV, roughness, withFilm(f0), f90)
+            environmentSpecular(
+                specularNormal, nDotV, roughness, withFilm(f0), f90, true)
             * energyCompensation;
         auto ambientDiffuse = ambientRadiance(n) * diffuseColour;
         auto ambientFromBehind = ambientRadiance(backNormal) * diffuseThroughColour;

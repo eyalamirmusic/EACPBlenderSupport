@@ -17,7 +17,10 @@
 #include <EACPModelsBlocks/Exposure/AutoExposure.h>
 #include <EACPModelsBlocks/GBuffer/GBufferTargets.h>
 #include <EACPModelsBlocks/Grading/ColourGrading.h>
+#include <EACPModelsBlocks/Focus/DepthOfField.h>
 #include <EACPModelsBlocks/Temporal/TemporalAntialiasing.h>
+#include <EACPModelsBlocks/Trace/TracedLighting.h>
+#include <EACPModelsBlocks/Volumetrics/LightShafts.h>
 #include <eacp/GPU/GPU.h>
 #include <eacp/Graphics/Graphics.h>
 
@@ -116,6 +119,35 @@ struct RenderOptions
     // The blocks' colour grading of the display colour, after the tone curve.
     // Off by default.
     Blocks::ColourGradingSettings colourGrading;
+
+    // Ray-traced lighting (Blocks::TracedLighting), traced from the G-buffer
+    // (which any of these turns on) against the model's trace geometry and
+    // read by the scene's shading: reflections replace the environment's
+    // where a surface is smoother than the tier's roughness cutoff, shadows
+    // replace the maps' for up to three lights (rect lights first, which
+    // have no map) with soft shadows from their size, and occlusion darkens
+    // the ambient light. All off by default.
+    bool rtReflections = false;
+    bool rtShadows = false;
+    bool rtAo = false;
+
+    // How much tracing: the platform's tier unless a game picks its own.
+    Blocks::RayTracingTier rayTracingTier = Blocks::chooseRayTracingTier();
+
+    // How far ray-traced occlusion reaches, in world units.
+    float rtAoRadius = 1.f;
+
+    // The blocks' volumetric light shafts, marched against the shadow maps
+    // (so best with shadows on) for the first directional and first spot
+    // light, added to the scene before temporal antialiasing. Off by
+    // default.
+    Blocks::LightShaftSettings lightShafts;
+
+    // The blocks' depth of field, after temporal antialiasing and before
+    // auto-exposure and bloom. Off by default.
+    Blocks::DepthOfFieldSettings depthOfField;
+
+    bool anyRayTracing() const { return rtReflections || rtShadows || rtAo; }
 };
 
 // The scene pass's draw calls and the instances they drew: an instanced node
@@ -247,6 +279,14 @@ struct Renderer
     // with came precompiled where the build has eacp-models-render-shaders.
     Vector<ProgramPrecompilation> describePrecompilation() const;
 
+    // The ray-traced lighting the last render() traced; no result while
+    // RenderOptions' rt options are off.
+    const Blocks::TracedLighting& tracedLighting() const;
+
+    // The light shafts and depth of field the last render() drew.
+    const Blocks::LightShafts& lightShafts() const;
+    const Blocks::DepthOfField& depthOfField() const;
+
     // Forgets the previous frames: the next render() shows its own frame
     // alone, with no motion, and takes the exposure it measures as it is.
     // render() does this by itself when the model or the size changes.
@@ -364,6 +404,24 @@ private:
 
     Mat4 jitteredProjection(const SceneCamera& camera, float aspect) const;
 
+    // Traces this frame's lighting after the G-buffer, for the scene's draws
+    // to read (bindTracedLighting).
+    void traceLighting(GPU::Frame& frame,
+                       const GpuModel& model,
+                       const SceneCamera& camera,
+                       const RenderOptions& options,
+                       const ModelDeformation& deformation,
+                       float aspect);
+
+    void bindTracedLighting(PbrShader& shader, int targetWidth, int targetHeight);
+
+    const GPU::Texture& lightShaftsOver(GPU::Frame& frame,
+                                        const GPU::Texture& scene,
+                                        const GpuModel& model,
+                                        const SceneCamera& camera,
+                                        const RenderOptions& options,
+                                        float aspect);
+
     void drawScenePart(GPU::RenderPass& pass,
                        const GpuModel& model,
                        const SceneCamera& camera,
@@ -407,5 +465,16 @@ private:
     Blocks::TemporalAntialiasing temporal;
     Blocks::AutoExposure exposureChain;
     PreviousFrame previousFrame;
+
+    Blocks::TracedLighting traced;
+    const GpuModel* tracedModel = nullptr;
+    Vector<Blocks::TraceInstance> tracedInstances;
+    // Whether this frame's draws read traced; the light channels it holds.
+    bool tracedThisFrame = false;
+    Vec4 tracedFrameView;
+    Vec4 tracedFrameLights;
+    std::optional<GPU::Buffer> neutralTraced;
+    Blocks::LightShafts shafts;
+    Blocks::DepthOfField focus;
 };
 } // namespace EACPModels::Render

@@ -150,6 +150,9 @@ inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
         vaultTextured({.anisotropy = true}),
         vaultTextured({.iridescence = true}),
         vaultTextured({.diffuseTransmission = true}),
+
+        {.specularEnvironment = true, .tracedLighting = true},
+        {.specularEnvironment = true, .shadows = true, .tracedLighting = true},
     };
 }
 

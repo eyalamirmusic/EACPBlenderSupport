@@ -11,8 +11,9 @@
 #include <cstdint>
 
 // Ray-traced ambient occlusion of a small scene, start to finish on the
-// compute back end: camera rays, closest hits, hemisphere rays from each hit,
-// any-hit visibility, the denoiser over a few frames, and the composite onto
+// compute back end with the blocks' kernels: camera rays, closest hits made
+// surface records, hemisphere rays from each (OcclusionRayKernel), any-hit
+// visibility, its resolve, the denoiser over a few frames, and the composite onto
 // a lambert-shaded picture of the same hits. Compared with
 // Goldens/<family>/TraceAmbientOcclusion.png where this backend has one.
 using namespace nano;
@@ -29,96 +30,11 @@ constexpr auto samplesPerPixel = 4;
 constexpr auto frames = 4;
 constexpr auto occlusionRadius = 1.5f;
 
-UInt hashOf(const UInt& value)
-{
-    auto state = value * 747796405u + 2891336453u;
-    auto word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
-
-Float unitFloat(const UInt& bits)
-{
-    return toFloat(bits >> 8u) * (1.f / 16777216.f);
-}
-
 // The hit's normal turned toward the ray that found it.
 Float3 facingNormal(const Float3& normal, const Float3& direction)
 {
     return select(dot(normal, direction) > 0.f, -normal, normal);
 }
-
-// samplesPerPixel cosine-weighted rays over each hit's hemisphere, from the
-// primary rays and their closest hits, inactive where the pixel hit nothing.
-struct OcclusionRayKernel final : ComputeProgram
-{
-    OcclusionRayKernel() { compile(); }
-
-    void define() override
-    {
-        auto i = threadId();
-        auto pixel = i / unsignedInteger(samplesPerPixel);
-        auto sample = i - pixel * unsignedInteger(samplesPerPixel);
-        auto hit = hits.read4(pixel * 2u);
-        auto origin = primary.read4(pixel * 2u).xyz();
-        auto direction = primary.read4(pixel * 2u + 1u).xyz();
-        auto normal = facingNormal(hit.xyz(), direction);
-        auto point = origin + direction * hit.w() + normal * 1e-3f;
-
-        auto seed = hashOf(pixel * 9781u + sample * 6271u + frame * 26699u);
-        auto u1 = unitFloat(seed);
-        auto u2 = unitFloat(hashOf(seed));
-        auto radius = sqrt(u1);
-        auto angle = u2 * 6.2831853f;
-        auto lift = sqrt(max(1.f - u1, 0.f));
-
-        auto sign = select(normal.z() >= 0.f, constant(1.f), -1.f);
-        auto a = -1.f / (sign + normal.z());
-        auto b = normal.x() * normal.y() * a;
-        auto tangent = float3(
-            1.f + sign * normal.x() * normal.x() * a, sign * b, -sign * normal.x());
-        auto bitangent = float3(b, sign + normal.y() * normal.y() * a, -normal.y());
-        auto bounce = tangent * (radius * cos(angle))
-                      + bitangent * (radius * sin(angle)) + normal * lift;
-
-        auto reach = select(hit.w() >= 0.f, constant(occlusionRadius), -1.f);
-        write(rays, i * 2u, float4(point, 0.f));
-        write(rays, i * 2u + 1u, float4(bounce, reach));
-    }
-
-    Uniform<InputBuffer> primary;
-    Uniform<InputBuffer> hits;
-    Uniform<OutputBuffer> rays;
-    Uniform<UInt> frame;
-
-    EACP_SHADER(primary, hits, rays, frame)
-};
-
-// Each pixel's visible fraction, as the signal the denoiser takes: open sky
-// and pixels without a hit read 1.
-struct OcclusionSignalKernel final : ComputeProgram
-{
-    OcclusionSignalKernel() { compile(); }
-
-    void define() override
-    {
-        auto pixel = threadId();
-        auto sum = constant(0.f);
-
-        for (unsigned sample = 0; sample < samplesPerPixel; ++sample)
-            sum =
-                sum + visibility[pixel * unsignedInteger(samplesPerPixel) + sample];
-
-        auto open = sum / static_cast<float>(samplesPerPixel);
-        auto value = select(hits.read4(pixel * 2u).w() >= 0.f, open, 1.f);
-        write(signal, pixel, float4(value, value, value, 1.f));
-    }
-
-    Uniform<InputBuffer> visibility;
-    Uniform<InputBuffer> hits;
-    Uniform<OutputBuffer> signal;
-
-    EACP_SHADER(visibility, hits, signal)
-};
 
 // The hits shaded by one light, grey with a sky behind: the picture the
 // occlusion is composited onto.
@@ -247,18 +163,25 @@ Rendered renderOcclusion()
     auto bounces =
         storageBuffer(static_cast<std::int64_t>(sizeof(TraceRay)) * rayCount);
     auto visibility = storageBuffer(traceResultBytes(TraceQuery::AnyHit, rayCount));
+    auto surfaces =
+        storageBuffer(static_cast<std::int64_t>(sizeof(Vec4)) * pixels * 2);
     auto signal = storageBuffer(static_cast<std::int64_t>(sizeof(Vec4)) * pixels);
     auto scene = storageTexture(imageWidth, imageHeight);
     auto composite = storageTexture(imageWidth, imageHeight);
 
     auto cameraRays = CameraRayKernel {};
+    auto hitSurfaces = HitSurfaceKernel {};
     auto occlusionRays = OcclusionRayKernel {};
-    auto occlusionSignal = OcclusionSignalKernel {};
+    auto occlusionSignal = VisibilityResolveKernel {};
     auto lambert = LambertKernel {};
     auto compose = TraceCompositeKernel {};
 
-    for (auto* kernel: Array<ComputeProgram*, 5> {
-             &cameraRays, &occlusionRays, &occlusionSignal, &lambert, &compose})
+    for (auto* kernel: Array<ComputeProgram*, 6> {&cameraRays,
+                                                  &hitSurfaces,
+                                                  &occlusionRays,
+                                                  &occlusionSignal,
+                                                  &lambert,
+                                                  &compose})
         kernel->prepare();
 
     auto denoiser = TraceDenoiser {};
@@ -276,21 +199,27 @@ Rendered renderOcclusion()
 
             tracer->trace(pass, TraceQuery::ClosestHit, {&primary, pixels}, hits);
 
-            occlusionRays.primary = primary;
-            occlusionRays.hits = hits;
-            occlusionRays.rays = bounces;
-            occlusionRays.frame = static_cast<std::uint32_t>(frame);
-            pass.dispatch(occlusionRays, rayCount);
+            hitSurfaces.rays = primary;
+            hitSurfaces.hits = hits;
+            hitSurfaces.surfaces = surfaces;
+            pass.dispatch(hitSurfaces, pixels);
+
+            occlusionRays.common.set(
+                surfaces, bounces, samplesPerPixel, frame, 1e-3f, 0.f);
+            occlusionRays.parameters = Vec4 {occlusionRadius, 0.f, 0.f, 0.f};
+            pass.dispatch(occlusionRays, imageWidth * samplesPerPixel, imageHeight);
 
             tracer->trace(
                 pass, TraceQuery::AnyHit, {&bounces, rayCount}, visibility);
 
             occlusionSignal.visibility = visibility;
-            occlusionSignal.hits = hits;
+            occlusionSignal.surfaces = surfaces;
             occlusionSignal.signal = signal;
-            pass.dispatch(occlusionSignal, pixels);
+            occlusionSignal.samples = static_cast<std::uint32_t>(samplesPerPixel);
+            occlusionSignal.lanes = 1u;
+            pass.dispatch(occlusionSignal, imageWidth, imageHeight);
 
-            denoiser.denoise(pass, signal, hits, 2);
+            denoiser.denoise(pass, signal, surfaces, 2);
 
             lambert.primary = primary;
             lambert.hits = hits;

@@ -5,6 +5,7 @@
 #include "Shaders/PbrShader.h"
 #include "Shaders/ResolveExpandShader.h"
 #include "Shaders/TonemapShader.h"
+#include "Tracing/TracedScene.h"
 
 #include <EACPModels/Lighting/LumaWeightedResolve.h>
 #include <EACPModels/Maths/NormalMatrix.h>
@@ -633,7 +634,10 @@ void Renderer::render(GPU::Frame& frame,
                       static_cast<float>(width) / static_cast<float>(height),
                       options.shadows);
 
-    auto drawsGBuffer = options.gBuffer || options.temporalAntialiasing.enabled;
+    auto aspect = static_cast<float>(width) / static_cast<float>(height);
+    auto drawsGBuffer = options.gBuffer || options.temporalAntialiasing.enabled
+                        || options.anyRayTracing() || options.lightShafts.enabled
+                        || options.depthOfField.enabled;
 
     if (drawsGBuffer)
     {
@@ -644,6 +648,11 @@ void Renderer::render(GPU::Frame& frame,
         gBufferTargets.release();
         previousFrame.valid = false;
     }
+
+    tracedThisFrame = false;
+
+    if (drawsGBuffer && options.anyRayTracing())
+        traceLighting(frame, model, camera, options, deformation, aspect);
 
     auto drawPart = [&](const GPU::RenderPassDescriptor& descriptor,
                         ScenePart part,
@@ -685,11 +694,20 @@ void Renderer::render(GPU::Frame& frame,
 
     const auto* scene = &expandedScene(frame, target);
     resolveWeight = 0.f;
+    tracedThisFrame = false;
+
+    if (options.lightShafts.enabled)
+        scene = &lightShaftsOver(frame, *scene, model, camera, options, aspect);
 
     if (const auto* motion = gBufferTargets.getMotion();
         motion != nullptr
         && temporal.resolve(frame, *scene, *motion, options.temporalAntialiasing))
         scene = temporal.getResult();
+
+    if (const auto* motion = gBufferTargets.getMotion();
+        motion != nullptr && options.depthOfField.enabled
+        && focus.render(frame, *scene, *motion, options.depthOfField))
+        scene = focus.getResult();
 
     exposureChain.render(frame, *scene, options.autoExposure);
     auto withBloom = bloomChain.render(frame, *scene, options.bloom);
@@ -937,11 +955,210 @@ Vector<ProgramPrecompilation> Renderer::describePrecompilation() const
     return described;
 }
 
+const Blocks::TracedLighting& Renderer::tracedLighting() const
+{
+    return traced;
+}
+
+const Blocks::LightShafts& Renderer::lightShafts() const
+{
+    return shafts;
+}
+
+const Blocks::DepthOfField& Renderer::depthOfField() const
+{
+    return focus;
+}
+
 void Renderer::resetTemporalHistory()
 {
     temporal.resetHistory();
     exposureChain.resetHistory();
+    traced.resetHistory();
     previousFrame.valid = false;
+}
+
+namespace
+{
+bool samePlacements(const Vector<Blocks::TraceInstance>& a,
+                    const Vector<Blocks::TraceInstance>& b)
+{
+    if (a.size() != b.size())
+        return false;
+
+    for (int i = 0; i < a.size(); ++i)
+        if (!std::equal(a[i].transform.data(),
+                        a[i].transform.data() + 16,
+                        b[i].transform.data()))
+            return false;
+
+    return true;
+}
+
+Blocks::TracedLightingSettings tracedSettingsFor(const RenderOptions& options)
+{
+    auto settings = Blocks::TracedLightingSettings {};
+    settings.reflections = options.rtReflections;
+    settings.shadows = options.rtShadows;
+    settings.occlusion = options.rtAo;
+    settings.tier = options.rayTracingTier;
+    settings.occlusionRadius = options.rtAoRadius;
+    return settings;
+}
+} // namespace
+
+void Renderer::traceLighting(GPU::Frame& frame,
+                             const GpuModel& model,
+                             const SceneCamera& camera,
+                             const RenderOptions& options,
+                             const ModelDeformation& deformation,
+                             float aspect)
+{
+    const auto& geometry = model.traceGeometry;
+
+    if (geometry.empty() || gBufferTargets.getMotion() == nullptr)
+        return;
+
+    if (tracedModel != &model || !traced.hasScene())
+    {
+        tracedModel = nullptr;
+        traced.resetHistory();
+
+        if (!traced.setScene(
+                geometry.scene,
+                Span<const Blocks::TraceMaterial>(geometry.materials.data(),
+                                                  geometry.materials.size())))
+            return;
+
+        tracedModel = &model;
+        tracedInstances = geometry.scene.instances;
+    }
+
+    auto posed = posedTraceInstances(model, deformation);
+
+    if (!samePlacements(posed, tracedInstances))
+    {
+        traced.updateInstances(
+            Span<const Blocks::TraceInstance>(posed.data(), posed.size()));
+        tracedInstances = std::move(posed);
+    }
+
+    traced.setLights(
+        Span<const PunctualLight>(model.lights.data(), model.lights.size()));
+
+    auto environment = pbrEnvironment(options);
+    auto tint = options.environmentIntensity;
+    traced.setEnvironment({environment.specularCube,
+                           environment.specularMaxLevel,
+                           Vec3 {tint, tint, tint}});
+
+    auto traceCamera =
+        Blocks::TraceCamera::fromView(camera.view, camera.verticalFov, aspect);
+    auto settings = tracedSettingsFor(options);
+
+    if (!traced.render(frame, gBufferTargets, traceCamera, settings))
+        return;
+
+    const auto& channels = traced.shadowLights();
+    auto channel = [&](int i)
+    { return options.rtShadows ? static_cast<float>(channels[i]) : -1.f; };
+
+    tracedThisFrame = true;
+    tracedFrameView = {
+        traceCamera.forward.x, traceCamera.forward.y, traceCamera.forward.z, 0.f};
+    tracedFrameLights = {channel(0), channel(1), channel(2), 0.f};
+}
+
+void Renderer::bindTracedLighting(PbrShader& shader,
+                                  int targetWidth,
+                                  int targetHeight)
+{
+    auto inverseWidth = 1.f / static_cast<float>(std::max(targetWidth, 1));
+    auto inverseHeight = 1.f / static_cast<float>(std::max(targetHeight, 1));
+    const auto* result = tracedThisFrame ? traced.result() : nullptr;
+
+    if (result != nullptr)
+    {
+        auto grid = traced.gridSize();
+        shader.traced = *result;
+        shader.tracedGrid = Vec4 {static_cast<float>(grid.width),
+                                  static_cast<float>(grid.height),
+                                  inverseWidth,
+                                  inverseHeight};
+        shader.tracedLights = tracedFrameLights;
+        shader.tracedView = tracedFrameView;
+        return;
+    }
+
+    if (!neutralTraced)
+    {
+        const auto records = Array<float, 12> {
+            0.f, 0.f, 0.f, 0.f, 1.f, 1.f, 1.f, 1.f, -1.f, 0.f, 0.f, 0.f};
+        neutralTraced = GPU::Device::shared().makeBuffer(
+            records.data(), sizeof(float) * 12, GPU::BufferUsage::Storage);
+    }
+
+    shader.traced = *neutralTraced;
+    shader.tracedGrid = Vec4 {1.f, 1.f, inverseWidth, inverseHeight};
+    shader.tracedLights = Vec4 {-1.f, -1.f, -1.f, 0.f};
+    shader.tracedView = Vec4 {0.f, 0.f, -1.f, 0.f};
+}
+
+const GPU::Texture& Renderer::lightShaftsOver(GPU::Frame& frame,
+                                              const GPU::Texture& scene,
+                                              const GpuModel& model,
+                                              const SceneCamera& camera,
+                                              const RenderOptions& options,
+                                              float aspect)
+{
+    const auto* motion = gBufferTargets.getMotion();
+
+    if (motion == nullptr)
+        return scene;
+
+    const auto& slots = shadowMaps.lastFrame().slots;
+    auto* cascades = shadowMaps.drawnCascades();
+    auto* spots = shadowMaps.drawnSpots();
+    auto lights = Blocks::LightShaftLights {};
+
+    for (int i = 0; i < model.lights.size(); ++i)
+    {
+        const auto& light = model.lights[i];
+        auto slot = i < slots.size() ? slots[i] : ShadowSlot {};
+        auto radiance = light.colour * light.intensity;
+
+        if (light.type == LightType::Directional && !lights.sun.has_value())
+        {
+            auto sun = Blocks::LightShaftSun {};
+            sun.travel = light.direction;
+            sun.radiance = radiance;
+            sun.shadow = slot.kind == ShadowKind::Directional ? cascades : nullptr;
+            lights.sun = sun;
+        }
+        else if (light.type == LightType::Spot && !lights.spot.has_value())
+        {
+            auto cone = spotConeFactors(light);
+            auto spot = Blocks::LightShaftSpot {};
+            spot.position = light.position;
+            spot.axis = light.direction;
+            spot.radiance = radiance;
+            spot.coneScale = cone.scale;
+            spot.coneOffset = cone.offset;
+            spot.range = light.range;
+            spot.shadow = slot.kind == ShadowKind::Spot ? spots : nullptr;
+            spot.layer = slot.kind == ShadowKind::Spot ? slot.layer : -1;
+            lights.spot = spot;
+        }
+    }
+
+    auto traceCamera =
+        Blocks::TraceCamera::fromView(camera.view, camera.verticalFov, aspect);
+
+    if (shafts.render(
+            frame, scene, *motion, traceCamera, lights, options.lightShafts))
+        return *shafts.getResult();
+
+    return scene;
 }
 
 void Renderer::drawSky(GPU::RenderPass& pass,
@@ -1072,6 +1289,7 @@ void Renderer::drawScenePart(GPU::RenderPass& pass,
             key.features.instances = item.batch != nullptr;
             key.features.multiscatter =
                 options.multiscatterSpecular && !key.features.unlit;
+            key.features.tracedLighting = tracedThisFrame && !key.features.unlit;
 
             auto& shader = shaderFor(key);
             shader.modelMatrix = item.pose.worldMatrix;
@@ -1096,6 +1314,7 @@ void Renderer::drawScenePart(GPU::RenderPass& pass,
             bindEnvironment(shader, model, environmentForDraws);
             bindSceneColour(shader, model, scene);
             shadowMaps.bind(shader, model);
+            bindTracedLighting(shader, pass.targetWidth(), pass.targetHeight());
             setInstanceTransforms(shader, model, item.batch);
 
             pass.bind(shader, *primitive.vertexBuffer);
