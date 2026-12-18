@@ -1,16 +1,16 @@
 # blender_bundle_assets(<target> [ALL_PLATFORMS] [DIRECTORY <dir>] FILES <file>...)
 #
 # Embeds files in a target, read back at run time with
-# BlenderSupport::bundledAssetFile(<file name>) (Files/BundledAssets.h). iOS
-# and Android start an app with no path to a file and no source tree beside
-# it, so by default the files go in only there; ALL_PLATFORMS embeds them
-# everywhere. Relative files are found in DIRECTORY, else the calling
+# BlenderSupport::bundledAssetFile(<file name>) (Files/BundledAssets.h). iOS,
+# Android and the web start an app with no path to a file and no source tree
+# beside it, so by default the files go in only there; ALL_PLATFORMS embeds
+# them everywhere. Relative files are found in DIRECTORY, else the calling
 # directory. A file is looked up by its name without folders, so names must
 # be unique. Call it once per target.
 function(blender_bundle_assets target)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "ALL_PLATFORMS" "DIRECTORY" "FILES")
 
-    if (NOT ARG_ALL_PLATFORMS AND NOT IOS AND NOT ANDROID)
+    if (NOT ARG_ALL_PLATFORMS AND NOT IOS AND NOT ANDROID AND NOT EMSCRIPTEN)
         return()
     endif ()
 

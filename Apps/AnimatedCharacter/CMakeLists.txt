@@ -10,9 +10,9 @@ target_link_libraries(AnimatedCharacter PRIVATE blender-support-render)
 set_target_properties(AnimatedCharacter PROPERTIES MACOSX_BUNDLE TRUE)
 
 # The default character comes from the Khronos samples the tests fetch
-# (CMake/SampleAssets.cmake); without them the app shows a built-in strip. iOS
-# and Android carry the repository's Blender-made rig instead.
-if (IOS OR ANDROID)
+# (CMake/SampleAssets.cmake); without them the app shows a built-in strip. iOS,
+# Android and the web carry the repository's Blender-made rig instead.
+if (IOS OR ANDROID OR EMSCRIPTEN)
     blender_bundle_assets(AnimatedCharacter
             DIRECTORY "${BLENDER_SUPPORT_ASSET_DIRECTORY}"
             FILES TwoBoneRig.glb)
