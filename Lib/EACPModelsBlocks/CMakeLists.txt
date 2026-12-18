@@ -21,7 +21,9 @@ target_sources(eacp-models-blocks PRIVATE
         Shadows/ShadowReceiver.cpp
         Shadows/ShadowTargets.cpp
         Shadows/SpotShadowMaps.cpp
-        Sky/GradientSkyProgram.cpp)
+        Sky/GradientSkyProgram.cpp
+        Textures/ImageTextures.cpp
+        Textures/TextureArrays.cpp)
 
 target_include_directories(eacp-models-blocks PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 

@@ -60,6 +60,7 @@ nano_add_executable(EACPModelsTests
             PoseEvaluationTests.cpp
             ProceduralTests.cpp
             ShadowMathsTests.cpp
+            TextureTests.cpp
         TARGETS eacp-models)
 
 target_compile_definitions(EACPModelsTests PRIVATE
@@ -216,6 +217,7 @@ if (TARGET eacp-models-blocks)
             SOURCES
                 BlocksTests.cpp
                 BlocksRenderTests.cpp
+                BlocksTextureTests.cpp
                 "${PROJECT_SOURCE_DIR}/Apps/BlocksScene/BlocksSceneView.cpp"
                 "${PROJECT_SOURCE_DIR}/Apps/BlocksScene/SceneSurfaceProgram.cpp"
             TARGETS eacp-models-blocks)

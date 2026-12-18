@@ -28,3 +28,5 @@
 #include "Shadows/ShadowTargets.h"
 #include "Shadows/SpotShadowMaps.h"
 #include "Sky/GradientSkyProgram.h"
+#include "Textures/ImageTextures.h"
+#include "Textures/TextureArrays.h"

@@ -457,8 +457,8 @@ struct PbrShader final : Blocks::ComposedProgram
             && dot(surfaceBitangent, surfaceBitangent) > 1e-12f;
 
         auto normalUv = uvFor(uvRow0s[2], uvRow1s[2]);
-        auto encodedNormal =
-            sample(normalTexture, normalSampler, normalUv).xyz() * 2.f - 1.f;
+        auto encodedNormal = Blocks::Shading::decodeTangentNormal(
+            sample(normalTexture, normalSampler, normalUv));
         auto tangentNormal =
             float3(encodedNormal.xy() * normalScale, encodedNormal.z());
         auto mappedNormal =
@@ -561,8 +561,8 @@ struct PbrShader final : Blocks::ComposedProgram
             extensionFactors[1].z() * mapSample(MaterialMap::clearcoatRoughness).y(),
             0.03f,
             1.f);
-        auto encodedCoatNormal =
-            mapSample(MaterialMap::clearcoatNormal).xyz() * 2.f - 1.f;
+        auto encodedCoatNormal = Blocks::Shading::decodeTangentNormal(
+            mapSample(MaterialMap::clearcoatNormal));
         auto coatTangentNormal = float3(
             encodedCoatNormal.xy() * extensionFactors[1].w(), encodedCoatNormal.z());
         auto mappedCoatNormal =

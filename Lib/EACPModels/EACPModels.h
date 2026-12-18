@@ -51,3 +51,5 @@
 #include "Scene/SceneCamera.h"
 #include "Scene/SceneTraversal.h"
 #include "Shadows/ShadowMaths.h"
+#include "Textures/BlockCompression.h"
+#include "Textures/Ktx2.h"

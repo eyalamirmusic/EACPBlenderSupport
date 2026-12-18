@@ -331,8 +331,9 @@ same steps are free functions for a single `Primitive`
 | `EXT_meshopt_compression`, `KHR_meshopt_compression` | Decoded at import; the `fallback` buffer is never loaded |
 | `EXT_mesh_gpu_instancing` | Translation, rotation and scale per instance, drawn as GPU instances; custom attributes are ignored with a warning |
 | `MSFT_lod` | Read into `Model::levelOfDetailChains`, with the `MSFT_screencoverage` thresholds in the node's extras; see [Levels of detail](#levels-of-detail) |
+| `KHR_texture_basisu` | KTX2 images: Basis Universal (ETC1S, UASTC) transcoded to BC7 (UASTC HDR to BC6H), and BC1 to BC7 levels kept as they are, uncompressed or Zstandard/zlib supercompressed; uploaded compressed where the device has BC and decoded to RGBA8 on the CPU where it has not. The PNG or JPEG fallback is used where the KTX2 image cannot be read |
 | `KHR_xmp`, `KHR_xmp_json_ld` | Ignored silently (metadata only) |
-| `KHR_draco_mesh_compression`, `EXT_texture_webp`, `KHR_texture_basisu` | Not supported: export without Draco, and with PNG or JPEG textures |
+| `KHR_draco_mesh_compression`, `EXT_texture_webp` | Not supported: export without Draco, and with PNG or JPEG textures |
 
 A file that requires any other extension fails to load with an "Unsupported
 required extension" error. Any other extension a file only uses loads with an

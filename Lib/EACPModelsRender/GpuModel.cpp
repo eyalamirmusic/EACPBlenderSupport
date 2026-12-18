@@ -6,6 +6,7 @@
 #include <EACPModels/Animation/SkinPalette.h>
 #include <EACPModels/Maths/NormalMatrix.h>
 #include <EACPModels/Scene/SceneTraversal.h>
+#include <EACPModelsBlocks/Textures/ImageTextures.h>
 
 #include <algorithm>
 #include <cmath>
@@ -148,14 +149,7 @@ void uploadLights(GPU::Device& device, const Model& model, GpuModel& result)
 
 GPU::Sampler makeDefaultSampler(GPU::Device& device)
 {
-    auto desc = GPU::SamplerDescriptor {};
-    desc.addressU = GPU::SamplerAddressMode::Repeat;
-    desc.addressV = GPU::SamplerAddressMode::Repeat;
-    desc.addressW = GPU::SamplerAddressMode::Repeat;
-    desc.minFilter = GPU::SamplerFilter::Linear;
-    desc.magFilter = GPU::SamplerFilter::Linear;
-    desc.mipFilter = GPU::SamplerMipFilter::Linear;
-    return device.makeSampler(desc);
+    return device.makeSampler(Blocks::materialSamplerDescriptor());
 }
 
 void uploadSamplers(GPU::Device& device, const Model& model, GpuModel& result)
@@ -171,7 +165,7 @@ void uploadSamplers(GPU::Device& device, const Model& model, GpuModel& result)
         desc.minFilter = toFilter(sampler.minFilter);
         desc.magFilter = toFilter(sampler.magFilter);
         desc.mipFilter = toMipFilter(sampler.mipFilter);
-        result.samplers.add(device.makeSampler(desc));
+        result.samplers.add(device.makeSampler(Blocks::withAnisotropy(desc)));
     }
 }
 
@@ -194,24 +188,8 @@ void uploadTextures(GPU::Device& device, const Model& model, GpuModel& result)
         }
 
         const auto& image = model.images[texRef.imageIndex];
-        auto expectedBytes =
-            static_cast<std::int64_t>(image.width) * image.height * 4;
-
-        if (image.width <= 0 || image.height <= 0
-            || static_cast<std::int64_t>(image.rgba.size()) < expectedBytes)
-        {
-            result.textures.add(
-                device.makeTexture(GPU::TextureDescriptor {}, nullptr));
-            continue;
-        }
-
-        auto desc = GPU::TextureDescriptor {};
-        desc.width = image.width;
-        desc.height = image.height;
-        desc.mipmapped = true;
-        desc.format = srgbFlags[i] != 0 ? GPU::TextureFormat::RGBA8UnormSrgb
-                                        : GPU::TextureFormat::RGBA8Unorm;
-        result.textures.add(device.makeTexture(desc, image.rgba.data()));
+        result.textures.add(
+            Blocks::makeImageTexture(device, image, srgbFlags[i] != 0));
     }
 }
 

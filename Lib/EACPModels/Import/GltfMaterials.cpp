@@ -235,10 +235,54 @@ std::optional<ImageData> decode(const cgltf_image& image, const FilePath& direct
         auto* bytes = cgltf_buffer_view_data(view);
         if (!bytes)
             return {};
-        return decodeRgba8({bytes, view->size});
+        return decodeImage({bytes, view->size});
     }
     auto bytes = loadUri(image.uri, directory);
-    return decodeRgba8({bytes.data(), bytes.getSize()});
+    return decodeImage({bytes.data(), bytes.getSize()});
+}
+
+int imageIndex(const cgltf_data& data, const cgltf_image* image)
+{
+    return image ? static_cast<int>(cgltf_image_index(&data, image)) : -1;
+}
+
+bool isDecoded(const Model& model, int image)
+{
+    return image >= 0 && model.images[image].width > 0;
+}
+
+// KHR_texture_basisu's KTX2 image where it decoded, and the texture's own
+// source (the extension's optional PNG or JPEG fallback) otherwise.
+int chosenImage(const cgltf_data& data,
+                const cgltf_texture& texture,
+                const Model& model)
+{
+    auto basisu = texture.has_basisu ? imageIndex(data, texture.basisu_image) : -1;
+    return isDecoded(model, basisu) ? basisu : imageIndex(data, texture.image);
+}
+
+// An image that failed to decode is an error unless it is only some textures'
+// KTX2 choice and each of them has a fallback to use instead.
+bool isRequired(const cgltf_data& data, const Model& model, int image)
+{
+    auto referenced = false;
+
+    for (const auto& texture: Span(data.textures, data.textures_count))
+    {
+        auto basisu =
+            texture.has_basisu ? imageIndex(data, texture.basisu_image) : -1;
+        auto source = imageIndex(data, texture.image);
+        if (source == image)
+            return true;
+        if (basisu == image)
+        {
+            referenced = true;
+            if (!isDecoded(model, source))
+                return true;
+        }
+    }
+
+    return !referenced;
 }
 } // namespace
 
@@ -249,16 +293,9 @@ std::string
         model.samplers.add(sampler(data.samplers[i]));
     for (auto i = cgltf_size {}; i < data.textures_count; ++i)
     {
-        auto& source = data.textures[i];
-        if (!source.image)
+        const auto& source = data.textures[i];
+        if (!source.image && !(source.has_basisu && source.basisu_image))
             return format("Texture {} has no supported image", i);
-        auto texture = TextureRef {};
-        texture.imageIndex =
-            static_cast<int>(cgltf_image_index(&data, source.image));
-        if (source.sampler)
-            texture.samplerIndex =
-                static_cast<int>(cgltf_sampler_index(&data, source.sampler));
-        model.textures.add(texture);
     }
     for (auto i = cgltf_size {}; i < data.materials_count; ++i)
         model.materials.add(material(data, data.materials[i]));
@@ -288,8 +325,18 @@ std::string
     if (jobs)
         jobs->wait();
     for (int i = 0; i < model.images.size(); ++i)
-        if (model.images[i].width == 0)
+        if (!isDecoded(model, i) && isRequired(data, model, i))
             return format("Could not read or decode image {}", i);
+
+    for (const auto& source: Span(data.textures, data.textures_count))
+    {
+        auto texture = TextureRef {};
+        texture.imageIndex = chosenImage(data, source, model);
+        if (source.sampler)
+            texture.samplerIndex =
+                static_cast<int>(cgltf_sampler_index(&data, source.sampler));
+        model.textures.add(texture);
+    }
 
     return {};
 }
