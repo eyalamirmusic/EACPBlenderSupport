@@ -16,6 +16,7 @@ target_sources(eacp-models-blocks PRIVATE
         Instances/InstanceStreams.cpp
         Mesh/GpuMesh.cpp
         Mesh/MeshVertices.cpp
+        Quality/DeviceLimits.cpp
         Quality/QualityGovernor.cpp
         Shading/Parallax.cpp
         Shading/Shading.cpp

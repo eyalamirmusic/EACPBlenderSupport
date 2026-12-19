@@ -5,6 +5,7 @@
 #include <EACPModelsBlocks/Bloom/BloomPrograms.h>
 #include <EACPModelsBlocks/Exposure/ExposurePrograms.h>
 #include <EACPModelsBlocks/Focus/DepthOfFieldPrograms.h>
+#include <EACPModelsBlocks/Quality/DeviceLimits.h>
 #include <EACPModelsBlocks/Temporal/TemporalResolveProgram.h>
 #include <EACPModelsBlocks/Trace/CameraRays.h>
 #include <EACPModelsBlocks/Trace/HitShading.h>
@@ -26,6 +27,7 @@ namespace VaultDemo
 {
 namespace
 {
+constexpr auto skippedExitCode = 77;
 constexpr auto checkWidth = 480;
 constexpr auto checkHeight = 270;
 constexpr auto checkpoints = 6;
@@ -256,6 +258,13 @@ int runCheck(const std::optional<FilePath>& file,
     {
         Console::print("Vault --check: no GPU device");
         return 1;
+    }
+
+    if (EACPModels::Blocks::isWarpOnArm64())
+    {
+        Console::print("Vault --check: skipped, WARP on ARM64 crashes on its "
+                       "shaders");
+        return skippedExitCode;
     }
 
     auto view = VaultView {file};

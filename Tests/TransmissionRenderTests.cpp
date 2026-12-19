@@ -1,4 +1,5 @@
 #include "GoldenImages.h"
+#include "LargeShaderDevice.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -249,7 +250,7 @@ float redness(const Color& colour)
 
 bool hasDevice()
 {
-    return Device::shared().isValid();
+    return drawsLargeShaders();
 }
 } // namespace
 

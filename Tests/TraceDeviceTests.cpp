@@ -1,3 +1,4 @@
+#include "LargeShaderDevice.h"
 #include "TraceScenes.h"
 
 #include <NanoTest/NanoTest.h>
@@ -229,7 +230,7 @@ auto onEveryPath(Body body)
     {
         auto& device = Device::shared();
 
-        if (!device.isValid())
+        if (!drawsLargeShaders())
             return;
 
         if (device.supportsRayQueries() && !device.usesRayQueryFallback())
@@ -445,7 +446,7 @@ auto tMakeTracer = test("TraceDevice/aTracerNeedsADevice") = []
 
 auto tWideMasks = test("TraceDevice/masksAboveEightBitsAreRefused") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto tracer = Tracer {};
@@ -479,7 +480,7 @@ auto tDevicePrecompiled = test("TraceDevice/rayQueryKernelsArePrecompiled") =
 
 auto tCameraKernel = test("TraceDevice/cameraRaysMatchTheCpu") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto width = 37;
@@ -515,7 +516,7 @@ auto tCameraKernel = test("TraceDevice/cameraRaysMatchTheCpu") = []
 
 auto tDenoise = test("TraceDevice/denoiserSmoothsNoiseAndKeepsEdges") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     constexpr auto width = 64;
@@ -577,7 +578,7 @@ auto tDenoise = test("TraceDevice/denoiserSmoothsNoiseAndKeepsEdges") = []
 
 auto tAccumulate = test("TraceDevice/historyAccumulatesWhileTheSurfaceStays") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     constexpr auto width = 16;
@@ -612,7 +613,7 @@ auto tAccumulate = test("TraceDevice/historyAccumulatesWhileTheSurfaceStays") = 
 
 auto tFireflies = test("TraceDevice/loneBrightSampleDimmedSharedHighlightKept") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     constexpr auto width = 16;
@@ -690,7 +691,7 @@ bool isActive(const TraceRay& ray)
 
 auto tOcclusionRays = test("TraceDevice/occlusionRaysMatchTheCpu") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     constexpr auto pixels = 8;
@@ -755,7 +756,7 @@ auto tOcclusionRays = test("TraceDevice/occlusionRaysMatchTheCpu") = []
 
 auto tShadowRays = test("TraceDevice/shadowRaysReachTheirLights") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     constexpr auto pixels = 4;
@@ -828,7 +829,7 @@ auto tShadowRays = test("TraceDevice/shadowRaysReachTheirLights") = []
 
 auto tReflectionRays = test("TraceDevice/reflectionRaysMirrorSmoothSurfaces") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     constexpr auto pixels = 4;
@@ -887,7 +888,7 @@ auto tReflectionRays = test("TraceDevice/reflectionRaysMirrorSmoothSurfaces") = 
 
 auto tReproject = test("TraceDevice/historyFollowsTheMotionVectors") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     constexpr auto width = 32;

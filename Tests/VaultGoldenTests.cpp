@@ -1,4 +1,5 @@
 #include "GoldenImages.h"
+#include "LargeShaderDevice.h"
 
 #include <VaultExhibits.h>
 #include <VaultLook.h>
@@ -59,7 +60,7 @@ eacp::Graphics::Image renderSettled(ModelImageView& view, int width, int height)
 
 void checkExhibitGolden(int index)
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     const auto* model = vaultModel();
@@ -136,7 +137,7 @@ RenderOptions makeParallaxOptions(const GrazingView& grazing)
 // picture changes that the relief shows, not a faint shimmer.
 void compareParallax(const GrazingView& grazing)
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     const auto* model = vaultModel();

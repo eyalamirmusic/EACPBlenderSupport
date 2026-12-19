@@ -1,5 +1,6 @@
 #include "GoldenImages.h"
 #include "GoldenScenes.h"
+#include "LargeShaderDevice.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -142,7 +143,7 @@ using namespace TracedRenderTests;
 
 auto tTracedOcclusion = test("TracedRender/ambientOcclusionDarkensUnderTheCube") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto options = shadowOptions(false);
@@ -186,7 +187,7 @@ auto tTracedOcclusion = test("TracedRender/ambientOcclusionDarkensUnderTheCube")
 
 auto tTracedShadow = test("TracedRender/rectLightCastsASoftTracedShadow") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto light = makeRectLight({0.f, 2.f, -0.8f}, {0.f, 0.f, 0.4f}, 1.8f, 0.5f, 6.f);
@@ -235,7 +236,7 @@ auto tTracedShadow = test("TracedRender/rectLightCastsASoftTracedShadow") = []
 
 auto tTracedReflections = test("TracedRender/aMirrorFloorReflectsTheCube") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto mirror = Material {};
@@ -277,7 +278,7 @@ auto tTracedReflections = test("TracedRender/aMirrorFloorReflectsTheCube") = []
 
 auto tLightShafts = test("TracedRender/lightShaftsBrightenTheAir") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto lights = Vector<PunctualLight> {makeSunLight({0.6f, -1.f, -0.3f}, 3.f)};
@@ -303,7 +304,7 @@ auto tLightShafts = test("TracedRender/lightShaftsBrightenTheAir") = []
 
 auto tSpotShafts = test("TracedRender/lightShaftsFromEverySpot") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto left = Vec3 {-1.2f, 0.f, 0.f};
@@ -341,7 +342,7 @@ auto tSpotShafts = test("TracedRender/lightShaftsFromEverySpot") = []
 
 auto tDepthOfField = test("TracedRender/depthOfFieldBlursOutOfFocus") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto lights = Vector<PunctualLight> {makeSunLight({0.6f, -1.f, -0.3f}, 3.f)};

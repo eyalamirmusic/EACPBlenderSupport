@@ -343,6 +343,8 @@ if (TARGET ClockworkWorkshop)
 
     if (NOT EMSCRIPTEN)
         add_test(NAME ClockworkWorkshop.check COMMAND ClockworkWorkshop --check)
+        set_tests_properties(ClockworkWorkshop.check PROPERTIES
+                SKIP_RETURN_CODE 77)
     endif ()
 endif ()
 
@@ -353,6 +355,7 @@ if (TARGET Vault)
 
     if (NOT EMSCRIPTEN)
         add_test(NAME Vault.check COMMAND Vault --check)
+        set_tests_properties(Vault.check PROPERTIES SKIP_RETURN_CODE 77)
     endif ()
 endif ()
 

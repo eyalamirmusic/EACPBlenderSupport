@@ -1,4 +1,5 @@
 #include "GoldenImages.h"
+#include "LargeShaderDevice.h"
 #include "TraceScenes.h"
 
 #include <NanoTest/NanoTest.h>
@@ -262,7 +263,7 @@ using namespace TraceRenderTests;
 
 auto tOcclusion = test("TraceRender/ambientOcclusionOfASimpleScene") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto rendered = renderOcclusion();

@@ -2,6 +2,7 @@
 
 #include "WorkshopView.h"
 
+#include <EACPModelsBlocks/Quality/DeviceLimits.h>
 #include <eacp/Core/Utils/Console.h>
 #include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Format.h>
@@ -13,6 +14,7 @@ namespace ClockworkWorkshopDemo
 {
 namespace
 {
+constexpr auto skippedExitCode = 77;
 constexpr auto checkWidth = 480;
 constexpr auto checkHeight = 270;
 constexpr auto checkpoints = 4;
@@ -252,6 +254,13 @@ int runCheck(const std::optional<FilePath>& file,
     {
         Console::print("ClockworkWorkshop --check: no GPU device");
         return 1;
+    }
+
+    if (EACPModels::Blocks::isWarpOnArm64())
+    {
+        Console::print("ClockworkWorkshop --check: skipped, WARP on ARM64 "
+                       "crashes on its shaders");
+        return skippedExitCode;
     }
 
     auto view = WorkshopView {file};

@@ -25,6 +25,7 @@
 #include "Program/BlockVariants.h"
 #include "Program/ComposedProgram.h"
 #include "Program/FullscreenTriangle.h"
+#include "Quality/DeviceLimits.h"
 #include "Quality/QualityGovernor.h"
 #include "Shading/Parallax.h"
 #include "Shading/SceneUniforms.h"
