@@ -7,7 +7,7 @@
 namespace VaultDemo
 {
 // Loads the vault (or file) and renders it headlessly, returning 0 when: it
-// loaded, with an animated camera, its rect light, spot lights and every
+// loaded, with an animated camera, its two rect lights, spot lights and every
 // layered material, its textures block-compressed; frames spread over the
 // camera's path, each drawn as the app draws it (temporal antialiasing
 // settled over a few frames, auto-exposure adapted), are neither black nor

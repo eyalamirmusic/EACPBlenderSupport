@@ -43,8 +43,8 @@ exporter hook this script registers, adds after it writes the file:
 - EACP_materials_height, this project's own, on every textured material:
   {"heightTexture": textureInfo, "heightScale": metres}, the height map,
   white at the surface and black heightScale metres below it.
-The exporter skips area lights (KHR_lights_punctual has none), so the node
-"CeilingPanel" carries the rectangular light in its extras:
+The exporter skips area lights (KHR_lights_punctual has none), so the nodes
+"CeilingPanel" and "SoapLamp" carry their rectangular lights in extras:
 eacpRectLight = {"width", "height" (metres, along the node's local X and
 Y), "color" (linear RGB), "intensity" (luminance, nits)}, emitting down the
 node's local -Z as a glTF spot light does. Every light's node records
@@ -119,6 +119,15 @@ PANEL_NITS = 80.0
 PANEL_SIZE = (1.6, 0.5)
 NEON_STRENGTH = 30.0
 PANEL_STRENGTH = 20.0
+
+# The soap film's light box, hung where the film, tilted back in its ring,
+# mirrors it towards the exhibit's close-up: a thin film shows its colours
+# only in what it reflects, and the vault around it is dark.
+SOAP_LAMP = Vector((2.6, -0.85, 2.4))
+SOAP_LAMP_SIZE = (0.6, 0.45)
+SOAP_LAMP_NITS = 12.0
+SOAP_FILM_TILT = 128.0
+SOAP_FILM_TURN = 32.0
 
 # The exporter's "Standard" lighting mode writes a point or spot lamp's power
 # P (W) as P / (4 pi) * 683 candela; an area lamp of power P and area A
@@ -935,7 +944,7 @@ class Materials:
             settings={"Dispersion": 20.0 / 55.0},
             volume=(0.04, (0.99, 0.99, 1.0), 5.0))
         self.soap = make_material(
-            "SoapFilm", (1.0, 1.0, 1.0), 0.25,
+            "SoapFilm", (1.0, 1.0, 1.0), 0.05,
             inputs={"Transmission Weight": 1.0, "IOR": 1.33, "Thin Wall": True,
                     "Thin Film Thickness": 800.0, "Thin Film IOR": 1.5},
             settings={"Iridescence Factor": 1.0,
@@ -1577,22 +1586,61 @@ def build_beetle(m: Materials) -> None:
         body.rod(antenna, facing @ Vector((side * 0.018, 0.084, 0.02)), 0.0008, 6)
     mesh_object("BeetleBody", body, [m.chitin], location=origin)
 
-    # The soap film: a disc in a steel ring on a stem, facing the room.
+    # The soap film: a disc in a steel ring on a stem, facing the room and
+    # tilted back on the stem's top to mirror its light box.
     radius = 0.11
     stand = Vector((BEETLE.x + 0.1, BEETLE.y - 0.05, top))
-    ring_height = 0.2
-    upright = Euler((math.radians(90.0), 0.0, math.radians(30.0))).to_matrix()
-    ring_matrix = Matrix.Translation((0, 0, ring_height)) @ upright.to_4x4()
+    stem = 0.09
+    tilted = Euler((math.radians(SOAP_FILM_TILT), 0.0,
+                    math.radians(SOAP_FILM_TURN))).to_matrix().to_4x4()
+    ring_matrix = (Matrix.Translation((0, 0, stem)) @ tilted
+                   @ Matrix.Translation((0, radius, 0)))
 
     frame = Builder(tile_of(m.steel))
     frame.torus(radius, 0.003, 96, 10, ring_matrix)
-    frame.cylinder(0.004, ring_height - radius, 16,
-                   Matrix.Translation((0, 0, (ring_height - radius) / 2)))
+    frame.cylinder(0.004, stem, 16, Matrix.Translation((0, 0, stem / 2)))
     frame.cylinder(0.045, 0.012, 48, Matrix.Translation((0, 0, 0.006)))
     mesh_object("SoapFilmFrame", frame, [m.steel], location=stand)
 
     mesh_object("SoapFilm", soap_film_disc(radius, ring_matrix), [m.soap],
                 location=stand)
+    build_soap_lamp(m, stand + ring_matrix.to_translation())
+
+
+def build_soap_lamp(m: Materials, film_centre: Vector) -> None:
+    """A light box hung from the ceiling on a rod, facing the soap film."""
+    width, depth = SOAP_LAMP_SIZE
+    facing = (film_centre - SOAP_LAMP).to_track_quat("-Z", "Y")
+    rotation = facing.to_matrix().to_4x4()
+    place = Matrix.Translation(SOAP_LAMP) @ rotation
+
+    box = Builder()
+    box.box((width + 0.04, depth + 0.04, 0.04),
+            place @ Matrix.Translation((0.0, 0.0, 0.023)))
+    box.rod(SOAP_LAMP, (SOAP_LAMP.x, SOAP_LAMP.y, ROOM_HEIGHT), 0.008, 8)
+    mesh_object("SoapLampHousing", box, [m.black_metal])
+
+    diffuser = Builder()
+    diffuser.quad((-width / 2, depth / 2, 0.002), (width / 2, depth / 2, 0.002),
+                  (width / 2, -depth / 2, 0.002), (-width / 2, -depth / 2, 0.002),
+                  place)
+    mesh_object("SoapLampDiffuser", diffuser, [m.panel])
+
+    light = bpy.data.lights.new("SoapLamp", "AREA")
+    light.shape = "RECTANGLE"
+    light.size, light.size_y = width, depth
+    light.color = (1.0, 0.97, 0.94)
+    light.energy = watts_for_nits(SOAP_LAMP_NITS, width * depth)
+    lamp = bpy.data.objects.new("SoapLamp", light)
+    lamp.location = SOAP_LAMP
+    lamp.rotation_mode = "QUATERNION"
+    lamp.rotation_quaternion = facing
+    bpy.context.scene.collection.objects.link(lamp)
+    lamp["eacpRectLight"] = {
+        "width": width, "height": depth, "color": list(light.color),
+        "intensity": SOAP_LAMP_NITS,
+    }
+    mark_shadows(lamp, True, 0.0)
 
 
 def soap_film_disc(radius: float, matrix: Matrix, rings: int = 8,

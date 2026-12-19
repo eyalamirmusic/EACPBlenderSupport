@@ -606,7 +606,8 @@ frames headlessly and verifies them, with no window.
   (dispersion) in a glass vitrine, a brushed-steel watch (anisotropy), a
   beetle beside a soap film (iridescence) and a jade lantern (diffuse
   transmission). A rectangular ceiling panel (an LTC rect light, from the
-  node's `eacpRectLight` extras) lights the vitrine, spotlights with soft
+  node's `eacpRectLight` extras) lights the vitrine, a smaller light box
+  gives the soap film something bright to reflect, spotlights with soft
   shadows (each light's `shadowRadius`) the exhibits, and a neon sign
   glows on the back wall. Every surface's textures (albedo, normal, ORM,
   height) are baked by the generator and stored as Basis Universal KTX2

@@ -294,7 +294,7 @@ int runCheck(const std::optional<FilePath>& file,
     expect(view.hasFlyThrough() && duration > 0.f,
            Strings::format("an animated camera and {} clip(s)",
                            view.vault.clipCount()));
-    expect(countLights(lights, LightType::Rect) == 1
+    expect(countLights(lights, LightType::Rect) == 2
                && countLights(lights, LightType::Spot) >= 5,
            Strings::format("{} rect and {} spot light(s)",
                            countLights(lights, LightType::Rect),

@@ -32,12 +32,12 @@ VaultQuality qualityForThisDevice();
 // antialiasing, auto-exposure with an exposure compensation and colour
 // grading for a night look, bloom round the neon and the lit panel, shadows
 // (soft spot shadows from each light's radius), multiscatter specular.
-// The rect light, the layered materials and the anisotropic, block-compressed
+// The rect lights, the layered materials and the anisotropic, block-compressed
 // textures come with the asset.
 RenderOptions makeVaultOptions(VaultQuality quality);
 
 // The ray-traced effects: reflections on the marble and the vitrine,
-// ray-traced shadows (the ceiling panel's, which has no map, and two spots')
+// ray-traced shadows (the two rect lights', which have no map, and a spot's)
 // and ambient occlusion at the tier's ray tracing tier (Reduced traces a
 // quarter of the pixels), a faint haze for light shafts under the first
 // spot (the sculpture's), and a gentle depth of field whose focus the view
