@@ -3,6 +3,7 @@
 #include "../Shadows/LocalShadowReceivers.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 
@@ -27,7 +28,59 @@ Float marchJitter(const Float2& pixel, const Float& frame)
         52.9829189f * fractionOf(pixel.x() * 0.06711056f + pixel.y() * 0.00583715f));
     return fractionOf(noise + frame * 0.61803399f);
 }
+
+struct SpotUniformNames
+{
+    const char* viewProjection;
+    const char* placement;
+    const char* axis;
+    const char* radiance;
+    const char* cone;
+};
+
+constexpr auto spotUniformNames = std::array<SpotUniformNames, maxLightShaftSpots> {{
+    {"shaftSpotViewProjection0",
+     "shaftSpotPlacement0",
+     "shaftSpotAxis0",
+     "shaftSpotRadiance0",
+     "shaftSpotCone0"},
+    {"shaftSpotViewProjection1",
+     "shaftSpotPlacement1",
+     "shaftSpotAxis1",
+     "shaftSpotRadiance1",
+     "shaftSpotCone1"},
+    {"shaftSpotViewProjection2",
+     "shaftSpotPlacement2",
+     "shaftSpotAxis2",
+     "shaftSpotRadiance2",
+     "shaftSpotCone2"},
+    {"shaftSpotViewProjection3",
+     "shaftSpotPlacement3",
+     "shaftSpotAxis3",
+     "shaftSpotRadiance3",
+     "shaftSpotCone3"},
+    {"shaftSpotViewProjection4",
+     "shaftSpotPlacement4",
+     "shaftSpotAxis4",
+     "shaftSpotRadiance4",
+     "shaftSpotCone4"},
+    {"shaftSpotViewProjection5",
+     "shaftSpotPlacement5",
+     "shaftSpotAxis5",
+     "shaftSpotRadiance5",
+     "shaftSpotCone5"},
+}};
 } // namespace
+
+void LightShaftSpotUniforms::visit(GPU::ShaderVisitor& visitor, int index)
+{
+    const auto& names = spotUniformNames[static_cast<size_t>(index)];
+    visitor(names.viewProjection, viewProjection);
+    visitor(names.placement, placement);
+    visitor(names.axis, axis);
+    visitor(names.radiance, radiance);
+    visitor(names.cone, cone);
+}
 
 float henyeyGreenstein(float cosTheta, float g)
 {
@@ -106,20 +159,44 @@ void LightShaftMarchProgram::define()
             *this, lookup, ShadowFilter::Single, world, unlitNormal);
     };
 
-    auto spotVisibility = [&](const Float3& world)
+    auto spotVisibility =
+        [&](const LightShaftSpotUniforms& spot, const Float3& world)
     {
         auto lookup =
             SpotShadowLookup {.maps = spotMaps,
-                              .layer = toInt(spotPlacement.w()),
+                              .layer = toInt(spot.placement.w()),
                               .clipOf = [&](const Float3& point)
-                              { return spotViewProjection * float4(point, 1.f); },
-                              .lightPosition = spotPlacement.xyz(),
-                              .lightAxis = normalize(spotAxis.xyz()),
-                              .texelWorldSizePerDistance = spotAxis.w(),
-                              .filterRadius = spotAxis.w() * 0.f,
-                              .normalOffsetTexels = spotAxis.w() * 0.f};
+                              { return spot.viewProjection * float4(point, 1.f); },
+                              .lightPosition = spot.placement.xyz(),
+                              .lightAxis = normalize(spot.axis.xyz()),
+                              .texelWorldSizePerDistance = spot.axis.w(),
+                              .filterRadius = spot.axis.w() * 0.f,
+                              .normalOffsetTexels = spot.axis.w() * 0.f};
         return sampleSpotShadow(
             *this, lookup, ShadowFilter::Single, world, unlitNormal);
+    };
+
+    auto fromSpot = [&](const LightShaftSpotUniforms& spot, const Float3& world)
+    {
+        auto toSpot = spot.placement.xyz() - world;
+        auto distanceSquared = max(dot(toSpot, toSpot), 1e-4f);
+        auto towardSpot = toSpot * rsqrt(distanceSquared);
+        auto cone =
+            clamp(dot(normalize(spot.axis.xyz()), -towardSpot) * spot.cone.x()
+                      + spot.cone.y(),
+                  0.f,
+                  1.f);
+        auto range = spot.cone.z();
+        auto ratio = distanceSquared / max(range * range, 1e-8f);
+        auto window = clamp(1.f - ratio * ratio, 0.f, 1.f);
+        auto rangeFade = select(range > 0.f, window * window, 1.f);
+        auto spotShadow = var(constant(1.f));
+        ifThen(spot.cone.w() > 0.5f && cone > 0.f,
+               [&] { spotShadow = spotVisibility(spot, world); });
+        auto spotPhase = henyeyGreenstein(dot(towardSpot, rayDirection), anisotropy);
+        return spot.radiance.xyz()
+               * (cone * cone * rangeFade / distanceSquared * spotPhase
+                  * spotShadow.get());
     };
 
     auto scattered = var(float3(constant(0.f), 0.f, 0.f));
@@ -137,28 +214,14 @@ void LightShaftMarchProgram::define()
         auto fromSun =
             sunRadiance.xyz() * (sunRadiance.w() * sunPhase * sunShadow.get());
 
-        auto toSpot = spotPlacement.xyz() - world;
-        auto distanceSquared = max(dot(toSpot, toSpot), 1e-4f);
-        auto towardSpot = toSpot * rsqrt(distanceSquared);
-        auto cone = clamp(dot(normalize(spotAxis.xyz()), -towardSpot) * spotCone.x()
-                              + spotCone.y(),
-                          0.f,
-                          1.f);
-        auto range = spotCone.z();
-        auto ratio = distanceSquared / max(range * range, 1e-8f);
-        auto window = clamp(1.f - ratio * ratio, 0.f, 1.f);
-        auto rangeFade = select(range > 0.f, window * window, 1.f);
-        auto spotShadow = var(constant(1.f));
-        ifThen(spotRadiance.w() > 0.5f && spotCone.w() > 0.5f && cone > 0.f,
-               [&] { spotShadow = spotVisibility(world); });
-        auto spotPhase = henyeyGreenstein(dot(towardSpot, rayDirection), anisotropy);
-        auto fromSpot = spotRadiance.xyz()
-                        * (spotRadiance.w() * cone * cone * rangeFade
-                           / distanceSquared * spotPhase * spotShadow.get());
+        auto lit = var(fromSun);
 
-        scattered =
-            scattered.get()
-            + (fromSun + fromSpot) * (transmittance.get() * density * stepLength);
+        for (const auto& spot: spots)
+            ifThen(spot.radiance.w() > 0.5f,
+                   [&] { lit = lit.get() + fromSpot(spot, world); });
+
+        scattered = scattered.get()
+                    + lit.get() * (transmittance.get() * density * stepLength);
         transmittance = transmittance.get() * exp(-density * stepLength);
         step = step.get() + 1.f;
     };

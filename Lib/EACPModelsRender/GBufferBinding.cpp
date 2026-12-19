@@ -45,6 +45,7 @@ GBufferFeatures gBufferFeaturesFor(const GpuModel& model,
     features.skinning = skinned;
     features.morphTargets = primitive.hasMorphTargets();
     features.instances = instanced;
+    features.parallax = material.extensions.hasParallax();
     return features;
 }
 
@@ -68,7 +69,7 @@ void bindGBufferMaterial(GBufferShader& shader,
               {isMasked(material) ? material.alphaCutoff : 0.f,
                static_cast<float>(primitive.morphTargetCount),
                material.roughnessFactor,
-               0.f});
+               material.extensions.heightScale});
     shader.parameters = parameters;
 
     const auto& roughness = material.metallicRoughness;
@@ -86,6 +87,22 @@ void bindGBufferMaterial(GBufferShader& shader,
     shader.baseColourTexture = textureOf(model, base);
     shader.metallicRoughnessSampler = samplerFor(model, roughness);
     shader.metallicRoughnessTexture = textureOf(model, roughness);
+
+    const auto& extensions = material.extensions;
+    const auto& height = extensions.maps[indexOf(MaterialMap::height)];
+    const auto& heightRows = height.uvTransform;
+    auto heightLayer = hasMaterialMapArray(model, extensions)
+                           ? static_cast<float>(height.layer)
+                           : -1.f;
+    shader.heightUv = Array<float, 8> {heightRows.row0.x,
+                                       heightRows.row0.y,
+                                       heightRows.row0.z,
+                                       texCoordSet(height),
+                                       heightRows.row1.x,
+                                       heightRows.row1.y,
+                                       heightRows.row1.z,
+                                       heightLayer};
+    shader.heightMaps = materialMapArrayFor(model, extensions);
 }
 
 void bindGBufferJointMatrices(GBufferShader& shader,

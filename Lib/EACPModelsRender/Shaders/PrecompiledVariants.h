@@ -13,10 +13,11 @@
 // bundled and Khronos sample assets included. Header-only, for the shader tool.
 namespace EACPModels::Render
 {
-// A Vault texture set (albedo, ORM and normal maps) on a shadowed,
+// A Vault texture set (albedo, ORM, normal and height maps) on a shadowed,
 // multiscatter variant with the layer `layer` turns on.
 inline PbrFeatures vaultTextured(PbrFeatures layer)
 {
+    layer.parallax = true;
     layer.baseColourTexture = true;
     layer.metallicRoughnessTexture = true;
     layer.normalTexture = true;
@@ -186,6 +187,7 @@ inline eacp::Vector<ShadowCasterFeatures> precompiledShadowCasterVariants()
 inline eacp::Vector<GBufferFeatures> precompiledGBufferVariants()
 {
     return {{.metallicRoughnessTexture = true},
+            {.metallicRoughnessTexture = true, .parallax = true},
             {.instances = true},
             {.skinning = true},
             {.morphTargets = true},

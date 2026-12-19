@@ -19,8 +19,27 @@ GPU::Float henyeyGreenstein(const GPU::Float& cosTheta, const GPU::Float& g);
 // G-buffer's depth or a farthest distance: a march of a fixed count of steps,
 // jittered per pixel and frame (which temporal antialiasing then smooths),
 // through a uniform medium lit by a directional light seen through its
-// cascades and a spot light through its layer of a SpotShadowMaps. Drawn at a
-// reduced size into an RGBA16Float target; the radiance is in xyz.
+// cascades and up to maxLightShaftSpots spot lights through their layers of
+// one SpotShadowMaps. Drawn at a reduced size into an RGBA16Float target; the
+// radiance is in xyz.
+constexpr int maxLightShaftSpots = 6;
+
+struct LightShaftSpotUniforms
+{
+    void visit(GPU::ShaderVisitor& visitor, int index);
+
+    GPU::Uniform<GPU::Float4x4> viewProjection;
+    // xyz: the spot's position; w: its layer of spotMaps.
+    GPU::Uniform<GPU::Float4> placement;
+    // xyz: the way it points; w: a texel's world size per unit of distance.
+    GPU::Uniform<GPU::Float4> axis;
+    // xyz: its radiance; w: 1 when the spot is used.
+    GPU::Uniform<GPU::Float4> radiance;
+    // x, y: the cone's scale and offset (spotConeFactors), z: its range (0
+    // unlimited), w: 1 to read its map.
+    GPU::Uniform<GPU::Float4> cone;
+};
+
 struct LightShaftMarchProgram final : ComposedProgram
 {
     LightShaftMarchProgram();
@@ -29,18 +48,11 @@ struct LightShaftMarchProgram final : ComposedProgram
     {
         camera.visit(visitor);
         sun.visit(visitor);
-        EACP_GPU_FIELDS(visitor,
-                        motionImage,
-                        sunLight,
-                        sunRadiance,
-                        spotMaps,
-                        spotViewProjection,
-                        spotPlacement,
-                        spotAxis,
-                        spotRadiance,
-                        spotCone,
-                        march,
-                        target)
+        EACP_GPU_FIELDS(
+            visitor, motionImage, sunLight, sunRadiance, spotMaps, march, target)
+
+        for (int index = 0; index < maxLightShaftSpots; ++index)
+            spots[index].visit(visitor, index);
     }
 
     void define() override;
@@ -55,16 +67,7 @@ struct LightShaftMarchProgram final : ComposedProgram
     GPU::Uniform<GPU::Float4> sunRadiance;
 
     GPU::Uniform<GPU::TextureDepth2DArray> spotMaps;
-    GPU::Uniform<GPU::Float4x4> spotViewProjection;
-    // xyz: the spot's position; w: its layer of spotMaps.
-    GPU::Uniform<GPU::Float4> spotPlacement;
-    // xyz: the way it points; w: a texel's world size per unit of distance.
-    GPU::Uniform<GPU::Float4> spotAxis;
-    // xyz: its radiance; w: 1 when there is a spot.
-    GPU::Uniform<GPU::Float4> spotRadiance;
-    // x, y: the cone's scale and offset (spotConeFactors), z: its range (0
-    // unlimited), w: 1 to read its map.
-    GPU::Uniform<GPU::Float4> spotCone;
+    Array<LightShaftSpotUniforms, maxLightShaftSpots> spots;
 
     // x: the medium's scattering per world unit, y: the phase anisotropy,
     // z: the steps, w: the farthest view depth marched.

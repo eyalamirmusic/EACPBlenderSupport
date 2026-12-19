@@ -9,6 +9,7 @@
 #include "LayeredShading.h"
 #include "ShaderFeatures.h"
 
+#include <EACPModelsBlocks/Shading/Parallax.h>
 #include <EACPModelsBlocks/Shading/Shading.h>
 #include <EACPModelsBlocks/Shadows/CascadedShadowReceiver.h>
 #include <EACPModelsBlocks/Shadows/LocalShadowReceivers.h>
@@ -180,7 +181,8 @@ struct PbrShader final : Blocks::ComposedProgram
     // colour factor in xyz and its roughness in w, [1] (iridescence factor,
     // its ior, thickness minimum, thickness maximum), [2] the diffuse
     // transmission colour in xyz and its factor in w, [3] (anisotropy
-    // strength, its rotation, dispersion, unused). flakeParameters: [0] the
+    // strength, its rotation, dispersion, height scale in metres, which the
+    // hasParallax variant reads). flakeParameters: [0] the
     // flakes' colour in xyz and coverage in w, [1] (roughness, density per
     // uv unit, unused, unused).
     GPU::Uniform<GPU::Float4x4> materialMapUvs4;
@@ -207,10 +209,14 @@ struct PbrShader final : Blocks::ComposedProgram
     GPU::Uniform<GPU::Float4> tracedLights;
     GPU::Uniform<GPU::Float4> tracedView;
 
+    // MaterialMap 14 (height) in its first two columns, the rest unused.
+    GPU::Uniform<GPU::Float4x4> materialMapUvs7;
+
     // EACP_SHADER's list stops at 27 members, so the reflection is written
     // out as lists, the shadow members after the rest, then the material
     // extensions and the scene colour, then the layered materials, then the
-    // traced lighting, so every slot the others had stays where it was.
+    // traced lighting, then the height map's matrix, so every slot the others
+    // had stays where it was.
     void reflectMembers(eacp::GPU::ShaderVisitor& visitor) override
     {
         reflectSurfaceMembers(visitor);
@@ -232,6 +238,7 @@ struct PbrShader final : Blocks::ComposedProgram
                         flakeParameters,
                         shadingTables)
         EACP_GPU_FIELDS(visitor, traced, tracedGrid, tracedLights, tracedView)
+        EACP_GPU_FIELDS(visitor, materialMapUvs7)
     }
 
     void reflectSurfaceMembers(eacp::GPU::ShaderVisitor& visitor) {
@@ -296,6 +303,8 @@ struct PbrShader final : Blocks::ComposedProgram
         using eacp::GPU::clamp;
         using eacp::GPU::cos;
         using eacp::GPU::cross;
+        using eacp::GPU::dfdx;
+        using eacp::GPU::dfdy;
         using eacp::GPU::dot;
         using eacp::GPU::exp2;
         using eacp::GPU::Float;
@@ -316,6 +325,7 @@ struct PbrShader final : Blocks::ComposedProgram
         using eacp::GPU::rsqrt;
         using eacp::GPU::sample;
         using eacp::GPU::sampleCompareLevel;
+        using eacp::GPU::sampleGrad;
         using eacp::GPU::sampleLevel;
         using eacp::GPU::select;
         using eacp::GPU::sin;
@@ -350,6 +360,7 @@ struct PbrShader final : Blocks::ComposedProgram
         auto hasDiffuseTransmission =
             overrideConstant<Bool>("hasDiffuseTransmission", false);
         auto hasFlakes = overrideConstant<Bool>("hasFlakes", false);
+        auto hasParallax = overrideConstant<Bool>("hasParallax", false);
         auto multiscatterSpecular =
             overrideConstant<Bool>("multiscatterSpecular", false);
         auto hasTracedLighting = overrideConstant<Bool>("hasTracedLighting", false);
@@ -435,9 +446,90 @@ struct PbrShader final : Blocks::ComposedProgram
         auto fragModelScale = varying(float3(worldAxisLength(1.f, 0.f, 0.f),
                                              worldAxisLength(0.f, 1.f, 0.f),
                                              worldAxisLength(0.f, 0.f, 1.f)));
-        auto fragUv0 = varying(uv0, surface);
-        auto fragUv1 = varying(uv1, surface);
+        auto interpolatedUv0 = varying(uv0, surface);
+        auto interpolatedUv1 = varying(uv1, surface);
         auto fragColour = varying(colour, surface);
+
+        auto upAxis = float3(constant(0.f), 1.f, 0.f);
+        auto faceSign = select(frontFacing(), constant(1.f), constant(-1.f));
+        auto geometricNormal = select(dot(fragNormal, fragNormal) > 1e-12f,
+                                      normalize(fragNormal),
+                                      upAxis)
+                               * faceSign;
+        auto surfaceTangent = fragTangent * faceSign;
+        auto surfaceBitangent = fragBitangent * faceSign;
+        auto tangentFrameUsable =
+            dot(surfaceTangent, surfaceTangent) > 1e-12f
+            && dot(surfaceBitangent, surfaceBitangent) > 1e-12f;
+        auto v = normalize(cameraPosition - fragPosition);
+
+        auto mapUvMatrices =
+            Array<const GPU::Uniform<GPU::Float4x4>*, materialMapUvMatrices> {
+                &materialMapUvs0,
+                &materialMapUvs1,
+                &materialMapUvs2,
+                &materialMapUvs3,
+                &materialMapUvs4,
+                &materialMapUvs5,
+                &materialMapUvs6,
+                &materialMapUvs7};
+        auto mapColumn = [&](MaterialMap map, int column)
+        {
+            auto index = indexOf(map);
+            return (*mapUvMatrices[index / 2])[(index % 2) * 2 + column];
+        };
+        auto mapLayer = [&](MaterialMap map) { return mapColumn(map, 1).w(); };
+        auto hasMap = [&](MaterialMap map) { return mapLayer(map) > -0.5f; };
+        auto transformUv = [&](const GPU::Float4& row0,
+                               const GPU::Float4& row1,
+                               const GPU::Float2& uv)
+        {
+            auto homogeneous = float3(uv, 1.f);
+            return float2(dot(row0.xyz(), homogeneous),
+                          dot(row1.xyz(), homogeneous));
+        };
+
+        auto heightRow0 = mapColumn(MaterialMap::height, 0);
+        auto heightRow1 = mapColumn(MaterialMap::height, 1);
+        auto heightOnUv1 = heightRow0.w() > 0.5f;
+        auto heightChannelUv = select(heightOnUv1, interpolatedUv1, interpolatedUv0);
+        auto heightUv = transformUv(heightRow0, heightRow1, heightChannelUv);
+        auto heightUvX = dfdx(heightUv);
+        auto heightUvY = dfdy(heightUv);
+        auto heightLayer =
+            toInt(floor(max(mapLayer(MaterialMap::height), 0.f) + 0.5f));
+        auto heightScale = materialLayers[3].w();
+        auto worldHeightScale =
+            heightScale * dot(fragModelScale, float3(constant(1.f), 1.f, 1.f) / 3.f);
+        auto parallaxGradients = Blocks::Shading::surfaceUvGradients(
+            fragPosition, heightChannelUv, geometricNormal);
+
+        auto parallaxOffset = var(float2(constant(0.f), 0.f));
+        ifThen(hasParallax && tangentFrameUsable && hasMap(MaterialMap::height)
+                   && heightScale > 0.f,
+               [&]
+               {
+                   auto depthAt = [&](const GPU::Float2& offset)
+                   {
+                       auto uv = transformUv(
+                           heightRow0, heightRow1, heightChannelUv + offset);
+                       auto height = sampleGrad(
+                           materialMaps, uv, heightLayer, heightUvX, heightUvY);
+                       return 1.f - height.x();
+                   };
+                   auto raySpan = Blocks::Shading::parallaxRaySpan(
+                       parallaxGradients, v, geometricNormal, worldHeightScale);
+                   auto layers =
+                       Blocks::Shading::parallaxLayerCount(dot(v, geometricNormal));
+                   parallaxOffset = Blocks::Shading::parallaxOcclusionOffset(
+                       *this, depthAt, raySpan, layers);
+               });
+
+        auto noOffset = float2(constant(0.f), 0.f);
+        auto fragUv0 =
+            interpolatedUv0 + select(heightOnUv1, noOffset, parallaxOffset.get());
+        auto fragUv1 =
+            interpolatedUv1 + select(heightOnUv1, parallaxOffset.get(), noOffset);
 
         auto baseColourFactor = materialParameters[0];
         auto scalarFactors = materialParameters[1];
@@ -465,10 +557,8 @@ struct PbrShader final : Blocks::ComposedProgram
 
         auto uvFor = [&](const GPU::Float4& row0, const GPU::Float4& row1)
         {
-            auto uv = select(row0.w() > 0.5f, fragUv1, fragUv0);
-            auto homogeneous = float3(uv, 1.f);
-            return float2(dot(row0.xyz(), homogeneous),
-                          dot(row1.xyz(), homogeneous));
+            return transformUv(
+                row0, row1, select(row0.w() > 0.5f, fragUv1, fragUv0));
         };
 
         auto white = float4(constant(1.f), 1.f, 1.f, 1.f);
@@ -577,18 +667,6 @@ struct PbrShader final : Blocks::ComposedProgram
                    white);
         auto emissive = emissiveFactor * emissiveSample.xyz();
 
-        auto upAxis = float3(constant(0.f), 1.f, 0.f);
-        auto faceSign = select(frontFacing(), constant(1.f), constant(-1.f));
-        auto geometricNormal = select(dot(fragNormal, fragNormal) > 1e-12f,
-                                      normalize(fragNormal),
-                                      upAxis)
-                               * faceSign;
-        auto surfaceTangent = fragTangent * faceSign;
-        auto surfaceBitangent = fragBitangent * faceSign;
-        auto tangentFrameUsable =
-            dot(surfaceTangent, surfaceTangent) > 1e-12f
-            && dot(surfaceBitangent, surfaceBitangent) > 1e-12f;
-
         auto normalUv = uvFor(uvRow0s[2], uvRow1s[2]);
         auto encodedNormal = Blocks::Shading::decodeTangentNormal(
             sample(normalTexture, normalSampler, normalUv));
@@ -610,26 +688,9 @@ struct PbrShader final : Blocks::ComposedProgram
         };
         auto roughness = antialiased(materialRoughness, n);
 
-        auto v = normalize(cameraPosition - fragPosition);
         auto nDotV = clamp(dot(n, v), 1e-4f, 1.f);
 
         const auto& extensionFactors = materialExtensions;
-        auto mapUvMatrices =
-            Array<const GPU::Uniform<GPU::Float4x4>*, materialMapUvMatrices> {
-                &materialMapUvs0,
-                &materialMapUvs1,
-                &materialMapUvs2,
-                &materialMapUvs3,
-                &materialMapUvs4,
-                &materialMapUvs5,
-                &materialMapUvs6};
-        auto mapColumn = [&](MaterialMap map, int column)
-        {
-            auto index = indexOf(map);
-            return (*mapUvMatrices[index / 2])[(index % 2) * 2 + column];
-        };
-        auto mapLayer = [&](MaterialMap map) { return mapColumn(map, 1).w(); };
-        auto hasMap = [&](MaterialMap map) { return mapLayer(map) > -0.5f; };
         auto mapSample = [&](MaterialMap map)
         {
             auto uv = uvFor(mapColumn(map, 0), mapColumn(map, 1));

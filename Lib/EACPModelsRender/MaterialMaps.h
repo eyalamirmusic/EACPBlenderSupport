@@ -28,10 +28,11 @@ enum class MaterialMap
     iridescence,
     iridescenceThickness,
     diffuseTransmission,
-    diffuseTransmissionColour
+    diffuseTransmissionColour,
+    height
 };
 
-constexpr int materialMapCount = 14;
+constexpr int materialMapCount = 15;
 
 // PbrShader's materialMapUvs matrices: two maps to a matrix.
 constexpr int materialMapUvMatrices = (materialMapCount + 1) / 2;

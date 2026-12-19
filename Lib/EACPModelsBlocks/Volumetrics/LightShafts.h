@@ -14,6 +14,7 @@
 //
 //   auto lights = LightShaftLights {};
 //   lights.sun = LightShaftSun {travel, radiance, &cascadedShadowMap};
+//   lights.addSpot(spot);
 //   if (shafts.render(frame, hdrScene, *gBuffer.getMotion(), camera, lights,
 //                     settings))
 //       scene = shafts.getResult();
@@ -65,17 +66,23 @@ struct LightShaftSpot
     float coneScale = 1.f;
     float coneOffset = 0.f;
     float range = 0.f;
-    // Drawn this frame with the spot in layer `layer`, or null.
+    // Drawn this frame with the spot in layer `layer`, or null. Every
+    // shadowed spot reads the same maps: a spot whose maps differ from the
+    // first shadowed spot's lights the haze unshadowed.
     SpotShadowMaps* shadow = nullptr;
     int layer = 0;
 };
 
 struct LightShaftLights
 {
-    std::optional<LightShaftSun> sun;
-    std::optional<LightShaftSpot> spot;
+    // False, leaving the spot out, once maxLightShaftSpots are held.
+    bool addSpot(const LightShaftSpot& spot);
 
-    bool empty() const { return !sun.has_value() && !spot.has_value(); }
+    bool empty() const { return !sun.has_value() && numSpots == 0; }
+
+    std::optional<LightShaftSun> sun;
+    Array<LightShaftSpot, maxLightShaftSpots> spots;
+    int numSpots = 0;
 };
 
 class LightShafts final

@@ -16,6 +16,7 @@ target_sources(eacp-models-blocks PRIVATE
         Mesh/GpuMesh.cpp
         Mesh/MeshVertices.cpp
         Quality/QualityGovernor.cpp
+        Shading/Parallax.cpp
         Shading/Shading.cpp
         Shadows/CascadedShadowMap.cpp
         Shadows/CascadedShadowReceiver.cpp
@@ -70,6 +71,7 @@ eacp_add_precompiled_shaders(eacp-models-blocks
             Bloom/BloomComposite.cpp
             Bloom/BloomPrograms.cpp
             Exposure/ExposurePrograms.cpp
+            Shading/Parallax.cpp
             Shading/Shading.cpp
             Shadows/CascadedShadowReceiver.cpp
             Shadows/LocalShadowReceivers.cpp

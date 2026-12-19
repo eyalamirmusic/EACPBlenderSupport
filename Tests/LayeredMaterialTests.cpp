@@ -40,7 +40,7 @@ constexpr auto layeredExtensionNames =
     R"("KHR_materials_sheen","KHR_materials_anisotropy",
        "KHR_materials_iridescence","KHR_materials_dispersion",
        "KHR_materials_diffuse_transmission","KHR_materials_transmission",
-       "KHR_materials_volume")";
+       "KHR_materials_volume","EACP_materials_height")";
 
 // The materials, used and required, over three textures of one image.
 std::string layeredDocument(std::string_view materials)
@@ -200,6 +200,48 @@ auto tAbsent = test("LayeredMaterials/absentWithoutExtensions") = []
 
     check(!material->sheen && !material->anisotropy && !material->iridescence);
     check(!material->diffuseTransmission && !material->flakes);
+    check(!material->height);
+};
+
+auto tHeight = test("LayeredMaterials/heightTextureAndScale") = []
+{
+    auto material = importMaterial(R"({"extensions":{"EACP_materials_height":{
+        "heightTexture":{"index":2},"heightScale":0.002}}})");
+    if (!material || !material->height)
+        return check(false, "height present");
+
+    check(material->height->texture.textureIndex == 2);
+    check(material->height->texture.texCoord == 0);
+    check(!material->height->texture.srgb);
+    check(near(material->height->scale, 0.002f));
+};
+
+auto tHeightTexCoord = test("LayeredMaterials/heightHonoursTexCoord") = []
+{
+    auto material = importMaterial(R"({"extensions":{"EACP_materials_height":{
+        "heightTexture":{"index":1,"texCoord":1},"heightScale":0.5}}})");
+    if (!material || !material->height)
+        return check(false, "height present");
+
+    check(material->height->texture.textureIndex == 1);
+    check(material->height->texture.texCoord == 1);
+};
+
+auto tHeightInvalid = test("LayeredMaterials/heightNeedsTextureAndScale") = []
+{
+    for (auto extension: {R"({"heightTexture":{"index":0}})",
+                          R"({"heightTexture":{"index":0},"heightScale":0})",
+                          R"({"heightTexture":{"index":7},"heightScale":1})",
+                          R"({"heightTexture":{"index":-1},"heightScale":1})",
+                          R"({"heightScale":1})",
+                          R"({"heightTexture":[],"heightScale":1})"})
+    {
+        auto material =
+            importMaterial(std::string(R"({"extensions":{"EACP_materials_height":)")
+                           + extension + "}}");
+        if (material)
+            check(!material->height.has_value(), extension);
+    }
 };
 
 auto tFlakes = test("LayeredMaterials/flakesFromMaterialExtras") = []

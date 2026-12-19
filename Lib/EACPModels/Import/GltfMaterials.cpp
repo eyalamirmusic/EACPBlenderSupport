@@ -8,7 +8,10 @@
 
 #include <cgltf.h>
 
+#include <cmath>
 #include <limits>
+#include <optional>
+#include <string_view>
 
 namespace EACPModels::Detail
 {
@@ -214,6 +217,45 @@ DiffuseTransmissionLayer
     return result;
 }
 
+std::optional<int> wholeNumber(const Extras& object, std::string_view key)
+{
+    auto number = object.getNumber(key);
+    if (!number || *number < 0 || *number > std::numeric_limits<int>::max()
+        || *number != std::floor(*number))
+        return {};
+    return static_cast<int>(*number);
+}
+
+std::optional<HeightLayer> heightOf(const cgltf_data& data, const char* json)
+{
+    auto extension = parseExtras(json ? json : "");
+    auto scale = extension.getNumber("heightScale");
+    auto* info = extension.find("heightTexture");
+    if (!scale || !(*scale > 0) || !std::isfinite(*scale) || !info
+        || !info->isObject())
+        return {};
+
+    auto texture = Extras {*info};
+    auto index = wholeNumber(texture, "index");
+    if (!index || *index >= static_cast<int>(data.textures_count))
+        return {};
+
+    auto result = HeightLayer {};
+    result.texture.textureIndex = *index;
+    result.texture.texCoord = wholeNumber(texture, "texCoord").value_or(0);
+    result.scale = static_cast<float>(*scale);
+    return result;
+}
+
+std::optional<HeightLayer> heightOf(const cgltf_data& data,
+                                    const cgltf_material& source)
+{
+    for (const auto& extension: Span(source.extensions, source.extensions_count))
+        if (extension.name && std::string_view(extension.name) == heightExtension)
+            return heightOf(data, extension.data);
+    return {};
+}
+
 void importMaterialExtensions(const cgltf_data& data,
                               const cgltf_material& source,
                               Material& result)
@@ -230,6 +272,7 @@ void importMaterialExtensions(const cgltf_data& data,
     if (source.has_dispersion && source.dispersion.dispersion > 0)
         result.dispersion = source.dispersion.dispersion;
     result.flakes = flakeLayerFrom(result.extras);
+    result.height = heightOf(data, source);
 
     if (source.has_ior && source.ior.ior >= 1)
         result.ior = source.ior.ior;

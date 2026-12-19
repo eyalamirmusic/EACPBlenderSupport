@@ -845,6 +845,7 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
         shader.viewProjection = jittered;
         shader.currentViewProjection = current;
         shader.previousViewProjection = previousViewProjection;
+        shader.cameraPosition = camera.eye;
 
         bindGBufferMaterial(shader, model, material, primitive);
         bindGBufferJointMatrices(
@@ -1135,7 +1136,7 @@ const GPU::Texture& Renderer::lightShaftsOver(GPU::Frame& frame,
             sun.shadow = slot.kind == ShadowKind::Directional ? cascades : nullptr;
             lights.sun = sun;
         }
-        else if (light.type == LightType::Spot && !lights.spot.has_value())
+        else if (light.type == LightType::Spot)
         {
             auto cone = spotConeFactors(light);
             auto spot = Blocks::LightShaftSpot {};
@@ -1147,7 +1148,7 @@ const GPU::Texture& Renderer::lightShaftsOver(GPU::Frame& frame,
             spot.range = light.range;
             spot.shadow = slot.kind == ShadowKind::Spot ? spots : nullptr;
             spot.layer = slot.kind == ShadowKind::Spot ? slot.layer : -1;
-            lights.spot = spot;
+            lights.addSpot(spot);
         }
     }
 

@@ -54,7 +54,61 @@ void setUnshadowedSun(CascadedShadowReceiverUniforms& sun, const GPU::Texture& m
     sun.viewDepthAxis = Vec4 {};
     sun.parameters = Vec4 {};
 }
+
+bool hasMap(const LightShaftSpot& spot)
+{
+    return spot.shadow != nullptr && spot.layer >= 0
+           && spot.layer < spot.shadow->getNumSpots();
+}
+
+SpotShadowMaps* firstSpotMaps(const LightShaftLights& lights)
+{
+    for (int index = 0; index < lights.numSpots; ++index)
+        if (hasMap(lights.spots[index]))
+            return lights.spots[index].shadow;
+
+    return nullptr;
+}
+
+void setSpot(LightShaftSpotUniforms& uniforms,
+             const LightShaftSpot& spot,
+             bool used,
+             bool shadowed)
+{
+    auto fit = shadowed ? spot.shadow->getSpot(spot.layer) : SpotShadowFit {};
+    uniforms.viewProjection = shadowed ? fit.viewProjection : Mat4 {};
+    uniforms.placement = withW(spot.position, static_cast<float>(spot.layer));
+    uniforms.axis = withW(spot.axis, shadowed ? fit.texelWorldSizePerDistance : 0.f);
+    uniforms.radiance = withW(spot.radiance, used ? 1.f : 0.f);
+    uniforms.cone =
+        Vec4 {spot.coneScale, spot.coneOffset, spot.range, shadowed ? 1.f : 0.f};
+}
+
+void setSpots(LightShaftMarchProgram& march,
+              const LightShaftLights& lights,
+              const GPU::Texture& standInMaps)
+{
+    auto* maps = firstSpotMaps(lights);
+    march.spotMaps = maps != nullptr ? maps->getTarget() : standInMaps;
+
+    for (int index = 0; index < maxLightShaftSpots; ++index)
+    {
+        auto used = index < lights.numSpots;
+        auto spot = used ? lights.spots[index] : LightShaftSpot {};
+        auto shadowed = used && hasMap(spot) && spot.shadow == maps;
+        setSpot(march.spots[index], spot, used, shadowed);
+    }
+}
 } // namespace
+
+bool LightShaftLights::addSpot(const LightShaftSpot& spot)
+{
+    if (numSpots >= maxLightShaftSpots)
+        return false;
+
+    spots[numSpots++] = spot;
+    return true;
+}
 
 LightShafts::LightShafts() = default;
 LightShafts::~LightShafts() = default;
@@ -119,20 +173,7 @@ bool LightShafts::render(GPU::Frame& frame,
     march.sunLight = withW(sun.travel, sun.shadow != nullptr ? 1.f : 0.f);
     march.sunRadiance = withW(sun.radiance, lights.sun.has_value() ? 1.f : 0.f);
 
-    auto spot = lights.spot.value_or(LightShaftSpot {});
-    auto spotShadowed = spot.shadow != nullptr && spot.layer >= 0
-                        && spot.layer < spot.shadow->getNumSpots();
-    march.spotMaps = spotShadowed ? spot.shadow->getTarget() : *standInMaps;
-    march.spotViewProjection =
-        spotShadowed ? spot.shadow->getSpot(spot.layer).viewProjection : Mat4 {};
-    march.spotPlacement = withW(spot.position, static_cast<float>(spot.layer));
-    march.spotAxis = withW(
-        spot.axis,
-        spotShadowed ? spot.shadow->getSpot(spot.layer).texelWorldSizePerDistance
-                     : 0.f);
-    march.spotRadiance = withW(spot.radiance, lights.spot.has_value() ? 1.f : 0.f);
-    march.spotCone =
-        Vec4 {spot.coneScale, spot.coneOffset, spot.range, spotShadowed ? 1.f : 0.f};
+    setSpots(march, lights, *standInMaps);
 
     march.march = Vec4 {std::max(settings.density, 0.f),
                         std::clamp(settings.anisotropy, -0.95f, 0.95f),

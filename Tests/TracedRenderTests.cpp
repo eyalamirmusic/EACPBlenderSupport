@@ -301,6 +301,44 @@ auto tLightShafts = test("TracedRender/lightShaftsBrightenTheAir") = []
     checkGolden(on.image, "LightShafts");
 };
 
+auto tSpotShafts = test("TracedRender/lightShaftsFromEverySpot") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto left = Vec3 {-1.2f, 0.f, 0.f};
+    auto right = Vec3 {1.2f, 0.f, 0.f};
+    auto spotOver = [](const Vec3& ground)
+    {
+        return makeSpotLight(
+            ground + Vec3 {0.f, 2.5f, 0.f}, ground, 150.f, 0.15f, 0.25f);
+    };
+    auto lights = Vector<PunctualLight> {spotOver(left), spotOver(right)};
+    auto options = shadowOptions(true);
+    options.environmentIntensity = 0.05f;
+    auto hazy = options;
+    hazy.lightShafts.enabled = true;
+    hazy.lightShafts.density = 0.25f;
+
+    auto off = renderFrames(makeGroundAndCube(), lights, options);
+    auto on = renderFrames(makeGroundAndCube(), lights, hazy);
+
+    if (!on.image.isValid() || !off.image.isValid())
+        return;
+
+    auto camera = overheadCamera();
+    auto gainAt = [&](const Vec3& under)
+    {
+        auto behind = under + Vec3 {0.f, 0.f, -0.9f};
+        return brightnessAt(on.image, camera, behind)
+               - brightnessAt(off.image, camera, behind);
+    };
+    check(gainAt(left) > 0.01f,
+          eacp::Strings::format("the first spot's beam: {:.3f}", gainAt(left)));
+    check(gainAt(right) > 0.01f,
+          eacp::Strings::format("the second spot's beam: {:.3f}", gainAt(right)));
+};
+
 auto tDepthOfField = test("TracedRender/depthOfFieldBlursOutOfFocus") = []
 {
     if (!Device::shared().isValid())

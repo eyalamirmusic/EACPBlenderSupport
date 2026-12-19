@@ -75,18 +75,20 @@ void checkExhibitGolden(int index)
 }
 } // namespace
 
+// Named with a dot, not a slash, so that each exhibit is a ctest entry of its
+// own under the suite's GROUP_BY PREFIX: together they take over 5 s.
 auto tVaultCarPaint =
-    test("VaultGolden/carPaintSculpture") = [] { checkExhibitGolden(0); };
+    test("VaultGolden.carPaintSculpture") = [] { checkExhibitGolden(0); };
 
 auto tVaultVelvet =
-    test("VaultGolden/velvetCushion") = [] { checkExhibitGolden(1); };
+    test("VaultGolden.velvetCushion") = [] { checkExhibitGolden(1); };
 
 auto tVaultBrushedSteel =
-    test("VaultGolden/brushedSteelWatch") = [] { checkExhibitGolden(2); };
+    test("VaultGolden.brushedSteelWatch") = [] { checkExhibitGolden(2); };
 
 auto tVaultBeetle =
-    test("VaultGolden/beetleAndSoapFilm") = [] { checkExhibitGolden(3); };
+    test("VaultGolden.beetleAndSoapFilm") = [] { checkExhibitGolden(3); };
 
-auto tVaultDiamond = test("VaultGolden/diamond") = [] { checkExhibitGolden(4); };
+auto tVaultDiamond = test("VaultGolden.diamond") = [] { checkExhibitGolden(4); };
 
-auto tVaultJade = test("VaultGolden/jadeLantern") = [] { checkExhibitGolden(5); };
+auto tVaultJade = test("VaultGolden.jadeLantern") = [] { checkExhibitGolden(5); };

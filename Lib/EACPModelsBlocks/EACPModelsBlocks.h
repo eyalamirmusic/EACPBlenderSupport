@@ -25,6 +25,7 @@
 #include "Program/ComposedProgram.h"
 #include "Program/FullscreenTriangle.h"
 #include "Quality/QualityGovernor.h"
+#include "Shading/Parallax.h"
 #include "Shading/SceneUniforms.h"
 #include "Shading/Shading.h"
 #include "Shading/ToneCurve.h"

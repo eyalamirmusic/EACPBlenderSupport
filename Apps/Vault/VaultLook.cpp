@@ -55,16 +55,16 @@ Blocks::BloomSettings vaultBloom(VaultQuality quality)
     return bloom;
 }
 
-// A faint dust in the air, enough to show the first spot's beam where the
-// camera looks across it without fogging the room: the march ends past the
-// far wall.
+// Dust in the air, enough to show every spot's beam where the camera looks
+// across it without fogging the room: the march ends past the far wall.
 Blocks::LightShaftSettings vaultLightShafts(VaultQuality quality)
 {
     auto shafts = Blocks::LightShaftSettings {};
     shafts.enabled = true;
-    shafts.density = 0.04f;
-    shafts.anisotropy = 0.5f;
-    shafts.steps = quality == VaultQuality::Full ? 24 : 16;
+    shafts.density = 0.1f;
+    shafts.anisotropy = 0.6f;
+    shafts.intensity = 2.f;
+    shafts.steps = quality == VaultQuality::Full ? 32 : 20;
     shafts.maxDistance = 12.f;
     return shafts;
 }

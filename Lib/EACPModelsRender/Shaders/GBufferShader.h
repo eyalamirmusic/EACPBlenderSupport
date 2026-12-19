@@ -5,6 +5,7 @@
 #include "PbrShader.h"
 
 #include <EACPModelsBlocks/GBuffer/GBufferEncoding.h>
+#include <EACPModelsBlocks/Shading/Parallax.h>
 #include <eacp/GPU/GPU.h>
 
 namespace EACPModels::Render
@@ -20,9 +21,13 @@ namespace EACPModels::Render
 //
 // parameters: [0] base colour factor, [1] the base colour UvTransform row 0
 // in xyz with the texCoord set in w, [2] row 1 in xyz, [3] (alpha cutoff or 0
-// when not masked, morph target count, roughness factor, unused).
-// roughnessUv: the metallic-roughness UvTransform, row 0 with the texCoord
-// set in w, then row 1.
+// when not masked, morph target count, roughness factor, height scale in
+// metres). roughnessUv: the metallic-roughness UvTransform, row 0 with the
+// texCoord set in w, then row 1. In the hasParallax variant the base colour
+// and roughness read through the same parallax offset as PbrShader's, from
+// heightMaps (the material's MaterialMap array) at heightUv: the height map's
+// UvTransform row 0 with the texCoord set in w, then row 1 with its layer (-1
+// for none) in w.
 struct GBufferShader final : Blocks::ComposedProgram
 {
     GPU::Uniform<GPU::SamplerBinding> baseColourSampler;
@@ -46,6 +51,10 @@ struct GBufferShader final : Blocks::ComposedProgram
     GPU::Uniform<GPU::Float4x4> parameters;
     GPU::Uniform<GPU::Float2x4> roughnessUv;
 
+    GPU::Uniform<GPU::Texture2DArray> heightMaps;
+    GPU::Uniform<GPU::Float2x4> heightUv;
+    GPU::Uniform<GPU::Float3> cameraPosition;
+
     EACP_SHADER(baseColourSampler,
                 metallicRoughnessSampler,
                 baseColourTexture,
@@ -61,22 +70,38 @@ struct GBufferShader final : Blocks::ComposedProgram
                 currentViewProjection,
                 previousViewProjection,
                 parameters,
-                roughnessUv)
+                roughnessUv,
+                heightMaps,
+                heightUv,
+                cameraPosition)
 
-    GBufferShader() { compile(); }
+    GBufferShader()
+    {
+        heightMaps.sampling = GPU::TextureSampling {GPU::TextureFilter::Linear,
+                                                    GPU::TextureAddressMode::Repeat};
+        compile();
+    }
 
     void define() override
     {
         using eacp::GPU::Bool;
         using eacp::GPU::clamp;
+        using eacp::GPU::dfdx;
+        using eacp::GPU::dfdy;
         using eacp::GPU::dot;
         using eacp::GPU::float2;
         using eacp::GPU::Float3;
         using eacp::GPU::float3;
         using eacp::GPU::float4;
+        using eacp::GPU::floor;
         using eacp::GPU::InputBuffer;
+        using eacp::GPU::length;
+        using eacp::GPU::max;
+        using eacp::GPU::normalize;
         using eacp::GPU::sample;
+        using eacp::GPU::sampleGrad;
         using eacp::GPU::select;
+        using eacp::GPU::toInt;
         using eacp::GPU::toUInt;
 
         auto hasBaseColourMap =
@@ -86,9 +111,11 @@ struct GBufferShader final : Blocks::ComposedProgram
         auto hasSkinning = overrideConstant<Bool>("hasSkinning", false);
         auto hasMorphTargets = overrideConstant<Bool>("hasMorphTargets", false);
         auto isMasked = overrideConstant<Bool>("alphaMasked", false);
+        auto hasParallax = overrideConstant<Bool>("hasParallax", false);
 
         auto restPosition = vertexInput(&GpuVertex::position);
         auto restNormal = vertexInput(&GpuVertex::normal);
+        auto restTangent = vertexInput(&GpuVertex::tangent);
         auto uv0 = vertexInput(&GpuVertex::uv0);
         auto uv1 = vertexInput(&GpuVertex::uv1);
         auto colour = vertexInput(&GpuVertex::colour);
@@ -163,13 +190,79 @@ struct GBufferShader final : Blocks::ComposedProgram
         auto fragUv0 = varying(uv0);
         auto fragUv1 = varying(uv1);
         auto fragColour = varying(colour);
-
-        auto uvFor = [&](const GPU::Float4& row0, const GPU::Float4& row1)
+        auto fragPosition = varying(world.xyz());
+        auto worldAxisLength = [&](float x, float y, float z)
         {
-            auto uv = select(row0.w() > 0.5f, fragUv1, fragUv0);
+            auto axis = instance.direction(float3(constant(x), y, z));
+            return length((modelMatrix * float4(axis, 0.f)).xyz());
+        };
+        auto fragModelScale = varying(float3(worldAxisLength(1.f, 0.f, 0.f),
+                                             worldAxisLength(0.f, 1.f, 0.f),
+                                             worldAxisLength(0.f, 0.f, 1.f)));
+        auto fragTangentLength = varying(dot(restTangent.xyz(), restTangent.xyz()));
+
+        auto faceSign = select(frontFacing(), constant(1.f), constant(-1.f));
+        auto upAxis = float3(constant(0.f), 1.f, 0.f);
+
+        auto transformUv = [&](const GPU::Float4& row0,
+                               const GPU::Float4& row1,
+                               const GPU::Float2& uv)
+        {
             auto homogeneous = float3(uv, 1.f);
             return float2(dot(row0.xyz(), homogeneous),
                           dot(row1.xyz(), homogeneous));
+        };
+
+        auto heightRow0 = heightUv[0];
+        auto heightRow1 = heightUv[1];
+        auto heightOnUv1 = heightRow0.w() > 0.5f;
+        auto heightChannelUv = select(heightOnUv1, fragUv1, fragUv0);
+        auto heightMapUv = transformUv(heightRow0, heightRow1, heightChannelUv);
+        auto heightUvX = dfdx(heightMapUv);
+        auto heightUvY = dfdy(heightMapUv);
+        auto heightLayer = toInt(floor(max(heightRow1.w(), 0.f) + 0.5f));
+        auto heightScale = parameters[3].w();
+        auto worldHeightScale =
+            heightScale * dot(fragModelScale, float3(constant(1.f), 1.f, 1.f) / 3.f);
+        auto geometricNormal = select(dot(fragNormal, fragNormal) > 1e-12f,
+                                      normalize(fragNormal),
+                                      upAxis)
+                               * faceSign;
+        auto v = normalize(cameraPosition - fragPosition);
+        auto parallaxGradients = Blocks::Shading::surfaceUvGradients(
+            fragPosition, heightChannelUv, geometricNormal);
+
+        auto parallaxOffset = var(float2(constant(0.f), 0.f));
+        ifThen(hasParallax && fragTangentLength > 1e-12f && heightRow1.w() > -0.5f
+                   && heightScale > 0.f,
+               [&]
+               {
+                   auto depthAt = [&](const GPU::Float2& offset)
+                   {
+                       auto uv = transformUv(
+                           heightRow0, heightRow1, heightChannelUv + offset);
+                       auto height = sampleGrad(
+                           heightMaps, uv, heightLayer, heightUvX, heightUvY);
+                       return 1.f - height.x();
+                   };
+                   auto raySpan = Blocks::Shading::parallaxRaySpan(
+                       parallaxGradients, v, geometricNormal, worldHeightScale);
+                   auto layers =
+                       Blocks::Shading::parallaxLayerCount(dot(v, geometricNormal));
+                   parallaxOffset = Blocks::Shading::parallaxOcclusionOffset(
+                       *this, depthAt, raySpan, layers);
+               });
+
+        auto noOffset = float2(constant(0.f), 0.f);
+        auto shiftedUv0 =
+            fragUv0 + select(heightOnUv1, noOffset, parallaxOffset.get());
+        auto shiftedUv1 =
+            fragUv1 + select(heightOnUv1, parallaxOffset.get(), noOffset);
+
+        auto uvFor = [&](const GPU::Float4& row0, const GPU::Float4& row1)
+        {
+            return transformUv(
+                row0, row1, select(row0.w() > 0.5f, shiftedUv1, shiftedUv0));
         };
 
         auto baseUv = uvFor(parameters[1], parameters[2]);
@@ -186,8 +279,6 @@ struct GBufferShader final : Blocks::ComposedProgram
         auto mapRoughness = select(hasRoughnessMap, mrTexel, constant(1.f));
         auto roughness = clamp(parameters[3].z() * mapRoughness, 0.03f, 1.f);
 
-        auto faceSign = select(frontFacing(), constant(1.f), constant(-1.f));
-        auto upAxis = float3(constant(0.f), 1.f, 0.f);
         auto facingNormal =
             select(dot(fragNormal, fragNormal) > 1e-12f, fragNormal, upAxis)
             * faceSign;

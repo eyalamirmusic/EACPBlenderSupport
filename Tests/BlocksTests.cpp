@@ -741,3 +741,63 @@ auto tBloomOff = test("BlocksBloom/offByDefault") = []
                    {}),
           "a dim colour adds nothing to the glow");
 };
+
+auto tShaftSpots = test("BlocksLightShafts/holdsSpotsUpToTheMarchsLimit") = []
+{
+    auto lights = LightShaftLights {};
+    check(lights.empty(), "no light yet");
+
+    for (int index = 0; index < maxLightShaftSpots; ++index)
+        check(lights.addSpot(LightShaftSpot {}), "a spot within the limit");
+
+    check(!lights.addSpot(LightShaftSpot {}), "one past the limit is left out");
+    check(lights.numSpots == maxLightShaftSpots, "every spot within it is kept");
+    check(!lights.empty(), "spots alone light the haze");
+};
+
+auto tParallaxLayers = test("BlocksParallax/moreLayersAsTheViewGrazes") = []
+{
+    check(Shading::parallaxLayerCount(1.f) == Shading::fewestParallaxLayers);
+    check(Shading::parallaxLayerCount(0.f) == Shading::mostParallaxLayers);
+    check(Shading::parallaxLayerCount(0.5f) == 16.f);
+    check(Shading::parallaxLayerCount(-1.f) == Shading::mostParallaxLayers);
+};
+
+auto tParallaxSpan = test("BlocksParallax/spanRunsAwayFromTheEye") = []
+{
+    auto u = Vec3 {2.f, 0.f, 0.f};
+    auto v = Vec3 {0.f, 0.f, 2.f};
+    auto up = Vec3 {0.f, 1.f, 0.f};
+    auto diagonal = normalize(Vec3 {1.f, 1.f, 0.f});
+
+    auto span = Shading::parallaxRaySpan(u, v, diagonal, up, 0.1f);
+    check(nearlyEqual(span.x, -0.2f, 1e-5f), "45 degrees: a depth across");
+    check(nearlyEqual(span.y, 0.f, 1e-6f));
+
+    auto overhead = Shading::parallaxRaySpan(u, v, up, up, 0.1f);
+    check(overhead == Vec2 {}, "straight down stays put");
+
+    auto grazing = normalize(Vec3 {1.f, 0.01f, 0.f});
+    auto far = Shading::parallaxRaySpan(u, v, grazing, up, 0.1f);
+    auto limit = -0.2f / Shading::minimumParallaxCosine;
+    check(nearlyEqual(far.x, limit, 1e-3f), "a grazing ray's reach is capped");
+};
+
+auto tParallaxMarch = test("BlocksParallax/marchFindsTheField") = []
+{
+    auto span = Vec2 {1.f, 0.f};
+    auto constantDepth = [](float depth) { return [depth](Vec2) { return depth; }; };
+
+    auto deepest = Shading::parallaxOcclusionOffset(constantDepth(1.f), span, 8.f);
+    check(nearlyEqual(deepest.x, 1.f, 1e-4f), "an all-black field: the floor");
+
+    auto surface = Shading::parallaxOcclusionOffset(constantDepth(0.f), span, 8.f);
+    check(surface == Vec2 {}, "an all-white field: no offset");
+
+    auto between = Shading::parallaxOcclusionOffset(constantDepth(0.3f), span, 8.f);
+    check(nearlyEqual(between.x, 0.3f, 1e-4f), "refined between layers");
+
+    auto slope = [](Vec2 offset) { return 0.6f - 0.5f * offset.x; };
+    auto sloped = Shading::parallaxOcclusionOffset(slope, span, 8.f);
+    check(nearlyEqual(sloped.x, 0.4f, 1e-4f), "a planar field is met exactly");
+};

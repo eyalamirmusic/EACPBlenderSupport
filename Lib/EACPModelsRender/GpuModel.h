@@ -115,6 +115,9 @@ struct GpuMaterialExtensions
 
     std::optional<FlakeLayer> flakes;
 
+    // EACP_materials_height: metres from white (the surface) to black.
+    float heightScale = 0.f;
+
     Array<GpuTextureSlot, materialMapCount> maps;
 
     // The material's array in GpuModel::materialMaps, -1 when it has no maps.
@@ -129,6 +132,11 @@ struct GpuMaterialExtensions
     bool hasDispersion() const { return hasVolume() && dispersion > 0.f; }
     bool hasDiffuseTransmission() const { return diffuseTransmissionFactor > 0.f; }
     bool hasFlakes() const { return flakes.has_value(); }
+
+    bool hasParallax() const
+    {
+        return heightScale > 0.f && maps[indexOf(MaterialMap::height)].layer >= 0;
+    }
 };
 
 struct GpuMaterial
@@ -235,6 +243,14 @@ bool hasTexture(const GpuModel& model, const GpuTextureSlot& slot);
 
 // The slot's sampler, or the model's default where the slot names none.
 const GPU::Sampler& samplerFor(const GpuModel& model, const GpuTextureSlot& slot);
+
+// The material's MaterialMap array, or the model's fallback where it has none.
+const GPU::Texture& materialMapArrayFor(const GpuModel& model,
+                                        const GpuMaterialExtensions& extensions);
+
+// Whether materialMapArrayFor gives the material's own array.
+bool hasMaterialMapArray(const GpuModel& model,
+                         const GpuMaterialExtensions& extensions);
 
 // Points the program's instance slot at the batch's transforms, or at the
 // model's identity transform for a single draw (batch null).

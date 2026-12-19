@@ -92,6 +92,9 @@ Array<TextureSlot, materialMapCount> materialMapSlots(const Material& material)
         place(MaterialMap::diffuseTransmissionColour, diffuse->colourTexture);
     }
 
+    if (const auto& height = material.height)
+        place(MaterialMap::height, height->texture);
+
     return slots;
 }
 

@@ -282,6 +282,9 @@ GpuMaterialExtensions convertExtensions(const Model& model, const Material& mate
 
     result.flakes = material.flakes;
 
+    if (const auto& height = material.height)
+        result.heightScale = std::max(height->scale, 0.f);
+
     auto slots = materialMapSlots(material);
     for (int map = 0; map < materialMapCount; ++map)
         result.maps[map] = convertSlot(model, slots[map]);
@@ -696,6 +699,22 @@ const GPU::Sampler& samplerFor(const GpuModel& model, const GpuTextureSlot& slot
     auto valid = slot.sampler >= 0 && slot.sampler < model.samplers.size()
                  && model.samplers[slot.sampler].isValid();
     return valid ? model.samplers[slot.sampler] : model.defaultSampler;
+}
+
+bool hasMaterialMapArray(const GpuModel& model,
+                         const GpuMaterialExtensions& extensions)
+{
+    auto index = extensions.mapArray;
+    return index >= 0 && index < model.materialMaps.size()
+           && model.materialMaps[index].isValid();
+}
+
+const GPU::Texture& materialMapArrayFor(const GpuModel& model,
+                                        const GpuMaterialExtensions& extensions)
+{
+    return hasMaterialMapArray(model, extensions)
+               ? model.materialMaps[extensions.mapArray]
+               : *model.fallbackMaterialMaps;
 }
 
 void setInstanceTransforms(GPU::ShaderProgram& program,

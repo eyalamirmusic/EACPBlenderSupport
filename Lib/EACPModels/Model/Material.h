@@ -101,6 +101,17 @@ struct DiffuseTransmissionLayer
     TextureSlot colourTexture;
 };
 
+// EACP_materials_height: the surface's relief, for parallax. The texture's
+// red is the height, white at the surface and black scale metres below it.
+// The extension holds heightTexture ({index, texCoord}) and heightScale.
+inline constexpr auto heightExtension = "EACP_materials_height";
+
+struct HeightLayer
+{
+    TextureSlot texture;
+    float scale = 0;
+};
+
 // Metallic flakes under the clearcoat, as in car paint: no glTF extension
 // carries them, so they come from the material's extras (flakeProperties).
 // coverage is the share of the surface the flakes cover, colour their
@@ -157,6 +168,7 @@ struct Material
     std::optional<AnisotropyLayer> anisotropy;
     std::optional<IridescenceLayer> iridescence;
     std::optional<DiffuseTransmissionLayer> diffuseTransmission;
+    std::optional<HeightLayer> height;
 
     // KHR_materials_dispersion: how far the volume's ior spreads over the
     // spectrum, 20 / Abbe number; 0 for none.

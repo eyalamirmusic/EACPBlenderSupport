@@ -47,6 +47,7 @@ struct PbrFeatures
     bool dispersion = false;
     bool diffuseTransmission = false;
     bool flakes = false;
+    bool parallax = false;
     bool multiscatter = false;
     bool tracedLighting = false;
 
@@ -77,6 +78,7 @@ struct PbrFeatures
         values.set("hasDispersion", dispersion);
         values.set("hasDiffuseTransmission", diffuseTransmission);
         values.set("hasFlakes", flakes);
+        values.set("hasParallax", parallax);
         values.set("multiscatterSpecular", multiscatter);
         values.set("hasTracedLighting", tracedLighting);
         return values;
@@ -92,6 +94,7 @@ struct GBufferFeatures
     bool skinning = false;
     bool morphTargets = false;
     bool instances = false;
+    bool parallax = false;
 
     bool operator==(const GBufferFeatures&) const = default;
 
@@ -104,6 +107,7 @@ struct GBufferFeatures
         values.set("hasSkinning", skinning);
         values.set("hasMorphTargets", morphTargets);
         values.set("hasInstances", instances);
+        values.set("hasParallax", parallax);
         return values;
     }
 };

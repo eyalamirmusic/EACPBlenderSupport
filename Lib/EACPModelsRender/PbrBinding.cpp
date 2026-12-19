@@ -77,15 +77,6 @@ float lightRecordKind(LightType type)
     return 1.f;
 }
 
-const GPU::Texture& mapArrayFor(const GpuModel& model,
-                                const GpuMaterialExtensions& extensions)
-{
-    auto index = extensions.mapArray;
-    auto valid = index >= 0 && index < model.materialMaps.size()
-                 && model.materialMaps[index].isValid();
-    return valid ? model.materialMaps[index] : *model.fallbackMaterialMaps;
-}
-
 void bindMaterialExtensions(PbrShader& shader,
                             const GpuModel& model,
                             const GpuMaterialExtensions& extensions)
@@ -127,7 +118,7 @@ void bindMaterialExtensions(PbrShader& shader,
               {extensions.anisotropyStrength,
                extensions.anisotropyRotation,
                extensions.dispersion},
-              0.f);
+              extensions.heightScale);
     shader.materialLayers = layers;
 
     auto flakes = Array<float, 8> {};
@@ -138,8 +129,8 @@ void bindMaterialExtensions(PbrShader& shader,
     }
     shader.flakeParameters = flakes;
 
-    const auto& maps = mapArrayFor(model, extensions);
-    auto usesArray = &maps != &*model.fallbackMaterialMaps;
+    const auto& maps = materialMapArrayFor(model, extensions);
+    auto usesArray = hasMaterialMapArray(model, extensions);
     auto uvs = Array<Array<float, 16>, materialMapUvMatrices> {};
 
     for (int map = 0; map < materialMapCount; ++map)
@@ -159,6 +150,7 @@ void bindMaterialExtensions(PbrShader& shader,
     shader.materialMapUvs4 = uvs[4];
     shader.materialMapUvs5 = uvs[5];
     shader.materialMapUvs6 = uvs[6];
+    shader.materialMapUvs7 = uvs[7];
     shader.materialMaps = maps;
 }
 
@@ -206,6 +198,7 @@ PbrFeatures pbrFeaturesFor(const GpuModel& model,
     features.dispersion = extensions.hasDispersion();
     features.diffuseTransmission = extensions.hasDiffuseTransmission();
     features.flakes = extensions.hasFlakes();
+    features.parallax = extensions.hasParallax();
     return features;
 }
 

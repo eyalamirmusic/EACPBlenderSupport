@@ -37,6 +37,9 @@ exporter hook this script registers, adds after it writes the file:
 - KHR_texture_basisu: the KTX2 images above, in place of the JPEGs;
 - KHR_materials_diffuse_transmission on the jade, which Blender has no
   input for;
+- the soap film's iridescenceThicknessTexture: a film draining thin at the
+  top and thick at the bottom, swirled, computed here (thickness in green,
+  as the extension reads it, UASTC like ORM);
 - EACP_materials_height, this project's own, on every textured material:
   {"heightTexture": textureInfo, "heightScale": metres}, the height map,
   white at the surface and black heightScale metres below it.
@@ -156,6 +159,7 @@ JPEG_QUALITY = 90
 HOOK_MODULE = "eacp_vault_gltf_hooks"
 HEIGHT_EXTENSION = "EACP_materials_height"
 DIFFUSE_TRANSMISSION_EXTENSION = "KHR_materials_diffuse_transmission"
+IRIDESCENCE_EXTENSION = "KHR_materials_iridescence"
 
 TEXTURE_DIRECTORY = Path(tempfile.mkdtemp(prefix="vault-textures-"))
 atexit.register(shutil.rmtree, TEXTURE_DIRECTORY, ignore_errors=True)
@@ -616,6 +620,29 @@ def bake_texture_sets() -> dict:
     return sets
 
 
+SOAP_FILM_TEXTURE = 128
+
+
+def soap_film_thickness() -> Path:
+    """The film's thickness across its disc, 0 thinnest to 1 thickest, rows
+    up the film: drained to its thinnest at the top, thickest at the bottom,
+    stirred into swirls and horizontal bands."""
+    steps = (np.arange(SOAP_FILM_TEXTURE) + 0.5) / SOAP_FILM_TEXTURE * 2.0 - 1.0
+    x, y = np.meshgrid(steps, steps)
+    radius = np.hypot(x, y)
+    angle = np.arctan2(y, x)
+
+    drained = 0.5 - 0.45 * y
+    swirl = 0.1 * radius * np.sin(3.0 * angle + 7.0 * radius)
+    bands = 0.05 * np.sin(11.0 * y + 2.5 * np.sin(4.0 * x))
+    thickness = np.clip(drained + swirl + bands, 0.0, 1.0)
+
+    grey = np.repeat(thickness[..., None], 3, axis=2)
+    record_ktx2_source("SoapFilm_Thickness", grey, "data")
+    _, path = save_texture("SoapFilm_Thickness", grey, False)
+    return path
+
+
 # --- KTX2 encoding ------------------------------------------------------------
 
 BASISU_EXTENSION = "KHR_texture_basisu"
@@ -770,6 +797,9 @@ HEIGHT_MAPS = {}
 # Material name -> (factor, linear colour) for KHR_materials_diffuse_transmission.
 DIFFUSE_TRANSMISSION = {}
 
+# Material name -> (image name, JPEG path) of its iridescence thickness texture.
+IRIDESCENCE_THICKNESS = {}
+
 
 def gltf_output_group() -> bpy.types.NodeTree:
     """The node group the glTF exporter reads its extra settings from
@@ -897,12 +927,14 @@ class Materials:
             settings={"Dispersion": 20.0 / 55.0},
             volume=(0.04, (0.99, 0.99, 1.0), 5.0))
         self.soap = make_material(
-            "SoapFilm", (1.0, 1.0, 1.0), 0.0,
+            "SoapFilm", (1.0, 1.0, 1.0), 0.25,
             inputs={"Transmission Weight": 1.0, "IOR": 1.33, "Thin Wall": True,
-                    "Thin Film Thickness": 420.0, "Thin Film IOR": 1.33},
+                    "Thin Film Thickness": 800.0, "Thin Film IOR": 1.5},
             settings={"Iridescence Factor": 1.0,
-                      "Iridescence Thickness Minimum": 180.0},
+                      "Iridescence Thickness Minimum": 100.0},
             double_sided=True)
+        IRIDESCENCE_THICKNESS["SoapFilm"] = ("SoapFilm_Thickness",
+                                             soap_film_thickness())
 
         self.brass = make_material("Brass", (0.86, 0.64, 0.32), 0.28, 1.0)
         self.polished_steel = make_material("PolishedSteel", (0.75, 0.76, 0.78),
@@ -1551,10 +1583,40 @@ def build_beetle(m: Materials) -> None:
     frame.cylinder(0.045, 0.012, 48, Matrix.Translation((0, 0, 0.006)))
     mesh_object("SoapFilmFrame", frame, [m.steel], location=stand)
 
+    mesh_object("SoapFilm", soap_film_disc(radius, ring_matrix), [m.soap],
+                location=stand)
+
+
+def soap_film_disc(radius: float, matrix: Matrix, rings: int = 8,
+                   segments: int = 96) -> Builder:
+    """A disc in its local XY plane, Y up the film, mapped flat across the
+    unit square so its thickness texture hangs the right way up."""
     film = Builder()
-    film.lathe([(radius, 0.0), (0.0, 0.0)], 96, ring_matrix, cap_bottom=False,
-               cap_top=False)
-    mesh_object("SoapFilm", film, [m.soap], location=stand)
+
+    def point(ring: int, s: int):
+        r = radius * ring / rings
+        a = TAU * s / segments
+        return (r * math.cos(a), r * math.sin(a), 0.0)
+
+    def uv(co):
+        return (0.5 + 0.5 * co[0] / radius, 0.5 + 0.5 * co[1] / radius)
+
+    centre = film.vert(point(0, 0), matrix)
+    circles = [[film.vert(point(ring, s), matrix) for s in range(segments)]
+               for ring in range(1, rings + 1)]
+
+    for s in range(segments):
+        t = (s + 1) % segments
+        inner = circles[0]
+        film.face((inner[s], inner[t], centre),
+                  [uv(point(1, s)), uv(point(1, t)), uv(point(0, 0))], True)
+        for ring in range(1, rings):
+            outer, inner = circles[ring], circles[ring - 1]
+            film.face((outer[s], outer[t], inner[t], inner[s]),
+                      [uv(point(ring + 1, s)), uv(point(ring + 1, t)),
+                       uv(point(ring, t)), uv(point(ring, s))], True)
+
+    return film
 
 
 # --- The jade lantern -------------------------------------------------------------
@@ -2037,6 +2099,11 @@ def add_vault_extensions(path: Path) -> None:
         material.setdefault("extensions", {})[DIFFUSE_TRANSMISSION_EXTENSION] = \
             extension
         use_extension(document, DIFFUSE_TRANSMISSION_EXTENSION)
+
+    for name, (image, jpeg) in IRIDESCENCE_THICKNESS.items():
+        iridescence = materials[name]["extensions"][IRIDESCENCE_EXTENSION]
+        index = add_image(document, binary, image, jpeg.read_bytes(), None)
+        iridescence["iridescenceThicknessTexture"] = {"index": index}
 
     binary = replace_images_with_ktx2(document, binary)
     document["buffers"][0]["byteLength"] = len(binary)

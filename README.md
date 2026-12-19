@@ -125,7 +125,7 @@ into a pass the caller opened.
 | `Grading/` | `ColourGradingUniforms` with `applyColourGrading` (contrast, saturation, lift, gamma, gain) for a game's present program; `ColourGradingSettings`, `gradeColour` |
 | `Quality/` | `QualityGovernor`, a level picked from the GPU's frame times |
 | `Trace/` | Ray tracing: `Tracer` (`makeTracer`) on eacp's ray queries, hardware where the device has them and eacp's compute fallback elsewhere, camera and G-buffer rays, shading at hits, `TraceDenoiser` (temporal accumulation and a-trous passes); `TracedLighting`, ray-traced reflections, shadows and ambient occlusion from a G-buffer; `RayTracingTier` (`chooseRayTracingTier`: `Full`, or `Reduced` on the web) |
-| `Volumetrics/` | `LightShafts`, the light a thin haze scatters toward the camera, marched against the shadow maps for a sun and a spot; `LightShaftSettings` |
+| `Volumetrics/` | `LightShafts`, the light a thin haze scatters toward the camera, marched against the shadow maps for a sun and up to `maxLightShaftSpots` spots; `LightShaftSettings` |
 | `Focus/` | `DepthOfField`, a thin lens's circle of confusion (`circleOfConfusion`) from the G-buffer's view depth, near and far in one gather; `DepthOfFieldSettings` |
 
 - **Variants.** A program's only variants are two pipeline overrides,
@@ -251,7 +251,8 @@ into a pass the caller opened.
   records in the `hasTracedLighting` variant.
 - **Light shafts and depth of field.** `LightShafts::render` marches the
   haze behind each pixel at a reduced size against the shadow maps drawn
-  this frame, for the first sun and the first spot, and adds it to the
+  this frame, for the first sun and the first `maxLightShaftSpots` (six)
+  spots, and adds it to the
   scene before the temporal resolve, which smooths the march's jitter.
   `DepthOfField::render` blurs the scene by a thin lens's circle of
   confusion (focus distance, focal length, f-number, sensor height, capped
@@ -641,7 +642,7 @@ frames headlessly and verifies them, with no window.
   source where the build precompiles its shader set. `--bench` prints
   the time importing the vault and an off-screen frame take.
   `EACPModelsRenderTests` holds a golden image of each exhibit close up
-  (`VaultGolden/*`), ray traced.
+  (`VaultGolden.*`, one ctest entry each), ray traced.
 - **BlocksScene**: a scene built from `eacp-models-blocks` rather than
   opened from a file: instanced cubes and spheres on a ground, shadowed,
   hazed and under a gradient sky, with the camera turning round it.
