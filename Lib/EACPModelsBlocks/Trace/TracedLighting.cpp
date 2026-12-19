@@ -6,10 +6,10 @@ namespace EACPModels::Blocks
 {
 namespace
 {
-constexpr auto rayBytes = static_cast<std::int64_t>(sizeof(TraceRay));
-constexpr auto recordBytes = static_cast<std::int64_t>(sizeof(Vec4));
+constexpr auto traceRayBytes = static_cast<std::int64_t>(sizeof(TraceRay));
+constexpr auto traceRecordBytes = static_cast<std::int64_t>(sizeof(Vec4));
 
-GPU::Buffer storageOf(const Vector<Vec4>& records)
+GPU::Buffer recordStorageOf(const Vector<Vec4>& records)
 {
     return GPU::Device::shared().makeBuffer(records, GPU::BufferUsage::Storage);
 }
@@ -101,7 +101,7 @@ bool TracedLighting::setScene(const TraceScene& scene,
         return false;
 
     sceneSet = tracer->setScene(scene);
-    materials = storageOf(traceMaterialRecords(materialsToUse));
+    materials = recordStorageOf(traceMaterialRecords(materialsToUse));
     materialCount = atLeastOne(static_cast<int>(materialsToUse.size()));
     resetHistory();
     return sceneSet;
@@ -122,7 +122,7 @@ void TracedLighting::setLights(Span<const PunctualLight> lightsToUse)
     if (!GPU::Device::shared().isValid())
         return;
 
-    lights = storageOf(traceLightRecords(lightsToUse));
+    lights = recordStorageOf(traceLightRecords(lightsToUse));
     lightCount = static_cast<int>(lightsToUse.size());
     shadowChannels = chooseTracedShadowLights(lightsToUse);
 }
@@ -135,7 +135,7 @@ void TracedLighting::setEnvironment(const TraceEnvironment& environmentToUse)
 GPU::Buffer& TracedLighting::sizedBuffer(std::optional<GPU::Buffer>& buffer,
                                          std::int64_t bytes)
 {
-    auto wanted = std::max<std::int64_t>(bytes, recordBytes);
+    auto wanted = std::max<std::int64_t>(bytes, traceRecordBytes);
 
     if (!buffer.has_value() || !buffer->isValid() || buffer->size() < wanted)
         buffer = GPU::Device::shared().makeBuffer(wanted, GPU::BufferUsage::Storage);
@@ -166,17 +166,17 @@ bool TracedLighting::prepare(const TraceGridSize& size,
     auto occlusionRays = pixels * atLeastOne(tier.occlusionRaysPerPixel);
     auto mostRays = std::max({reflectionRays, shadowRays, occlusionRays});
 
-    sizedBuffer(surfaces, pixels * traceSurfaceRecordCount * recordBytes);
-    sizedBuffer(rays, mostRays * rayBytes);
+    sizedBuffer(surfaces, pixels * traceSurfaceRecordCount * traceRecordBytes);
+    sizedBuffer(rays, mostRays * traceRayBytes);
     sizedBuffer(
         hits,
         traceResultBytes(TraceQuery::ClosestHit, static_cast<int>(reflectionRays)));
     sizedBuffer(visibility, std::max(shadowRays, occlusionRays) * 4);
-    sizedBuffer(radiance, reflectionRays * recordBytes);
-    sizedBuffer(reflectionSignal, pixels * recordBytes);
-    sizedBuffer(shadowSignal, pixels * recordBytes);
-    sizedBuffer(occlusionSignal, pixels * recordBytes);
-    sizedBuffer(traced, pixels * tracedLightingRecordCount * recordBytes);
+    sizedBuffer(radiance, reflectionRays * traceRecordBytes);
+    sizedBuffer(reflectionSignal, pixels * traceRecordBytes);
+    sizedBuffer(shadowSignal, pixels * traceRecordBytes);
+    sizedBuffer(occlusionSignal, pixels * traceRecordBytes);
+    sizedBuffer(traced, pixels * tracedLightingRecordCount * traceRecordBytes);
 
     auto denoisersReady =
         (!settings.reflections || reflectionFilter.resize(size.width, size.height))

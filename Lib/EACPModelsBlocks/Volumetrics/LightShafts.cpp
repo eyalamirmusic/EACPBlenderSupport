@@ -1,5 +1,6 @@
 #include "LightShafts.h"
 
+#include "../Program/VectorPacking.h"
 #include "../Shadows/ShadowTargets.h"
 #include "../Textures/TargetSizes.h"
 
@@ -34,11 +35,6 @@ void prepareFullscreen(OwningPointer<Program>& program)
     descriptor.cullMode = GPU::CullMode::None;
     descriptor.depth = false;
     program->prepare(descriptor);
-}
-
-Vec4 withW(const Vec3& value, float w)
-{
-    return {value.x, value.y, value.z, w};
 }
 
 void setUnshadowedSun(CascadedShadowReceiverUniforms& sun, const GPU::Texture& maps)

@@ -66,9 +66,12 @@ void RayQueryAnyHitKernel::define()
 {
     auto ray = threadId();
     auto queried = readRay(rays, ray);
-    auto blocked = traceAnyHit(scene, queried.description, rayMask);
+    auto blocked = traceRay(scene,
+                            queried.description,
+                            rayMask,
+                            RayQueryOptions {.acceptFirstHit = true});
     write(results,
           ray,
-          select(queried.active && blocked, constant(0.f), constant(1.f)));
+          select(queried.active && blocked.hit, constant(0.f), constant(1.f)));
 }
 } // namespace EACPModels::Blocks

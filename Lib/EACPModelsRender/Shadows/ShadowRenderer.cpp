@@ -1,5 +1,6 @@
 #include "ShadowRenderer.h"
 
+#include "../BindingPacking.h"
 #include "../Deformation.h"
 #include "../Shaders/PbrShader.h"
 #include "../Shaders/ShadowCasterShader.h"
@@ -93,12 +94,6 @@ Vector<Blocks::ShadowCascadeFit> cascadeFitsOf(const Vector<ShadowCascade>& casc
     }
 
     return fits;
-}
-
-void setColumn(Array<float, 16>& matrix, int column, const Vec4& value)
-{
-    for (int row = 0; row < 4; ++row)
-        matrix[column * 4 + row] = value[row];
 }
 
 void putRecord(Vector<float>& data, unsigned record, const Vec4& value)

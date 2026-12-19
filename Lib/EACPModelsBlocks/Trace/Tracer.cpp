@@ -1,5 +1,7 @@
 #include "Tracer.h"
 
+#include "../Program/VectorPacking.h"
+
 #include <algorithm>
 
 namespace EACPModels::Blocks
@@ -8,7 +10,7 @@ namespace
 {
 static_assert(sizeof(Vec3) == 3 * sizeof(float));
 
-constexpr auto vertexBytes = static_cast<std::int64_t>(sizeof(Vec3));
+constexpr auto traceVertexBytes = static_cast<std::int64_t>(sizeof(Vec3));
 constexpr auto triangleBytes = static_cast<std::int64_t>(3 * sizeof(std::uint32_t));
 
 // WebGPU's default limit of 65535 groups per dimension, at the stock 64
@@ -30,12 +32,6 @@ bool valid(const std::optional<GPU::Buffer>& buffer)
     return buffer.has_value() && buffer->isValid();
 }
 
-Vec4 rowOf(const Mat4& matrix, int row)
-{
-    return {
-        matrix.at(0, row), matrix.at(1, row), matrix.at(2, row), matrix.at(3, row)};
-}
-
 OwningPointer<GPU::BottomLevelAccelerationStructure>
     makeMeshStructure(const GPU::BufferRange& vertices,
                       int vertexCount,
@@ -45,7 +41,7 @@ OwningPointer<GPU::BottomLevelAccelerationStructure>
     auto run = GPU::RayTracingTriangles {};
     run.vertices = vertices;
     run.vertexCount = vertexCount;
-    run.vertexStride = vertexBytes;
+    run.vertexStride = traceVertexBytes;
 
     if (indices.buffer != nullptr)
     {
@@ -155,8 +151,8 @@ void Tracer::makeMeshStructures()
             continue;
 
         mesh.structure = makeMeshStructure({&*positions,
-                                            mesh.firstVertex * vertexBytes,
-                                            mesh.vertexCount * vertexBytes},
+                                            mesh.firstVertex * traceVertexBytes,
+                                            mesh.vertexCount * traceVertexBytes},
                                            mesh.vertexCount,
                                            {&*indices,
                                             mesh.firstTriangle * triangleBytes,
@@ -274,8 +270,8 @@ bool Tracer::updateMeshPositions(int mesh, Span<const Vec3> moved)
         return false;
 
     positions->update(moved.data(),
-                      geometry.vertexCount * vertexBytes,
-                      geometry.firstVertex * vertexBytes);
+                      geometry.vertexCount * traceVertexBytes,
+                      geometry.firstVertex * traceVertexBytes);
     geometry.work = std::max(geometry.work, Work::Refit);
     topLevelWork = std::max(topLevelWork, Work::Refit);
     return true;

@@ -1,17 +1,11 @@
 #include "CameraRays.h"
 
+#include "../Program/VectorPacking.h"
+
 #include <cmath>
 
 namespace EACPModels::Blocks
 {
-namespace
-{
-Vec4 withW(const Vec3& value, float w)
-{
-    return {value.x, value.y, value.z, w};
-}
-} // namespace
-
 TraceCamera TraceCamera::lookAt(
     const Vec3& eye, const Vec3& target, const Vec3& up, float fovY, float aspect)
 {

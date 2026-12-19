@@ -1,5 +1,6 @@
 #include "PbrBinding.h"
 
+#include "BindingPacking.h"
 #include "Shaders/PbrShader.h"
 #include "Transmission/SceneColour.h"
 
@@ -44,11 +45,6 @@ void setColumn(float* columns, int column, const Vec3& xyz, float w)
 void setColumn(float* columns, int column, const Vec4& value)
 {
     setColumn(columns, column, {value.x, value.y, value.z}, value.w);
-}
-
-float texCoordSet(const GpuTextureSlot& slot)
-{
-    return slot.texCoord == 1 ? 1.f : 0.f;
 }
 
 void setUvRows(Array<float, 16>& rows0,

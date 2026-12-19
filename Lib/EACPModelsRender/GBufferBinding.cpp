@@ -1,5 +1,6 @@
 #include "GBufferBinding.h"
 
+#include "BindingPacking.h"
 #include "Deformation.h"
 #include "Shaders/GBufferShader.h"
 
@@ -7,17 +8,6 @@ namespace EACPModels::Render
 {
 namespace
 {
-void setColumn(Array<float, 16>& matrix, int column, const Vec4& value)
-{
-    for (int row = 0; row < 4; ++row)
-        matrix[column * 4 + row] = value[row];
-}
-
-float texCoordSet(const GpuTextureSlot& slot)
-{
-    return slot.texCoord == 1 ? 1.f : 0.f;
-}
-
 const GPU::Texture& textureOf(const GpuModel& model, const GpuTextureSlot& slot)
 {
     return hasTexture(model, slot) ? model.textures[slot.texture]

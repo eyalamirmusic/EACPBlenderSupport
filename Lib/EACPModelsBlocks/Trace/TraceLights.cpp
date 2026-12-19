@@ -1,5 +1,7 @@
 #include "TraceLights.h"
 
+#include "../Program/VectorPacking.h"
+
 #include <algorithm>
 
 namespace EACPModels::Blocks
@@ -21,11 +23,6 @@ float kindOf(LightType type)
     }
 
     return 1.f;
-}
-
-Vec4 withW(const Vec3& value, float w)
-{
-    return {value.x, value.y, value.z, w};
 }
 
 float emitterSize(const PunctualLight& light)
