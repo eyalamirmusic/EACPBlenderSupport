@@ -166,8 +166,8 @@ bool allPixels(const Bytes& pixels, Array<std::uint8_t, 4> colour)
         return false;
 
     for (std::size_t i = 0; i < pixels.getSize(); i += 4)
-        for (std::size_t channel = 0; channel < 4; ++channel)
-            if (pixels[i + channel] != colour[channel])
+        for (auto channel = 0; channel < 4; ++channel)
+            if (pixels[i + static_cast<std::size_t>(channel)] != colour[channel])
                 return false;
 
     return true;

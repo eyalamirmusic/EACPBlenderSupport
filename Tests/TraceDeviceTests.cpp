@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 // The tracer on the device, ray for ray against the brute-force reference
 // (TraceScenes.h) on every path eacp traces on here: hardware ray queries
@@ -707,7 +708,10 @@ auto tOcclusionRays = test("TraceDevice/occlusionRaysMatchTheCpu") = []
 
     auto actual = raysOf(rays, pixels * samples);
     auto frameAround = tangentFrameOf(normal);
-    auto agree = true;
+    auto emptyInactive = true;
+    auto directionError = 0.f;
+    auto originError = 0.f;
+    auto reachError = 0.f;
 
     for (int pixel = 0; pixel < pixels; ++pixel)
         for (int sample = 0; sample < samples; ++sample)
@@ -716,7 +720,7 @@ auto tOcclusionRays = test("TraceDevice/occlusionRaysMatchTheCpu") = []
 
             if (pixel == pixels - 1)
             {
-                agree = agree && !isActive(ray);
+                emptyInactive = emptyInactive && !isActive(ray);
                 continue;
             }
 
@@ -725,12 +729,28 @@ auto tOcclusionRays = test("TraceDevice/occlusionRaysMatchTheCpu") = []
                 frameAround.toWorld(sampleCosineHemisphere(pair.first, pair.second));
             auto origin =
                 Vec3 {static_cast<float>(pixel), 0.f, 0.f} + normal * 0.01f;
-            agree = agree && length(ray.direction - direction) < 1e-4f
-                    && length(ray.origin - origin) < 1e-5f
-                    && std::abs(ray.tMax - 2.f) < 1e-6f;
+            directionError =
+                std::max(directionError, length(ray.direction - direction));
+            originError = std::max(originError, length(ray.origin - origin));
+            reachError = std::max(reachError, std::abs(ray.tMax - 2.f));
         }
 
-    check(agree);
+    constexpr auto millionths = 1e6f;
+    eacp::LOG("TraceDevice: occlusion rays differ from the CPU by (millionths) ",
+              directionError * millionths,
+              " in direction, ",
+              originError * millionths,
+              " in origin, ",
+              reachError * millionths,
+              " in reach");
+    check(emptyInactive, "the empty pixel's rays inactive");
+    // WGSL bounds sin and cos within [-pi, pi] to 2^-11 absolute (SwiftShader
+    // is off by 1.75e-4); the tangent and bitangent they scale are orthonormal.
+    constexpr auto trigError = 1.f / 2048.f;
+    check(directionError < std::numbers::sqrt2_v<float> * trigError + 1e-5f,
+          "directions agree");
+    check(originError < 1e-5f, "origins agree");
+    check(reachError < 1e-6f, "reaches agree");
 };
 
 auto tShadowRays = test("TraceDevice/shadowRaysReachTheirLights") = []

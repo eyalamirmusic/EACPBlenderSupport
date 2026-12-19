@@ -21,6 +21,22 @@ float signOf(float value)
 {
     return value >= 0.f ? 1.f : -1.f;
 }
+
+// The point at turn u on the unit circle. The angle stays within [-pi, pi],
+// the only range where WGSL bounds the error of sin and cos.
+Vec2 pointOnCircle(float u)
+{
+    auto angle = (u - 0.5f) * twoPi;
+    return {-std::cos(angle), -std::sin(angle)};
+}
+
+GPU::Float2 pointOnCircle(const GPU::Float& u)
+{
+    using namespace eacp::GPU;
+
+    auto angle = (u - 0.5f) * twoPi;
+    return float2(-cos(angle), -sin(angle));
+}
 } // namespace
 
 std::uint32_t traceHash(std::uint32_t value)
@@ -113,9 +129,9 @@ ShaderTangentFrame tangentFrameOf(const GPU::Float3& n)
 Vec3 sampleCosineHemisphere(float u1, float u2)
 {
     auto radius = std::sqrt(u1);
-    auto angle = u2 * twoPi;
+    auto circle = pointOnCircle(u2);
     auto lift = std::sqrt(std::max(1.f - u1, 0.f));
-    return {radius * std::cos(angle), radius * std::sin(angle), lift};
+    return {radius * circle.x, radius * circle.y, lift};
 }
 
 GPU::Float3 sampleCosineHemisphere(const GPU::Float& u1, const GPU::Float& u2)
@@ -123,9 +139,9 @@ GPU::Float3 sampleCosineHemisphere(const GPU::Float& u1, const GPU::Float& u2)
     using namespace eacp::GPU;
 
     auto radius = sqrt(u1);
-    auto angle = u2 * twoPi;
+    auto circle = pointOnCircle(u2);
     auto lift = sqrt(max(1.f - u1, 0.f));
-    return float3(radius * cos(angle), radius * sin(angle), lift);
+    return float3(radius * circle.x(), radius * circle.y(), lift);
 }
 
 Vec3 sampleGgxVisibleNormal(const Vec3& viewLocal, float alpha, float u1, float u2)
@@ -139,9 +155,9 @@ Vec3 sampleGgxVisibleNormal(const Vec3& viewLocal, float alpha, float u1, float 
     auto t2 = cross(stretched, t1);
 
     auto radius = std::sqrt(u1);
-    auto angle = u2 * twoPi;
-    auto p1 = radius * std::cos(angle);
-    auto p2 = radius * std::sin(angle);
+    auto circle = pointOnCircle(u2);
+    auto p1 = radius * circle.x;
+    auto p2 = radius * circle.y;
     auto blend = 0.5f * (1.f + stretched.z);
     p2 = (1.f - blend) * std::sqrt(std::max(1.f - p1 * p1, 0.f)) + blend * p2;
 
@@ -170,11 +186,11 @@ GPU::Float3 sampleGgxVisibleNormal(const GPU::Float3& viewLocal,
     auto t2 = cross(stretched, t1);
 
     auto radius = sqrt(u1);
-    auto angle = u2 * twoPi;
-    auto p1 = radius * cos(angle);
+    auto circle = pointOnCircle(u2);
+    auto p1 = radius * circle.x();
     auto blend = 0.5f * (1.f + stretched.z());
     auto p2 = (1.f - blend) * sqrt(max(1.f - p1 * p1, 0.f))
-              + blend * (radius * sin(angle));
+              + blend * (radius * circle.y());
 
     auto lift = sqrt(max(1.f - p1 * p1 - p2 * p2, 0.f));
     auto normal = t1 * p1 + t2 * p2 + stretched * lift;
@@ -186,8 +202,8 @@ Vec3 sampleUniformCone(float cosMax, float u1, float u2)
 {
     auto cosine = 1.f - u1 * (1.f - cosMax);
     auto sine = std::sqrt(std::max(1.f - cosine * cosine, 0.f));
-    auto angle = u2 * twoPi;
-    return {sine * std::cos(angle), sine * std::sin(angle), cosine};
+    auto circle = pointOnCircle(u2);
+    return {sine * circle.x, sine * circle.y, cosine};
 }
 
 GPU::Float3 sampleUniformCone(const GPU::Float& cosMax,
@@ -198,8 +214,8 @@ GPU::Float3 sampleUniformCone(const GPU::Float& cosMax,
 
     auto cosine = 1.f - u1 * (1.f - cosMax);
     auto sine = sqrt(max(1.f - cosine * cosine, 0.f));
-    auto angle = u2 * twoPi;
-    return float3(sine * cos(angle), sine * sin(angle), cosine);
+    auto circle = pointOnCircle(u2);
+    return float3(sine * circle.x(), sine * circle.y(), cosine);
 }
 
 Vec2 sampleConcentricDisk(float u1, float u2)

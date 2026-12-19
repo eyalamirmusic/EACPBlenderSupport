@@ -117,6 +117,20 @@ OrbitCamera grazingCamera(const GrazingView& grazing)
     return camera;
 }
 
+// The still's raster look without what parallax doesn't touch: no ray-traced
+// effects or light shafts, so nothing has to settle and one frame is the
+// picture. Software rasterizers (CI's WARP) draw it in seconds.
+RenderOptions makeParallaxOptions(const GrazingView& grazing)
+{
+    auto options = makeStillVaultOptions(VaultQuality::Full);
+    options.rtReflections = false;
+    options.rtShadows = false;
+    options.rtAo = false;
+    options.lightShafts.enabled = false;
+    options.exposure *= grazing.exposureScale;
+    return options;
+}
+
 // Renders the view with parallax on and off, writes both to
 // GoldenOutput/<backend>/VaultParallax/, and checks that enough of the
 // picture changes that the relief shows, not a faint shimmer.
@@ -132,12 +146,11 @@ void compareParallax(const GrazingView& grazing)
 
     auto view = ModelImageView {GpuModel::upload(*model),
                                 grazingCamera(grazing).sceneCamera(),
-                                makeStillVaultOptions(VaultQuality::Full)};
-    view.options.exposure *= grazing.exposureScale;
+                                makeParallaxOptions(grazing)};
     setVaultEnvironment(view);
-    auto withParallax = renderSettled(view, grazingWidth, grazingHeight);
+    auto withParallax = view.renderImage(grazingWidth, grazingHeight);
     view.options.parallax = false;
-    auto flat = renderSettled(view, grazingWidth, grazingHeight);
+    auto flat = view.renderImage(grazingWidth, grazingHeight);
 
     check(withParallax.isValid() && flat.isValid(), grazing.name);
     if (!withParallax.isValid() || !flat.isValid())
@@ -152,7 +165,9 @@ void compareParallax(const GrazingView& grazing)
     auto comparison =
         GoldenImages::compareImages(withParallax, flat, parallaxPixelThreshold);
     check(comparison.overThresholdFraction >= grazing.minChangedFraction,
-          "parallax visibly changes the surface");
+          eacp::Strings::format("parallax visibly changes the surface ({} of {})",
+                                comparison.overThresholdFraction,
+                                grazing.name));
 }
 } // namespace
 
@@ -183,7 +198,7 @@ auto tParallaxFloor = test("VaultParallax.marbleFloor") = []
                      .yaw = 0.6f,
                      .pitch = 0.3f,
                      .distance = 0.4f,
-                     .minChangedFraction = 0.025f});
+                     .minChangedFraction = 0.02f});
 };
 
 auto tParallaxWall = test("VaultParallax.plasterWall") = []
@@ -194,7 +209,7 @@ auto tParallaxWall = test("VaultParallax.plasterWall") = []
                      .pitch = 0.05f,
                      .distance = 0.6f,
                      .exposureScale = 8.f,
-                     .minChangedFraction = 0.015f});
+                     .minChangedFraction = 0.017f});
 };
 
 auto tParallaxPlinth = test("VaultParallax.stonePlinth") = []
@@ -205,5 +220,5 @@ auto tParallaxPlinth = test("VaultParallax.stonePlinth") = []
                      .pitch = 0.3f,
                      .distance = 0.3f,
                      .exposureScale = 3.f,
-                     .minChangedFraction = 0.08f});
+                     .minChangedFraction = 0.085f});
 };
