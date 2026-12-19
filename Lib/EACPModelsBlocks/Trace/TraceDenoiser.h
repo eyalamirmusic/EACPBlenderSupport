@@ -35,6 +35,12 @@ struct TraceDenoiserSettings
     float normalPower = 64.f;
     float depthSigma = 0.02f;
     float luminanceSigma = 1.f;
+    // Dims a sample brighter than all its neighbours to the brightest of
+    // them before it joins the history (or, without temporal accumulation,
+    // before the first filter pass): a lone ray that found a light, which
+    // the history would keep for many frames and the luminance stop as a
+    // speck.
+    bool suppressFireflies = true;
 };
 
 // Last frame's history and guide in, this frame's out: two buffers each,
@@ -57,6 +63,8 @@ struct TemporalAccumulationKernel final : GPU::ComputeProgram
     // x: the longest history, y: the normal cosine, z: the depth fraction,
     // w: 1 to reproject through motion, 0 to read in place.
     GPU::Uniform<GPU::Float4> limits;
+    // 1 to dim each incoming firefly to its brightest neighbour.
+    GPU::Uniform<GPU::Float> suppressFireflies;
 
     EACP_SHADER(signal,
                 guide,
@@ -66,7 +74,8 @@ struct TemporalAccumulationKernel final : GPU::ComputeProgram
                 historyGuide,
                 motion,
                 guideStride,
-                limits)
+                limits,
+                suppressFireflies)
 };
 
 // One a-trous pass: source to target, taps step pixels apart. The source's
@@ -82,7 +91,8 @@ struct AtrousKernel final : GPU::ComputeProgram
     GPU::Uniform<GPU::OutputBuffer> target;
     GPU::Uniform<GPU::UInt> guideStride;
     GPU::Uniform<GPU::Int> step;
-    // x: normal power, y: depth sigma, z: luminance sigma.
+    // x: normal power, y: depth sigma, z: luminance sigma, w: 1 to dim
+    // fireflies to their brightest neighbour first.
     GPU::Uniform<GPU::Float4> stops;
 
     EACP_SHADER(source, guide, target, guideStride, step, stops)

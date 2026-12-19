@@ -608,6 +608,46 @@ auto tAccumulate = test("TraceDevice/historyAccumulatesWhileTheSurfaceStays") = 
     check(std::abs(output[0].x - 1.f) < 1e-3f, "reset forgets");
 };
 
+auto tFireflies = test("TraceDevice/loneBrightSampleDimmedSharedHighlightKept") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    constexpr auto width = 16;
+    constexpr auto height = 16;
+    auto guideBuffer = storageOf(filled(width * height, {0.f, 0.f, 1.f, 2.f}));
+    auto values = filled(width * height, {0.2f, 0.2f, 0.2f, 1.f});
+    auto lone = 5 * width + 4;
+    values[lone] = {10.f, 10.f, 10.f, 1.f};
+
+    for (int y = 10; y < 12; ++y)
+        for (int x = 10; x < 12; ++x)
+            values[y * width + x] = {5.f, 5.f, 5.f, 1.f};
+
+    auto signal = storageOf(values);
+
+    auto denoiseOnce = [&](bool suppress)
+    {
+        auto denoiser = TraceDenoiser {};
+        check(denoiser.resize(width, height));
+        auto settings = TraceDenoiserSettings {};
+        settings.iterations = 0;
+        settings.suppressFireflies = suppress;
+        recordAndWait([&](auto& pass)
+                      { denoiser.denoise(pass, signal, guideBuffer, 1, settings); });
+        return readBack<Vec4>(*denoiser.resultBuffer(), width * height);
+    };
+
+    auto suppressed = denoiseOnce(true);
+    check(std::abs(suppressed[lone].x - 0.2f) < 1e-3f, "the lone sample dimmed");
+    check(std::abs(suppressed[10 * width + 10].x - 5.f) < 1e-3f,
+          "a highlight its neighbours share kept");
+    check(std::abs(suppressed[0].x - 0.2f) < 1e-3f, "the rest untouched");
+
+    auto kept = denoiseOnce(false);
+    check(std::abs(kept[lone].x - 10.f) < 1e-3f, "off, the lone sample stays");
+};
+
 namespace TraceDeviceTests
 {
 namespace

@@ -26,6 +26,51 @@ bool allValid(const Vector<Buffer>& buffers)
                           buffers.end(),
                           [](const Buffer& buffer) { return buffer.isValid(); });
 }
+
+UInt clampedIndex(const auto& p,
+                  const UInt& width,
+                  const UInt& height,
+                  const auto& dx,
+                  const auto& dy)
+{
+    auto x = max(min(toInt(p.x) + dx, toInt(width) - 1), 0);
+    auto y = max(min(toInt(p.y) + dy, toInt(height) - 1), 0);
+    return toUInt(y) * width + toUInt(x);
+}
+
+// The signal at p, dimmed where enabled to the brightest of its neighbours on
+// a surface when it is brighter than all of them: a lone sample, not a
+// highlight several pixels share.
+Float4 dimFirefly(const auto& signal,
+                  const auto& guide,
+                  const auto& guideStride,
+                  const auto& p,
+                  const UInt& width,
+                  const UInt& height,
+                  const Bool& enabled)
+{
+    auto read = signal.read4(p.y * width + p.x);
+    auto neighbourLuminance = [&](int dx, int dy)
+    {
+        auto index = clampedIndex(p, width, height, dx, dy);
+        auto onSurface = guide.read4(index * guideStride).w() >= 0.f;
+        return select(onSurface, luminanceOf(signal.read4(index).xyz()), -1.f);
+    };
+
+    auto brightestNeighbour = neighbourLuminance(-1, -1);
+
+    for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx)
+            if ((dx != 0 || dy != 0) && (dx != -1 || dy != -1))
+                brightestNeighbour =
+                    max(brightestNeighbour, neighbourLuminance(dx, dy));
+
+    auto luminance = luminanceOf(read.xyz());
+    auto isFirefly =
+        enabled && brightestNeighbour >= 0.f && luminance > brightestNeighbour;
+    auto scale = select(isFirefly, brightestNeighbour / max(luminance, 1e-6f), 1.f);
+    return float4(read.xyz() * scale, read.w());
+}
 } // namespace
 
 TemporalAccumulationKernel::TemporalAccumulationKernel()
@@ -41,7 +86,8 @@ void TemporalAccumulationKernel::define()
     auto width = gridWidth();
     auto height = gridHeight();
     auto index = p.y * width + p.x;
-    auto current = signal.read4(index);
+    auto current = dimFirefly(
+        signal, guide, guideStride, p, width, height, suppressFireflies > 0.5f);
     auto surface = guide.read4(index * guideStride);
 
     auto size = float2(toFloat(width), toFloat(height));
@@ -73,12 +119,14 @@ void AtrousKernel::define()
     auto width = gridWidth();
     auto height = gridHeight();
     auto index = p.y * width + p.x;
-    auto centre = source.read4(index);
+    auto indexAt = [&](int dx, int dy)
+    { return clampedIndex(p, width, height, step * dx, step * dy); };
+
     auto surface = guide.read4(index * guideStride);
+    auto centre =
+        dimFirefly(source, guide, guideStride, p, width, height, stops.w() > 0.5f);
     auto centreLuminance = luminanceOf(centre.xyz());
     auto luminanceSigma = stops.z() / sqrt(max(centre.w(), 1.f)) + 1e-4f;
-    auto lastX = toInt(width) - 1;
-    auto lastY = toInt(height) - 1;
 
     auto sum = float4(constant(0.f), 0.f, 0.f, 0.f);
     auto weights = constant(0.f);
@@ -88,10 +136,9 @@ void AtrousKernel::define()
         {
             auto tap = splineTaps[std::abs(dx)] * splineTaps[std::abs(dy)];
             auto distance = static_cast<float>(std::abs(dx) + std::abs(dy));
-            auto x = max(min(toInt(p.x) + step * dx, lastX), 0);
-            auto y = max(min(toInt(p.y) + step * dy, lastY), 0);
-            auto neighbourIndex = toUInt(y) * width + toUInt(x);
-            auto neighbour = source.read4(neighbourIndex);
+            auto neighbourIndex = indexAt(dx, dy);
+            auto neighbour =
+                dx == 0 && dy == 0 ? centre : source.read4(neighbourIndex);
             auto neighbourSurface = guide.read4(neighbourIndex * guideStride);
 
             auto normalWeight = pow(
@@ -237,6 +284,7 @@ void TraceDenoiser::denoise(ComputePass& pass,
                                  settings.historyNormal,
                                  settings.historyDepth,
                                  reprojects ? 1.f : 0.f};
+        temporal->suppressFireflies = settings.suppressFireflies ? 1.f : 0.f;
         pass.dispatch(*temporal, currentWidth, currentHeight);
         current = &histories[next];
         latestHistory = next;
@@ -250,8 +298,12 @@ void TraceDenoiser::denoise(ComputePass& pass,
         atrous->target = target;
         atrous->guideStride = stride;
         atrous->step = 1 << i;
-        atrous->stops = Vec4 {
-            settings.normalPower, settings.depthSigma, settings.luminanceSigma, 0.f};
+        auto clampsFireflies =
+            i == 0 && settings.suppressFireflies && !settings.temporal;
+        atrous->stops = Vec4 {settings.normalPower,
+                              settings.depthSigma,
+                              settings.luminanceSigma,
+                              clampsFireflies ? 1.f : 0.f};
         pass.dispatch(*atrous, currentWidth, currentHeight);
         current = &target;
     }

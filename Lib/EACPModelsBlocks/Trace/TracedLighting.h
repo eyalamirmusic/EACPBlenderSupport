@@ -53,6 +53,7 @@ struct TracedLightingSettings
     float rayBias = 1e-3f;
     float rayBiasPerDepth = 1.5e-3f;
 
+    // Shadows and occlusion, bounded by one, ignore suppressFireflies.
     TraceDenoiserSettings denoiser;
 
     bool anyEnabled() const { return reflections || shadows || occlusion; }

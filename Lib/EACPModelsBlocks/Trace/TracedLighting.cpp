@@ -37,6 +37,13 @@ TraceDenoiserSettings denoiserFor(const TracedLightingSettings& settings)
     denoiser.iterations = std::max(settings.tier.denoiserIterations, 0);
     return denoiser;
 }
+
+TraceDenoiserSettings visibilityDenoiserFor(const TracedLightingSettings& settings)
+{
+    auto denoiser = denoiserFor(settings);
+    denoiser.suppressFireflies = false;
+    return denoiser;
+}
 } // namespace
 
 struct TracedLighting::Kernels
@@ -220,6 +227,7 @@ bool TracedLighting::render(GPU::Frame& frame,
     auto& k = *kernels;
     auto pixels = grid.pixels();
     auto denoiser = denoiserFor(settings);
+    auto visibilityDenoiser = visibilityDenoiserFor(settings);
 
     tracer->prepare(frame);
     auto pass = frame.beginCompute("Traced lighting");
@@ -308,7 +316,7 @@ bool TracedLighting::render(GPU::Frame& frame,
         resolve.lanes = static_cast<std::uint32_t>(lanes);
         pass.dispatch(resolve, grid.width, grid.height);
 
-        filter.denoise(pass, signal, *surfaces, 2, denoiser, &motionImage);
+        filter.denoise(pass, signal, *surfaces, 2, visibilityDenoiser, &motionImage);
     };
 
     if (settings.shadows)
