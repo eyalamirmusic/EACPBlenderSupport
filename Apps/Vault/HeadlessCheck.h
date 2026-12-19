@@ -13,8 +13,12 @@ namespace VaultDemo
 // settled over a few frames, auto-exposure adapted), are neither black nor
 // blown out and differ from one another; and every program the frames drew
 // with, and the trace kernels, loaded precompiled where this build compiles
-// their shader set ahead of time. Prints the time a frame takes. Writes the
-// frames as PNGs into saveDirectory when one is given.
+// their shader set ahead of time. Writes the frames as PNGs into
+// saveDirectory when one is given.
 int runCheck(const std::optional<eacp::FilePath>& file,
              const std::optional<eacp::FilePath>& saveDirectory);
+
+// Prints the time importing the vault takes and the time a frame of the
+// fly-through takes, read back.
+int runBenchmark(const std::optional<eacp::FilePath>& file);
 } // namespace VaultDemo

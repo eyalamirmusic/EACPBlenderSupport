@@ -1,6 +1,7 @@
 #include "ImageTextures.h"
 
 #include <EACPModels/Textures/BlockCompression.h>
+#include <eacp/GPU/Texture/MipChain.h>
 
 namespace EACPModels::Blocks
 {
@@ -39,55 +40,92 @@ GPU::TextureFormat rgba8Format(bool srgb)
                 : GPU::TextureFormat::RGBA8Unorm;
 }
 
-GPU::Texture makeBlockTexture(GPU::Device& device, const ImageData& image, bool srgb)
+GPU::TextureDescriptor
+    levelsDescriptor(const ImageData& image, GPU::TextureFormat format, int levels)
 {
-    const auto& blocks = *image.compressed;
     auto desc = GPU::TextureDescriptor {};
     desc.width = image.width;
     desc.height = image.height;
-    desc.format = textureFormatFor(blocks.format, srgb);
-    desc.mipLevels = blocks.levelCount;
-    return device.makeTexture(desc, blocks.blocks.data());
+    desc.format = format;
+    desc.mipLevels = levels;
+    return desc;
+}
+
+PreparedImageTexture prepareBlockTexture(const ImageData& image, bool srgb)
+{
+    const auto& blocks = *image.compressed;
+    auto result = PreparedImageTexture {};
+    result.descriptor = levelsDescriptor(
+        image, textureFormatFor(blocks.format, srgb), blocks.levelCount);
+    result.imageBytes = blocks.blocks.data();
+    return result;
+}
+
+void appendLevel(Vector<std::uint8_t>& packed, const Vector<std::uint8_t>& level)
+{
+    auto& bytes = packed.getVector();
+    bytes.insert(bytes.end(), level.data(), level.data() + level.size());
 }
 
 // Each level decoded, packed level 0 first, as TextureDescriptor::mipLevels
 // takes them.
-GPU::Texture
-    makeDecodedChainTexture(GPU::Device& device, const ImageData& image, bool srgb)
+PreparedImageTexture prepareDecodedChainTexture(const ImageData& image, bool srgb)
 {
     const auto& blocks = *image.compressed;
-    auto pixels = Vector<std::uint8_t> {};
+    auto result = PreparedImageTexture {};
 
     for (int level = 0; level < blocks.levelCount; ++level)
     {
         auto decoded = decodeLevel(blocks, image.width, image.height, level);
         if (!decoded)
-            return device.makeTexture(GPU::TextureDescriptor {}, nullptr);
+            return {};
 
-        auto& packed = pixels.getVector();
-        packed.insert(packed.end(), decoded->begin(), decoded->end());
+        appendLevel(result.ownedBytes, *decoded);
     }
 
-    auto desc = GPU::TextureDescriptor {};
-    desc.width = image.width;
-    desc.height = image.height;
-    desc.format = rgba8Format(srgb);
-    desc.mipLevels = blocks.levelCount;
-    return device.makeTexture(desc, pixels.data());
+    result.descriptor =
+        levelsDescriptor(image, rgba8Format(srgb), blocks.levelCount);
+    return result;
 }
 
-GPU::Texture
-    makeMipmappedTexture(GPU::Device& device, const ImageData& image, bool srgb)
+// The chain eacp builds for a mipmapped texture, built here so that it can be
+// built off the thread that makes the texture.
+PreparedImageTexture prepareMipmappedTexture(const ImageData& image, bool srgb)
 {
-    auto pixels = rgbaPixels(image);
-    auto desc = GPU::TextureDescriptor {};
-    desc.width = image.width;
-    desc.height = image.height;
-    desc.format = rgba8Format(srgb);
-    desc.mipmapped = true;
-    return device.makeTexture(desc, pixels.data());
+    auto decoded = image.compressed ? rgbaPixels(image) : Vector<std::uint8_t> {};
+    const auto* pixels = image.compressed ? decoded.data() : image.rgba.data();
+    auto format = rgba8Format(srgb);
+    auto result = PreparedImageTexture {};
+    auto chain = GPU::MipChain {};
+
+    if (GPU::canBuildMipChain(format))
+        chain = GPU::buildMipChain(pixels, image.width, image.height, format);
+
+    if (!chain.isValid())
+    {
+        result.descriptor.width = image.width;
+        result.descriptor.height = image.height;
+        result.descriptor.format = format;
+        result.descriptor.mipmapped = true;
+        result.ownedBytes = rgbaPixels(image);
+        return result;
+    }
+
+    result.ownedBytes.reserve(
+        GPU::mipChainBytes(format, image.width, image.height, chain.levelCount()));
+
+    for (const auto& level: chain.levels)
+        appendLevel(result.ownedBytes, level);
+
+    result.descriptor = levelsDescriptor(image, format, chain.levelCount());
+    return result;
 }
 } // namespace
+
+const void* PreparedImageTexture::bytes() const
+{
+    return ownedBytes.empty() ? imageBytes : ownedBytes.data();
+}
 
 GPU::SamplerDescriptor withAnisotropy(GPU::SamplerDescriptor descriptor,
                                       int anisotropy)
@@ -129,17 +167,29 @@ bool canSampleBlocks(const GPU::Device& device, const ImageData& image)
            && device.supportsBlockCompression();
 }
 
-GPU::Texture makeImageTexture(GPU::Device& device, const ImageData& image, bool srgb)
+PreparedImageTexture
+    prepareImageTexture(const GPU::Device& device, const ImageData& image, bool srgb)
 {
     if (!hasPixels(image))
-        return device.makeTexture(GPU::TextureDescriptor {}, nullptr);
+        return {};
 
     if (canSampleBlocks(device, image))
-        return makeBlockTexture(device, image, srgb);
+        return prepareBlockTexture(image, srgb);
 
     if (image.compressed && image.compressed->levelCount > 1)
-        return makeDecodedChainTexture(device, image, srgb);
+        return prepareDecodedChainTexture(image, srgb);
 
-    return makeMipmappedTexture(device, image, srgb);
+    return prepareMipmappedTexture(image, srgb);
+}
+
+GPU::Texture makeImageTexture(GPU::Device& device,
+                              const PreparedImageTexture& prepared)
+{
+    return device.makeTexture(prepared.descriptor, prepared.bytes());
+}
+
+GPU::Texture makeImageTexture(GPU::Device& device, const ImageData& image, bool srgb)
+{
+    return makeImageTexture(device, prepareImageTexture(device, image, srgb));
 }
 } // namespace EACPModels::Blocks

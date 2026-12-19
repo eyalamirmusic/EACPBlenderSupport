@@ -179,19 +179,20 @@ template <typename Shader, typename Features>
 int countPrecompiledVariants(const eacp::Vector<Features>& variants)
 {
     auto precompiled = 0;
+    auto shader = Shader {};
+    auto descriptor = RenderPipelineDescriptor {};
+    descriptor.colorFormat = PixelFormat::RGBA16Float;
+    descriptor.depth = true;
+    shader.prepare(descriptor, {});
 
+    if (!shader.pipeline().isValid())
+        return precompiled;
+
+    // Loads each variant's blob (D3D12) or resolves its values against the
+    // one blob (Metal, Vulkan) without building a pipeline state per variant.
     for (const auto& features: variants)
-    {
-        auto shader = Shader {};
-        auto descriptor = RenderPipelineDescriptor {};
-        descriptor.colorFormat = PixelFormat::RGBA16Float;
-        descriptor.depth = true;
-        shader.prepare(descriptor, features.overrides());
-
-        if (shader.pipeline().isValid()
-            && shader.isPrecompiled(features.overrides()))
+        if (shader.isPrecompiled(features.overrides()))
             ++precompiled;
-    }
 
     return precompiled;
 }

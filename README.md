@@ -592,10 +592,11 @@ frames headlessly and verifies them, with no window.
   fly-through or an orbit camera (`FlyThroughCamera`, which LitScene
   shares), `S` shadows, `G` bloom, `A` temporal antialiasing, `=`/`-`
   exposure. Its `--check` renders
-  eight frames spread over the camera's path, with and without bloom, and
+  four frames spread over the camera's path, with and without bloom, and
   fails on a load error, a black or blown-out frame, a still scene, a
   seam, or bloom that darkens any pixel, hazes the frame or its dark
   regions, or haloes the brightest pixels in fewer than half the frames.
+  `--bench` prints the time an off-screen frame takes, read back.
 - **Vault**: the flagship, a 72 s cinematic loop through a collector's
   vault at night, `Assets/Vault.glb`, which `Assets/src/Vault.py`
   generates and the app embeds on every platform. Six exhibits each show
@@ -631,13 +632,14 @@ frames headlessly and verifies them, with no window.
   shadows, `G` bloom, `A` temporal antialiasing, `E` auto-exposure, `C`
   colour grading, `T` ray tracing, `H` the haze, `D` depth of field,
   `=`/`-` exposure. Its `--check` renders six frames spread over the
-  camera's path, each settled over eight frames as the app draws them, and
+  camera's path, each settled over three frames as the app draws them, and
   fails on a load error, a missing light or layered material, an image
   that is not block-compressed, a black, blown-out or unchanging frame, a
   frame that was not ray traced, hazed and focused, or any program (the
   renderer's pipelines, the blocks' temporal, exposure, bloom, light-shaft
   and depth-of-field passes, and the trace kernels) that compiled from
-  source where the build precompiles its shader set.
+  source where the build precompiles its shader set. `--bench` prints
+  the time importing the vault and an off-screen frame take.
   `EACPModelsRenderTests` holds a golden image of each exhibit close up
   (`VaultGolden/*`), ray traced.
 - **BlocksScene**: a scene built from `eacp-models-blocks` rather than

@@ -2,6 +2,7 @@
 
 #include <EACPModelsBlocks/Trace/Trace.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
@@ -225,10 +226,129 @@ inline Vec3 worldNormalOf(const Mat4& transform, const DVec3& objectNormal)
             static_cast<float>(normal.z / size)};
 }
 
+struct ReferenceTriangle
+{
+    DVec3 v0;
+    DVec3 e1;
+    DVec3 e2;
+    Vec3 normal;
+};
+
+// One instance's triangles in world space, with the box around them.
+struct ReferenceInstance
+{
+    Vector<ReferenceTriangle> triangles;
+    DVec3 low;
+    DVec3 high;
+    std::uint32_t mask = maxTraceMask;
+    std::uint32_t id = 0;
+};
+
+// A scene flattened to world space once, so a reference over many rays does
+// not transform every triangle for every ray.
+struct ReferenceScene
+{
+    Vector<ReferenceInstance> instances;
+};
+
+inline void growBox(ReferenceInstance& instance, const DVec3& point)
+{
+    instance.low = {std::min(instance.low.x, point.x),
+                    std::min(instance.low.y, point.y),
+                    std::min(instance.low.z, point.z)};
+    instance.high = {std::max(instance.high.x, point.x),
+                     std::max(instance.high.y, point.y),
+                     std::max(instance.high.z, point.z)};
+}
+
+inline void padBox(ReferenceInstance& instance)
+{
+    auto size = minus(instance.high, instance.low);
+    auto pad = 1e-6 * std::max({1.0, size.x, size.y, size.z});
+    instance.low = minus(instance.low, {pad, pad, pad});
+    instance.high = {
+        instance.high.x + pad, instance.high.y + pad, instance.high.z + pad};
+}
+
+inline ReferenceInstance referenceOf(const TraceInstance& instance,
+                                     const TraceMesh& mesh)
+{
+    constexpr auto huge = 1e300;
+    auto reference = ReferenceInstance {};
+    reference.mask = instance.mask;
+    reference.id = instance.id;
+    reference.low = {huge, huge, huge};
+    reference.high = {-huge, -huge, -huge};
+
+    for (int triangle = 0; triangle < mesh.triangleCount(); ++triangle)
+    {
+        auto objectCorner = [&](int c)
+        {
+            auto index = static_cast<int>(mesh.indices[triangle * 3 + c]);
+            return mesh.positions[index];
+        };
+        auto corner = [&](int c)
+        { return toDouble(transformPoint(instance.transform, objectCorner(c))); };
+        auto o0 = toDouble(objectCorner(0));
+        auto objectNormal = crossOf(minus(toDouble(objectCorner(1)), o0),
+                                    minus(toDouble(objectCorner(2)), o0));
+        auto v0 = corner(0);
+        auto v1 = corner(1);
+        auto v2 = corner(2);
+        growBox(reference, v0);
+        growBox(reference, v1);
+        growBox(reference, v2);
+        reference.triangles.add({v0,
+                                 minus(v1, v0),
+                                 minus(v2, v0),
+                                 worldNormalOf(instance.transform, objectNormal)});
+    }
+
+    padBox(reference);
+    return reference;
+}
+
+inline ReferenceScene referenceOf(const TraceScene& scene)
+{
+    auto reference = ReferenceScene {};
+
+    for (const auto& instance: scene.instances)
+        reference.instances.add(referenceOf(instance, scene.meshes[instance.mesh]));
+
+    return reference;
+}
+
+// Whether the ray, between tMin and the closest hit so far, can reach the
+// instance's box.
+inline bool reachesBox(const ReferenceInstance& instance,
+                       const DVec3& origin,
+                       const DVec3& direction,
+                       double tMin,
+                       double closest)
+{
+    auto enter = tMin;
+    auto leave = closest;
+    auto axis = [&](double o, double d, double low, double high)
+    {
+        if (std::abs(d) < 1e-300)
+            return o >= low && o <= high;
+
+        auto t0 = (low - o) / d;
+        auto t1 = (high - o) / d;
+        enter = std::max(enter, std::min(t0, t1));
+        leave = std::min(leave, std::max(t0, t1));
+        return enter <= leave;
+    };
+
+    return axis(origin.x, direction.x, instance.low.x, instance.high.x)
+           && axis(origin.y, direction.y, instance.low.y, instance.high.y)
+           && axis(origin.z, direction.z, instance.low.z, instance.high.z);
+}
+
 // The closest hit along a ray, in TraceHit's encoding: every triangle of
 // every instance the mask lets through, intersected in world space in double
 // precision. A ray with tMax <= tMin misses.
-inline TraceHit bruteForceClosest(const TraceScene& scene,
+inline TraceHit bruteForceClosest(const ReferenceScene& scene,
                                   const TraceRay& ray,
                                   std::uint32_t mask = maxTraceMask)
 {
@@ -242,46 +362,31 @@ inline TraceHit bruteForceClosest(const TraceScene& scene,
 
     for (const auto& instance: scene.instances)
     {
-        if ((instance.mask & mask) == 0u)
+        if ((instance.mask & mask) == 0u
+            || !reachesBox(instance, origin, direction, ray.tMin, closest))
             continue;
 
-        const auto& mesh = scene.meshes[instance.mesh];
-
-        for (int triangle = 0; triangle < mesh.triangleCount(); ++triangle)
+        for (int triangle = 0; triangle < instance.triangles.size(); ++triangle)
         {
-            auto objectCorner = [&](int c)
-            {
-                auto index = static_cast<int>(mesh.indices[triangle * 3 + c]);
-                return mesh.positions[index];
-            };
-            auto corner = [&](int c)
-            {
-                return toDouble(transformPoint(instance.transform, objectCorner(c)));
-            };
-            auto v0 = corner(0);
-            auto e1 = minus(corner(1), v0);
-            auto e2 = minus(corner(2), v0);
-            auto p = crossOf(direction, e2);
-            auto determinant = dotOf(e1, p);
+            const auto& corners = instance.triangles[triangle];
+            auto p = crossOf(direction, corners.e2);
+            auto determinant = dotOf(corners.e1, p);
 
             if (std::abs(determinant) < 1e-18)
                 continue;
 
             auto inverse = 1.0 / determinant;
-            auto s = minus(origin, v0);
+            auto s = minus(origin, corners.v0);
             auto u = dotOf(s, p) * inverse;
-            auto q = crossOf(s, e1);
+            auto q = crossOf(s, corners.e1);
             auto v = dotOf(direction, q) * inverse;
-            auto t = dotOf(e2, q) * inverse;
+            auto t = dotOf(corners.e2, q) * inverse;
 
             if (u < 0.0 || v < 0.0 || u + v > 1.0 || t <= ray.tMin || t >= closest)
                 continue;
 
-            auto o0 = toDouble(objectCorner(0));
-            auto objectNormal = crossOf(minus(toDouble(objectCorner(1)), o0),
-                                        minus(toDouble(objectCorner(2)), o0));
             closest = t;
-            best.normal = worldNormalOf(instance.transform, objectNormal);
+            best.normal = corners.normal;
             best.distance = static_cast<float>(t);
             best.u = static_cast<float>(u);
             best.v = static_cast<float>(v);
@@ -291,6 +396,13 @@ inline TraceHit bruteForceClosest(const TraceScene& scene,
     }
 
     return best;
+}
+
+inline TraceHit bruteForceClosest(const TraceScene& scene,
+                                  const TraceRay& ray,
+                                  std::uint32_t mask = maxTraceMask)
+{
+    return bruteForceClosest(referenceOf(scene), ray, mask);
 }
 
 // What an any-hit query writes for the ray: 1 when nothing the mask lets

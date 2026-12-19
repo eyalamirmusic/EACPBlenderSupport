@@ -8,6 +8,7 @@
 #include <EACPModels/Lighting/ShadingTables.h>
 #include <EACPModels/Maths/NormalMatrix.h>
 #include <EACPModels/Scene/SceneTraversal.h>
+#include <EACPModels/Threads/Concurrently.h>
 #include <EACPModelsBlocks/Textures/ImageTextures.h>
 
 #include <algorithm>
@@ -183,25 +184,23 @@ void uploadSamplers(GPU::Device& device, const Model& model, GpuModel& result)
 void uploadTextures(GPU::Device& device, const Model& model, GpuModel& result)
 {
     auto srgbFlags = collectSrgbTextures(model);
+    auto prepared = Vector<Blocks::PreparedImageTexture> {};
+    prepared.resize(model.textures.size());
+
+    forEachConcurrently(
+        model.textures.size(),
+        [&](int i)
+        {
+            auto imageIndex = model.textures[i].imageIndex;
+            if (imageIndex >= 0 && imageIndex < model.images.size())
+                prepared[i] = Blocks::prepareImageTexture(
+                    device, model.images[imageIndex], srgbFlags[i] != 0);
+        });
+
     result.textures.reserve(model.textures.size());
 
-    for (int i = 0; i < model.textures.size(); ++i)
-    {
-        const auto& texRef = model.textures[i];
-        auto validImage =
-            texRef.imageIndex >= 0 && texRef.imageIndex < model.images.size();
-
-        if (!validImage)
-        {
-            result.textures.add(
-                device.makeTexture(GPU::TextureDescriptor {}, nullptr));
-            continue;
-        }
-
-        const auto& image = model.images[texRef.imageIndex];
-        result.textures.add(
-            Blocks::makeImageTexture(device, image, srgbFlags[i] != 0));
-    }
+    for (const auto& texture: prepared)
+        result.textures.add(Blocks::makeImageTexture(device, texture));
 }
 
 GpuTextureSlot convertSlot(const Model& model, const TextureSlot& slot)

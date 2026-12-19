@@ -90,7 +90,8 @@ target_sources(eacp-models PRIVATE
         Scene/SceneCamera.cpp
         Shadows/ShadowMaths.cpp
         Textures/BlockCompression.cpp
-        Textures/Ktx2.cpp)
+        Textures/Ktx2.cpp
+        Threads/Concurrently.cpp)
 
 # The include root is Lib/, so code spells its includes
 # <EACPModels/EACPModels.h>, the same shape as eacp's <eacp/GPU/GPU.h>.

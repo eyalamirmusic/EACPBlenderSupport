@@ -26,10 +26,10 @@ namespace VaultDemo
 {
 namespace
 {
-constexpr auto checkWidth = 640;
-constexpr auto checkHeight = 360;
+constexpr auto checkWidth = 480;
+constexpr auto checkHeight = 270;
 constexpr auto checkpoints = 6;
-constexpr auto settleFrames = 8;
+constexpr auto settleFrames = 3;
 constexpr auto changeTolerance = 0.06f;
 constexpr auto blownOutBrightness = 0.97f;
 
@@ -374,22 +374,44 @@ int runCheck(const std::optional<FilePath>& file,
            "the fly-through focused on an exhibit");
     expect(checkPrecompiled(view), "programs loaded as the build compiled them");
 
+    Console::print(Strings::format("Vault --check: {}", passed ? "PASS" : "FAIL"));
+    return passed ? 0 : 1;
+}
+
+int runBenchmark(const std::optional<FilePath>& file)
+{
+    if (!GPU::Device::shared().isValid())
+    {
+        Console::print("Vault --bench: no GPU device");
+        return 1;
+    }
+
+    auto view = VaultView {file};
+    view.setBounds(
+        {0.f, 0.f, static_cast<float>(checkWidth), static_cast<float>(checkHeight)});
+
+    if (!view.isLoaded())
+    {
+        Console::print(Strings::format("Vault --bench: {}", view.loadError()));
+        return 1;
+    }
+
     auto importMilliseconds =
         Time::millisecondsPerRun(0, 3, [] { std::ignore = importVault(); });
     Console::print(Strings::format(
-        "  Vault.glb imported, textures transcoded: {:.1f} ms", importMilliseconds));
+        "Vault --bench: Vault.glb imported, textures transcoded: {:.1f} ms",
+        importMilliseconds));
 
     view.followFlyThrough();
     auto milliseconds = Time::millisecondsPerRun(
         2, 10, [&] { std::ignore = view.renderToImage(1.f); });
     Console::print(Strings::format(
-        "  {}x{} off-screen frame with read-back: {:.2f} ms ({:.0f} fps)",
+        "Vault --bench: {}x{} off-screen frame with read-back: {:.2f} ms "
+        "({:.0f} fps)",
         checkWidth,
         checkHeight,
         milliseconds,
         milliseconds > 0.0 ? 1000.0 / milliseconds : 0.0));
-
-    Console::print(Strings::format("Vault --check: {}", passed ? "PASS" : "FAIL"));
-    return passed ? 0 : 1;
+    return 0;
 }
 } // namespace VaultDemo

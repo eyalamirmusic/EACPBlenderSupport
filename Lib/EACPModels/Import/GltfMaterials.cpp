@@ -1,8 +1,7 @@
 #include "GltfInternal.h"
 #include "ImageDecode.h"
 
-#include <eacp/Core/Platform/Platform.h>
-#include <eacp/Core/Threads/ThreadPool.h>
+#include <EACPModels/Threads/Concurrently.h>
 #include <eacp/Core/Utils/Base64.h>
 #include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Format.h>
@@ -15,9 +14,7 @@ namespace EACPModels::Detail
 {
 namespace Files = eacp::Files;
 namespace Base64 = eacp::Base64;
-using eacp::Platform::hasThreads;
 using eacp::Strings::format;
-using eacp::Threads::TaskGroup;
 
 Vector<std::uint8_t> loadUri(const char* uri, const FilePath& directory)
 {
@@ -360,28 +357,18 @@ std::string
 
     // Fix the storage before submitting tasks. Each worker owns a distinct image.
     model.images.resize(static_cast<int>(data.images_count));
-    auto jobs = std::optional<TaskGroup> {};
-    if (data.images_count > 1 && hasThreads())
-        jobs.emplace();
+    forEachConcurrently(model.images.size(),
+                        [&](int i)
+                        {
+                            auto& source = data.images[i];
+                            if (auto image = decode(source, directory))
+                            {
+                                if (source.name)
+                                    image->name = source.name;
+                                model.images[i] = std::move(*image);
+                            }
+                        });
 
-    for (int i = 0; i < model.images.size(); ++i)
-    {
-        auto work = [&, i]
-        {
-            auto& source = data.images[i];
-            if (auto image = decode(source, directory))
-            {
-                if (source.name)
-                    image->name = source.name;
-                model.images[i] = std::move(*image);
-            }
-        };
-        if (!jobs || !jobs->submit(work))
-            work();
-    }
-
-    if (jobs)
-        jobs->wait();
     for (int i = 0; i < model.images.size(); ++i)
         if (!isDecoded(model, i) && isRequired(data, model, i))
             return format("Could not read or decode image {}", i);

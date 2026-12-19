@@ -140,6 +140,7 @@ int expectReference(Tracer& tracer,
     auto traced = traceOnDevice(tracer, rays, options);
     check(tracer.isReady(), what);
 
+    auto reference = referenceOf(scene);
     auto hits = 0;
     auto grazing = 0;
     auto unexcused = 0;
@@ -147,7 +148,7 @@ int expectReference(Tracer& tracer,
 
     for (int i = 0; i < rays.size(); ++i)
     {
-        auto expected = bruteForceClosest(scene, rays[i], options.mask);
+        auto expected = bruteForceClosest(reference, rays[i], options.mask);
         const auto& actual = traced.hits[i];
         auto expectedVisibility = expected.isHit() ? 0.f : 1.f;
         hits += expected.isHit() ? 1 : 0;

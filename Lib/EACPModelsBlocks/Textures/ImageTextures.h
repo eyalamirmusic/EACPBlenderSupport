@@ -40,4 +40,28 @@ bool canSampleBlocks(const GPU::Device& device, const ImageData& image);
 // image without pixels makes an invalid texture.
 GPU::Texture
     makeImageTexture(GPU::Device& device, const ImageData& image, bool srgb);
+
+// A texture's descriptor and the bytes it is made from. Blocks the device
+// samples as they are point into the image (imageBytes), which must outlive
+// it; anything converted on the CPU is held in ownedBytes.
+struct PreparedImageTexture
+{
+    const void* bytes() const;
+
+    GPU::TextureDescriptor descriptor;
+    Vector<std::uint8_t> ownedBytes;
+    const void* imageBytes = nullptr;
+};
+
+// What makeImageTexture uploads, worked out on the CPU alone (pixels
+// converted, levels decoded or a mip chain built), so that a model's images
+// can be prepared on worker threads and made into textures on one.
+PreparedImageTexture prepareImageTexture(const GPU::Device& device,
+                                         const ImageData& image,
+                                         bool srgb);
+
+// The prepared texture made on the device. An empty preparation makes an
+// invalid texture.
+GPU::Texture makeImageTexture(GPU::Device& device,
+                              const PreparedImageTexture& prepared);
 } // namespace EACPModels::Blocks
