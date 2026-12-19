@@ -289,7 +289,10 @@ class Graph:
 class Recipe:
     """A procedural surface: build returns the sockets of its colour,
     roughness, metallic and height (0 to 1), and optionally "flakes", a
-    random colour per flake that tilts the normal map."""
+    random colour per flake that tilts the normal map. depth is the height
+    map's range in metres, as parallax reads it; relief, when given, is the
+    shallower range the normal map is derived with, so a surface deep enough
+    for parallax keeps the fine slopes of its texture from turning harsh."""
 
     name: str
     size: int
@@ -297,6 +300,11 @@ class Recipe:
     depth: float
     build: object
     flake_tilt: float = 0.0
+    relief: float = None
+
+    @property
+    def normal_depth(self) -> float:
+        return self.depth if self.relief is None else self.relief
 
 
 @dataclass
@@ -438,9 +446,9 @@ def jade(g: Graph):
 
 
 RECIPES = [
-    Recipe("Marble", 1024, FLOOR_TILE, 0.002, marble),
-    Recipe("Plaster", 512, 1.5, 0.003, plaster),
-    Recipe("Stone", 512, 0.6, 0.0015, stone),
+    Recipe("Marble", 1024, FLOOR_TILE, 0.006, marble, relief=0.002),
+    Recipe("Plaster", 512, 1.5, 0.012, plaster, relief=0.003),
+    Recipe("Stone", 512, 0.6, 0.01, stone, relief=0.0015),
     Recipe("BrushedSteel", 512, 0.2, 0.00015, brushed_steel),
     Recipe("Velvet", 512, 0.25, 0.0008, velvet),
     Recipe("CarPaint", 512, 0.12, 0.00005, car_paint, flake_tilt=0.35),
@@ -544,7 +552,7 @@ def normal_from_height(height: np.ndarray, recipe: Recipe) -> np.ndarray:
     """Rows run up the texture (v), as Blender stores them; the slopes wrap
     round the edges."""
     texel = recipe.tile / height.shape[0]
-    scale = recipe.depth / (2.0 * texel)
+    scale = recipe.normal_depth / (2.0 * texel)
     du = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) * scale
     dv = (np.roll(height, -1, axis=0) - np.roll(height, 1, axis=0)) * scale
     return np.stack([-du, -dv, np.ones_like(height)], axis=-1)

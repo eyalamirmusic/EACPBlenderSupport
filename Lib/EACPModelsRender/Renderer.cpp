@@ -835,6 +835,7 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
             mirrored ? GPU::Winding::Clockwise : GPU::Winding::CounterClockwise;
         key.features = gBufferFeaturesFor(
             model, material, primitive, item.skinned, item.batch != nullptr);
+        key.features.parallax = key.features.parallax && options.parallax;
 
         auto& shader = gBufferShaderFor(key);
         auto index = indexOf(instance);
@@ -1284,6 +1285,7 @@ void Renderer::drawScenePart(GPU::RenderPass& pass,
             key.shadingRate = shadingRateFor(options, sampleCount);
             key.features = pbrFeaturesFor(
                 model, material, environmentForDraws, colorFormat, options.unlit);
+            key.features.parallax = key.features.parallax && options.parallax;
             key.features.skinning = item.skinned;
             key.features.morphTargets = primitive.hasMorphTargets();
             key.features.shadows = drawsShadows && !key.features.unlit;

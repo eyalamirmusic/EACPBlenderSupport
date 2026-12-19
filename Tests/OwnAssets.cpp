@@ -382,7 +382,7 @@ auto tOwnVaultHeights = test("OwnAssets/vaultHeightMaps") = []
         check(texture.textureIndex >= 0
                   && texture.textureIndex < model.textures.size(),
               material.name);
-        check(material.height->scale > 0 && material.height->scale < 0.01f,
+        check(material.height->scale > 0 && material.height->scale < 0.02f,
               material.name);
     }
     check(withHeight == 8, "every textured exhibit has a height map");

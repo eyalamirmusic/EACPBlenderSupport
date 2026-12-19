@@ -38,6 +38,25 @@ const Model* vaultModel()
     return loaded ? &*loaded : nullptr;
 }
 
+void setVaultEnvironment(ModelImageView& view)
+{
+    auto environment = EnvironmentSettings {};
+    environment.useGpuMipGeneration =
+        !eacp::getEnvFlag("EACP_MODELS_DRAWN_ENVIRONMENT_MIPS");
+    view.renderer.setEnvironment(makeVaultEnvironment(environment));
+}
+
+eacp::Graphics::Image renderSettled(ModelImageView& view, int width, int height)
+{
+    view.renderer.resetTemporalHistory();
+    auto image = eacp::Graphics::Image {};
+
+    for (int frame = 0; frame < settleFrames; ++frame)
+        image = view.renderImage(width, height);
+
+    return image;
+}
+
 void checkExhibitGolden(int index)
 {
     if (!Device::shared().isValid())
@@ -58,20 +77,73 @@ void checkExhibitGolden(int index)
     auto view = ModelImageView {GpuModel::upload(*model),
                                 camera->sceneCamera(),
                                 makeStillVaultOptions(VaultQuality::Full)};
-    auto environment = EnvironmentSettings {};
-    environment.useGpuMipGeneration =
-        !eacp::getEnvFlag("EACP_MODELS_DRAWN_ENVIRONMENT_MIPS");
-    view.renderer.setEnvironment(makeVaultEnvironment(environment));
-
-    auto image = eacp::Graphics::Image {};
-
-    for (int frame = 0; frame < settleFrames; ++frame)
-        image = view.renderImage(goldenWidth, goldenHeight);
+    setVaultEnvironment(view);
+    auto image = renderSettled(view, goldenWidth, goldenHeight);
 
     auto name = eacp::Strings::format("Vault{}", exhibit.name);
     check(image.isValid(), name);
     if (image.isValid())
         check(GoldenImages::matchesGolden(image, name), name);
+}
+
+// A surface with a height map seen at a low angle, where parallax reads.
+struct GrazingView
+{
+    std::string name;
+    Vec3 target;
+    float yaw = 0.f;
+    float pitch = 0.f;
+    float distance = 1.f;
+};
+
+constexpr auto grazingWidth = 512;
+constexpr auto grazingHeight = 288;
+
+OrbitCamera grazingCamera(const GrazingView& grazing)
+{
+    auto camera = OrbitCamera {};
+    camera.target = grazing.target;
+    camera.yaw = grazing.yaw;
+    camera.pitch = grazing.pitch;
+    camera.distance = grazing.distance;
+    camera.verticalFov = 0.6f;
+    camera.nearPlane = 0.02f;
+    camera.farPlane = 30.f;
+    return camera;
+}
+
+// Renders the view with parallax on and off, writes both to
+// GoldenOutput/<backend>/VaultParallax/, and checks that they differ.
+void compareParallax(const GrazingView& grazing)
+{
+    if (!Device::shared().isValid())
+        return;
+
+    const auto* model = vaultModel();
+    check(model != nullptr, "Vault.glb loads");
+    if (model == nullptr)
+        return;
+
+    auto view = ModelImageView {GpuModel::upload(*model),
+                                grazingCamera(grazing).sceneCamera(),
+                                makeStillVaultOptions(VaultQuality::Full)};
+    setVaultEnvironment(view);
+    auto withParallax = renderSettled(view, grazingWidth, grazingHeight);
+    view.options.parallax = false;
+    auto flat = renderSettled(view, grazingWidth, grazingHeight);
+
+    check(withParallax.isValid() && flat.isValid(), grazing.name);
+    if (!withParallax.isValid() || !flat.isValid())
+        return;
+
+    auto prefix = eacp::Strings::format("VaultParallax/{}", grazing.name);
+    GoldenImages::saveRender(withParallax, prefix + "On");
+    GoldenImages::saveRender(flat, prefix + "Off");
+    GoldenImages::saveRender(GoldenImages::differenceImage(withParallax, flat),
+                             prefix + "Difference");
+
+    auto comparison = GoldenImages::compareImages(withParallax, flat, 0);
+    check(comparison.maxError > 0, "parallax changes the surface");
 }
 } // namespace
 
@@ -92,3 +164,34 @@ auto tVaultBeetle =
 auto tVaultDiamond = test("VaultGolden.diamond") = [] { checkExhibitGolden(4); };
 
 auto tVaultJade = test("VaultGolden.jadeLantern") = [] { checkExhibitGolden(5); };
+
+// Parallax on and off at grazing angles, written for inspection, not compared
+// against goldens: the marble floor towards the vitrine, the plaster back
+// wall beside the neon that lights it, and the sculpture's stone plinth along
+// the face its spot lights.
+auto tParallaxFloor = test("VaultParallax.marbleFloor") = []
+{
+    compareParallax({.name = "MarbleFloor",
+                     .target = {0.8f, 0.f, 1.2f},
+                     .yaw = 0.6f,
+                     .pitch = 0.12f,
+                     .distance = 1.5f});
+};
+
+auto tParallaxWall = test("VaultParallax.plasterWall") = []
+{
+    compareParallax({.name = "PlasterWall",
+                     .target = {-3.99f, 2.45f, 0.6f},
+                     .yaw = 0.35f,
+                     .pitch = -0.05f,
+                     .distance = 1.4f});
+};
+
+auto tParallaxPlinth = test("VaultParallax.stonePlinth") = []
+{
+    compareParallax({.name = "StonePlinth",
+                     .target = {-2.15f, 0.35f, -1.45f},
+                     .yaw = 0.3f,
+                     .pitch = 0.2f,
+                     .distance = 0.8f});
+};

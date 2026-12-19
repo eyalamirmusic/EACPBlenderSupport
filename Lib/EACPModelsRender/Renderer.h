@@ -82,6 +82,11 @@ struct RenderOptions
     // look the goldens were drawn with.
     bool multiscatterSpecular = false;
 
+    // Parallax occlusion mapping for the materials with a height map
+    // (EACP_materials_height), in the scene and the G-buffer; off draws
+    // them flat, through the variants without it.
+    bool parallax = true;
+
     // The environment as the background (true) or the clear colour (false).
     bool showSky = false;
 
