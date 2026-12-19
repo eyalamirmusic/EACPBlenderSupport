@@ -1,5 +1,6 @@
 #include "GoldenImages.h"
 #include "GoldenScenes.h"
+#include "LargeShaderDevice.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -60,7 +61,7 @@ Vec3 groundShadowOf(const Vec3& centre, const PunctualLight& light)
 
 void checkCubeShadow(const PunctualLight& light, std::string_view name)
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto lights = Vector<PunctualLight> {light};
@@ -97,7 +98,7 @@ void checkCubeShadow(const PunctualLight& light, std::string_view name)
 
 void checkNoAcne(const PunctualLight& light)
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto lights = Vector<PunctualLight> {light};
@@ -144,7 +145,7 @@ auto tLocalAcne = test("Shadows/flatPlaneUnderLocalLightsHasNoAcne") = []
 
 auto tShadowsOff = test("Shadows/lightsThatCastNoShadowLeaveTheImageAsItWas") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto light = makeSunLight({1.f, -1.2f, 0.3f});
@@ -164,7 +165,7 @@ auto tShadowsOff = test("Shadows/lightsThatCastNoShadowLeaveTheImageAsItWas") = 
 
 auto tShadowFrame = test("Shadows/theFrameRecordsWhatItDrew") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto lights =
@@ -182,7 +183,7 @@ auto tShadowFrame = test("Shadows/theFrameRecordsWhatItDrew") = []
 
 auto tInstancedShadows = test("Shadows/everyInstanceOfAnInstancedMeshCasts") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     constexpr auto spacing = 1.2f;
@@ -222,7 +223,7 @@ auto tInstancedShadows = test("Shadows/everyInstanceOfAnInstancedMeshCasts") = [
 auto tInstancedShadowsMatch =
     test("Shadows/instancedCastersMatchPerInstanceCasters") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = makeGroundAndCube();

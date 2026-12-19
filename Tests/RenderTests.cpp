@@ -1,3 +1,5 @@
+#include "LargeShaderDevice.h"
+
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
 
@@ -310,7 +312,7 @@ auto tOrbitCameraFrameAndProjection =
 #ifdef EACP_MODELS_OWN_ASSET_DIRECTORY
 auto tCheckerCubeLitAndBackground = test("Render/CheckerCubeLitAndBackground") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = loadOwnAsset("CheckerCube.glb");
@@ -335,7 +337,7 @@ auto tCheckerCubeLitAndBackground = test("Render/CheckerCubeLitAndBackground") =
 
 auto tMirroredNodeNotCulled = test("Render/MirroredNodeNotCulled") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = loadOwnAsset("MirroredNode.glb");
@@ -360,7 +362,7 @@ auto tMirroredNodeNotCulled = test("Render/MirroredNodeNotCulled") = []
 
 auto tMultiMaterialDistinctColors = test("Render/MultiMaterialDistinctColors") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = loadOwnAsset("MultiMaterial.glb");
@@ -387,7 +389,7 @@ auto tMultiMaterialDistinctColors = test("Render/MultiMaterialDistinctColors") =
 
 auto tAlphaMaskCutout = test("Render/AlphaMaskCutout") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = loadOwnAsset("AlphaMaskAndBlend.glb");
@@ -428,7 +430,7 @@ auto tAlphaMaskCutout = test("Render/AlphaMaskCutout") = []
 
 auto tDoubleSidedBackfaceVisible = test("Render/DoubleSidedBackfaceVisible") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = loadOwnAsset("DoubleSided.glb");
@@ -453,7 +455,7 @@ auto tDoubleSidedBackfaceVisible = test("Render/DoubleSidedBackfaceVisible") = [
 
 auto tBackgroundMatchesCpuTonemap = test("Render/BackgroundMatchesCpuTonemap") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = loadOwnAsset("CheckerCube.glb");
@@ -484,7 +486,7 @@ auto tBackgroundMatchesCpuTonemap = test("Render/BackgroundMatchesCpuTonemap") =
 
 auto tHighExposureSaturates = test("Render/HighExposureSaturatesInRange") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = loadOwnAsset("CheckerCube.glb");
@@ -514,7 +516,7 @@ auto tHighExposureSaturates = test("Render/HighExposureSaturatesInRange") = []
 
 auto tMultisampledHdrTarget = test("Render/MultisampledHdrTargetResolves") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = loadOwnAsset("CheckerCube.glb");
@@ -558,7 +560,7 @@ RenderOptions multisampledOptions(bool sampleShading, bool lumaWeightedResolve)
 auto tWeightedResolve =
     test("Render/LumaWeightedResolveKeepsWhatSamplesAgreeOn") = []
 {
-    if (!Device::shared().isValid() || !Device::shared().supportsSampleCount(4))
+    if (!drawsLargeShaders() || !Device::shared().supportsSampleCount(4))
         return;
 
     auto model = loadOwnAsset("CheckerCube.glb");
@@ -586,7 +588,7 @@ auto tWeightedResolve =
 // not keep, so with bloom on the resolve is the plain one.
 auto tWeightedWithBloom = test("Render/LumaWeightedResolveStandsAsideForBloom") = []
 {
-    if (!Device::shared().isValid() || !Device::shared().supportsSampleCount(4))
+    if (!drawsLargeShaders() || !Device::shared().supportsSampleCount(4))
         return;
 
     auto model = loadOwnAsset("CheckerCube.glb");
@@ -611,7 +613,7 @@ auto tWeightedWithBloom = test("Render/LumaWeightedResolveStandsAsideForBloom") 
 // flat-lit rest as it was.
 auto tSampleShading = test("Render/SampleShadingChangesOnlyWhatVariesInAPixel") = []
 {
-    if (!Device::shared().isValid() || !Device::shared().supportsSampleCount(4))
+    if (!drawsLargeShaders() || !Device::shared().supportsSampleCount(4))
         return;
 
     auto model = makeMaterialGrid();
@@ -636,7 +638,7 @@ auto tSampleShading = test("Render/SampleShadingChangesOnlyWhatVariesInAPixel") 
 // golden image is.
 auto tSingleSampled = test("Render/AntialiasingOptionsLeaveSingleSampledFrames") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = loadOwnAsset("CheckerCube.glb");
@@ -660,7 +662,7 @@ auto tSingleSampled = test("Render/AntialiasingOptionsLeaveSingleSampledFrames")
 // which it is by default.
 auto tSpecularAntialiasing = test("Render/SpecularAntialiasingWidensOnlyWhenOn") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = makeMaterialGrid();
@@ -685,7 +687,7 @@ auto tSpecularAntialiasing = test("Render/SpecularAntialiasingWidensOnlyWhenOn")
 
 auto tHdrTargetFollowsResize = test("Render/HdrTargetFollowsResize") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = loadOwnAsset("CheckerCube.glb");
@@ -721,7 +723,7 @@ auto tHdrTargetFollowsResize = test("Render/HdrTargetFollowsResize") = []
 auto tReadbackIsOpaque =
     test("Render/ReadbackIsOpaqueForEveryTargetSampleCount") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = loadOwnAsset("CheckerCube.glb");
@@ -749,7 +751,7 @@ auto tReadbackIsOpaque =
 
 auto tSkyReplacesClearColour = test("Render/SkyReplacesClearColour") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = loadOwnAsset("CheckerCube.glb");
@@ -805,7 +807,7 @@ auto tTonemapCurvesInRange = test("Render/TonemapCurvesInRange") = []
 
 auto tBlendedQuadBlendsOverOpaque = test("Render/BlendedQuadBlendsOverOpaque") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = makeQuadsModel({
@@ -826,7 +828,7 @@ auto tBlendedQuadBlendsOverOpaque = test("Render/BlendedQuadBlendsOverOpaque") =
 
 auto tBlendedSortedBackToFront = test("Render/BlendedSortedBackToFront") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = makeQuadsModel({
@@ -846,7 +848,7 @@ auto tBlendedSortedBackToFront = test("Render/BlendedSortedBackToFront") = []
 
 auto tOpaqueDepthWinsOverDrawOrder = test("Render/OpaqueNearestWins") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = makeQuadsModel({
@@ -866,7 +868,7 @@ auto tOpaqueDepthWinsOverDrawOrder = test("Render/OpaqueNearestWins") = []
 auto tConstantEnvironmentLambertian =
     test("Render/ConstantEnvironmentLightsLambertianToItsRadiance") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     // A white dielectric adds a few percent of Fresnel-weighted specular on
@@ -880,7 +882,7 @@ auto tConstantEnvironmentLambertian =
 auto tLinearEnvironmentIrradiance =
     test("Render/LinearEnvironmentIsCosineConvolvedOnTheGpu") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     // Radiance 0.3 (1 + d.z): irradiance / pi at the camera-facing normal +Z
@@ -898,7 +900,7 @@ auto tLinearEnvironmentIrradiance =
 
 auto tBrdfLutOrientation = test("Render/BrdfLutReadsRoughnessTopDown") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     // A white metal facing the camera under a constant L reflects

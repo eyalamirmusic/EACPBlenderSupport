@@ -1,5 +1,6 @@
 #include "GoldenImages.h"
 #include "GoldenScenes.h"
+#include "LargeShaderDevice.h"
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/GPU/GPU.h>
@@ -27,25 +28,59 @@ void checkSceneGolden(std::string_view name)
     if (image.isValid())
         check(GoldenImages::matchesGolden(image, name), name);
 }
+
+void checkLargeSceneGolden(std::string_view name)
+{
+    if (drawsLargeShaders())
+        checkSceneGolden(name);
+}
 } // namespace
 
 auto tGoldenGrid = test("Golden/materialGridWithStudioSky") = []
-{ checkSceneGolden("MaterialGridStudio"); };
+{ checkLargeSceneGolden("MaterialGridStudio"); };
 
 auto tGoldenGridDirect = test("Golden/materialGridLitByTheDefaultRigOnly") = []
-{ checkSceneGolden("MaterialGridDirectOnly"); };
+{ checkLargeSceneGolden("MaterialGridDirectOnly"); };
 
 auto tGoldenChecker =
-    test("Golden/checkerCube") = [] { checkSceneGolden("CheckerCube"); };
+    test("Golden/checkerCube") = [] { checkLargeSceneGolden("CheckerCube"); };
 
 auto tGoldenMultiMaterial =
-    test("Golden/multiMaterial") = [] { checkSceneGolden("MultiMaterial"); };
+    test("Golden/multiMaterial") = [] { checkLargeSceneGolden("MultiMaterial"); };
 
 auto tGoldenShadowedCube =
-    test("Golden/shadowedCube") = [] { checkSceneGolden("ShadowedCube"); };
+    test("Golden/shadowedCube") = [] { checkLargeSceneGolden("ShadowedCube"); };
 
 auto tGoldenLitRoom =
-    test("Golden/litRoomFromItsCamera") = [] { checkSceneGolden("LitRoom"); };
+    test("Golden/litRoomFromItsCamera") = [] { checkLargeSceneGolden("LitRoom"); };
+
+// The layered materials, one sweep each from none to full.
+auto tSheenGolden =
+    test("LayeredGolden/sheen") = [] { checkSceneGolden("SheenSweep"); };
+
+auto tAnisotropyGolden =
+    test("LayeredGolden/anisotropy") = [] { checkSceneGolden("AnisotropySweep"); };
+
+auto tIridescenceGolden =
+    test("LayeredGolden/iridescence") = [] { checkSceneGolden("IridescenceSweep"); };
+
+auto tDispersionGolden =
+    test("LayeredGolden/dispersion") = [] { checkSceneGolden("DispersionSweep"); };
+
+auto tDiffuseTransmissionGolden = test("LayeredGolden/diffuseTransmission") = []
+{ checkSceneGolden("DiffuseTransmissionSweep"); };
+
+auto tFlakesGolden = test("LayeredGolden/flakesUnderClearcoat") = []
+{ checkSceneGolden("FlakesSweep"); };
+
+auto tMultiscatterGolden = test("LayeredGolden/multiscatterMaterialGrid") = []
+{ checkSceneGolden("MultiscatterGrid"); };
+
+auto tRectLightGolden =
+    test("AreaLightGolden/rectLight") = [] { checkLargeSceneGolden("RectLight"); };
+
+auto tSoftSpotGolden = test("AreaLightGolden/softSpotShadow") = []
+{ checkLargeSceneGolden("SoftSpotShadow"); };
 
 #ifdef EACP_MODELS_SAMPLE_DIRECTORY
 // The Khronos KHR_materials_* models from the front, as glTF-Sample-Viewer's

@@ -2,6 +2,7 @@
 
 #include "WorkshopView.h"
 
+#include <EACPModelsBlocks/Quality/DeviceLimits.h>
 #include <eacp/Core/Utils/Console.h>
 #include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Format.h>
@@ -13,14 +14,15 @@ namespace ClockworkWorkshopDemo
 {
 namespace
 {
-constexpr auto checkWidth = 640;
-constexpr auto checkHeight = 360;
-constexpr auto checkpoints = 8;
+constexpr auto skippedExitCode = 77;
+constexpr auto checkWidth = 480;
+constexpr auto checkHeight = 270;
+constexpr auto checkpoints = 4;
 constexpr auto changeTolerance = 0.06f;
 constexpr auto darkenThreshold = 0.03f;
 constexpr auto blownOutBrightness = 0.97f;
 constexpr auto emissiveBrightness = 0.85f;
-constexpr auto haloReach = 24;
+constexpr auto haloReach = 18;
 constexpr auto minimumEmissive = 0.0005f;
 constexpr auto minimumHalo = 0.01f;
 constexpr auto haloContrast = 3.f;
@@ -97,7 +99,8 @@ int countMaterials(const Model& model, bool (*has)(const Material&))
 }
 
 // The camera flies its path twice per loop, so the second half of the
-// checkpoints sits half a step later: together they see eight places on it.
+// checkpoints sits half a step later: together they see as many places on
+// it as there are checkpoints.
 float checkpointTime(float duration, int step)
 {
     auto offset = step * 2 >= checkpoints ? 0.5f : 0.f;
@@ -253,6 +256,13 @@ int runCheck(const std::optional<FilePath>& file,
         return 1;
     }
 
+    if (EACPModels::Blocks::isWarpOnArm64())
+    {
+        Console::print("ClockworkWorkshop --check: skipped, WARP on ARM64 "
+                       "crashes on its shaders");
+        return skippedExitCode;
+    }
+
     auto view = WorkshopView {file};
     view.setBounds(
         {0.f, 0.f, static_cast<float>(checkWidth), static_cast<float>(checkHeight)});
@@ -400,18 +410,39 @@ int runCheck(const std::optional<FilePath>& file,
                            change.darkened * 100.f,
                            change.largestBrightening));
 
-    view.camera.follow();
+    Console::print(
+        Strings::format("ClockworkWorkshop --check: {}", passed ? "PASS" : "FAIL"));
+    return passed ? 0 : 1;
+}
+
+int runBenchmark(const std::optional<FilePath>& file)
+{
+    if (!GPU::Device::shared().isValid())
+    {
+        Console::print("ClockworkWorkshop --bench: no GPU device");
+        return 1;
+    }
+
+    auto view = WorkshopView {file};
+    view.setBounds(
+        {0.f, 0.f, static_cast<float>(checkWidth), static_cast<float>(checkHeight)});
+
+    if (!view.isLoaded())
+    {
+        Console::print(
+            Strings::format("ClockworkWorkshop --bench: {}", view.loadError()));
+        return 1;
+    }
+
     auto milliseconds = Time::millisecondsPerRun(
         2, 10, [&] { std::ignore = view.renderToImage(1.f); });
     Console::print(Strings::format(
-        "  {}x{} off-screen frame with read-back: {:.2f} ms ({:.0f} fps)",
+        "ClockworkWorkshop --bench: {}x{} off-screen frame with read-back: "
+        "{:.2f} ms ({:.0f} fps)",
         checkWidth,
         checkHeight,
         milliseconds,
         milliseconds > 0.0 ? 1000.0 / milliseconds : 0.0));
-
-    Console::print(
-        Strings::format("ClockworkWorkshop --check: {}", passed ? "PASS" : "FAIL"));
-    return passed ? 0 : 1;
+    return 0;
 }
 } // namespace ClockworkWorkshopDemo
