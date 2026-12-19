@@ -20,8 +20,8 @@ ImportResult importVault()
 
 // Each seen from the middle of the room, so the vault's walls and other
 // exhibits sit behind it: the sculpture and the lantern along the back
-// wall, the watch and the beetle along the front, the cushion and the
-// diamond inside the vitrine at its centre.
+// wall, the watch and the beetle along the front, the diamond on its
+// pedestal inside the vitrine at its centre.
 const Vector<Exhibit>& vaultExhibits()
 {
     static const auto exhibits = Vector<Exhibit> {
@@ -32,13 +32,6 @@ const Vector<Exhibit>& vaultExhibits()
          .yaw = eighthTurn,
          .pitch = 0.15f,
          .distance = 1.7f},
-        {.name = "Velvet",
-         .material = "sheen",
-         .node = "VelvetCushion",
-         .targetOffset = {},
-         .yaw = 0.2f,
-         .pitch = 0.45f,
-         .distance = 0.75f},
         {.name = "BrushedSteel",
          .material = "anisotropy",
          .node = "WatchCase",
@@ -59,7 +52,7 @@ const Vector<Exhibit>& vaultExhibits()
          .targetOffset = {},
          .yaw = 0.f,
          .pitch = 0.35f,
-         .distance = 0.13f},
+         .distance = 0.95f},
         {.name = "Jade",
          .material = "diffuse transmission",
          .node = "JadeLantern",

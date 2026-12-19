@@ -1,9 +1,9 @@
 """Generate Assets/Vault.glb: the Vault demo's scene (CC0).
 
 A collector's vault at night: a polished black marble floor, dark plaster
-walls, a round vault door, a neon sign over the far wall, and six exhibits
+walls, a round vault door, a neon sign over the far wall, and five exhibits
 that each show one material: a car-paint sculpture (metallic flakes under
-clearcoat), a velvet cushion (sheen) holding a cut diamond (dispersion) in a
+clearcoat), a large many-faceted diamond (dispersion) on a black pedestal in a
 glass vitrine (transmission and volume), a brushed-steel watch (anisotropy),
 a beetle beside a soap film (iridescence) and a jade lantern (diffuse
 transmission). A rectangular ceiling panel lights the vitrine, spotlights
@@ -83,7 +83,7 @@ import numpy as np
 from mathutils import Euler, Matrix, Vector
 
 FPS = 24
-LOOP_SECONDS = 72
+LOOP_SECONDS = 36
 LOOP_FRAMES = LOOP_SECONDS * FPS
 TAU = 2.0 * math.pi
 RANDOM = random.Random(1873)
@@ -112,7 +112,7 @@ NEON_CENTRE = Vector((0.0, ROOM_HALF_Y, 2.55))
 # Light outputs in the exported file: candela for spot and point lights,
 # nits for the ceiling panel.
 SPOT_CANDELA = 120.0
-DIAMOND_SPOT_CANDELA = 90.0
+DIAMOND_SPOT_CANDELA = 220.0
 LANTERN_CANDELA = 4.0
 NEON_GLOW_CANDELA = 3.0
 PANEL_NITS = 80.0
@@ -137,18 +137,18 @@ LUMENS_PER_WATT = 683.0
 # (seconds to the next key, eye, target) on a closed spline: the last key
 # flows back into the first.
 CAMERA_KEYS = [
-    (6.0, (0.0, -2.55, 1.9), (0.0, 0.6, 1.15)),
-    (6.0, (-1.05, -1.0, 1.4), (0.0, 0.0, 1.05)),
-    (6.0, (0.2, -0.82, 1.22), (0.0, 0.0, 1.02)),
-    (6.0, (1.1, 0.75, 1.35), (0.0, 0.0, 1.05)),
-    (6.0, (-0.9, 1.6, 1.85), (0.0, ROOM_HALF_Y, 2.4)),
-    (6.0, (-1.45, 0.65, 1.4), (-2.5, 1.6, 1.0)),
-    (6.0, (-2.0, -0.1, 1.55), (-ROOM_HALF_X, 0.0, 1.3)),
-    (6.0, (-1.85, -0.95, 1.38), (-2.5, -1.5, 1.08)),
-    (6.0, (0.0, -1.95, 1.55), (-0.6, -0.6, 1.1)),
-    (6.0, (1.75, -0.85, 1.42), (2.5, -1.5, 1.16)),
-    (6.0, (1.7, 0.85, 1.4), (2.5, 1.6, 1.2)),
-    (6.0, (1.6, -2.25, 2.0), (0.0, 0.4, 1.1)),
+    (3.0, (0.0, -2.55, 1.9), (0.0, 0.6, 1.15)),
+    (3.0, (-1.05, -1.0, 1.4), (0.0, 0.0, 1.05)),
+    (3.0, (0.2, -0.82, 1.22), (0.0, 0.0, 1.02)),
+    (3.0, (1.1, 0.75, 1.35), (0.0, 0.0, 1.05)),
+    (3.0, (-0.9, 1.6, 1.85), (0.0, ROOM_HALF_Y, 2.4)),
+    (3.0, (-1.45, 0.65, 1.4), (-2.5, 1.6, 1.0)),
+    (3.0, (-2.0, -0.1, 1.55), (-ROOM_HALF_X, 0.0, 1.3)),
+    (3.0, (-1.85, -0.95, 1.38), (-2.5, -1.5, 1.08)),
+    (3.0, (0.0, -1.95, 1.55), (-0.6, -0.6, 1.1)),
+    (3.0, (1.75, -0.85, 1.42), (2.5, -1.5, 1.16)),
+    (3.0, (1.7, 0.85, 1.4), (2.5, 1.6, 1.2)),
+    (3.0, (1.6, -2.25, 2.0), (0.0, 0.4, 1.1)),
 ]
 CAMERA_EASE = 0.5
 CAMERA_HEIGHT_OF_VIEW = 40.0
@@ -401,18 +401,6 @@ def brushed_steel(g: Graph):
     return dict(colour=colour, roughness=roughness, metallic=1.0, height=marks)
 
 
-def velvet(g: Graph):
-    """Crushed midnight-blue velvet, dark enough for a diamond to show on."""
-    coordinates = g.torus(1.0, 1.0)
-    crush = g.noise(coordinates, 2.6, 5.0, 0.6, distortion=2.5).outputs["Fac"]
-    pile = g.noise(coordinates, 70.0, 3.0, 0.5).outputs["Fac"]
-    colour = g.ramp(crush, [(0.3, (0.004, 0.008, 0.045)),
-                            (0.7, (0.012, 0.02, 0.1))])
-    roughness = g.add(0.82, g.mul(pile, 0.12))
-    height = g.add(g.mul(crush, 0.5), g.mul(pile, 0.5))
-    return dict(colour=colour, roughness=roughness, metallic=0.0, height=height)
-
-
 def car_paint(g: Graph):
     """Candy-red metallic base: random flakes and a faint orange peel."""
     coordinates = g.torus(1.0, 1.0)
@@ -459,7 +447,6 @@ RECIPES = [
     Recipe("Plaster", 512, 1.5, 0.012, plaster, relief=0.003),
     Recipe("Stone", 512, 0.6, 0.01, stone, relief=0.0015),
     Recipe("BrushedSteel", 512, 0.2, 0.00015, brushed_steel),
-    Recipe("Velvet", 512, 0.25, 0.0008, velvet),
     Recipe("CarPaint", 512, 0.12, 0.00005, car_paint, flake_tilt=0.35),
     Recipe("BeetleShell", 512, 0.05, 0.00012, beetle_shell),
     Recipe("Jade", 512, 0.3, 0.0004, jade),
@@ -910,10 +897,6 @@ class Materials:
         self.steel = make_material(
             "BrushedSteel", textures=sets["BrushedSteel"],
             inputs={"Anisotropic": 0.8, "Anisotropic Rotation": 0.0})
-        self.velvet = make_material(
-            "Velvet", textures=sets["Velvet"],
-            inputs={"Sheen Weight": 1.0, "Sheen Tint": (0.42, 0.55, 1.0),
-                    "Sheen Roughness": 0.45})
         self.car_paint = make_material(
             "CarPaint", textures=sets["CarPaint"],
             inputs={"Coat Weight": 1.0, "Coat Roughness": 0.03, "Coat IOR": 1.5})
@@ -942,7 +925,7 @@ class Materials:
                     "Transmission Dispersion Scale": 1.0,
                     "Transmission Dispersion Abbe Number": 55.0},
             settings={"Dispersion": 20.0 / 55.0},
-            volume=(0.04, (0.99, 0.99, 1.0), 5.0))
+            volume=(0.15, (0.99, 0.99, 1.0), 5.0))
         self.soap = make_material(
             "SoapFilm", (1.0, 1.0, 1.0), 0.05,
             inputs={"Transmission Weight": 1.0, "IOR": 1.33, "Thin Wall": True,
@@ -960,6 +943,8 @@ class Materials:
                                          inputs={"Coat Weight": 0.6})
         self.black_metal = make_material("BlackMetal", (0.02, 0.02, 0.022), 0.45,
                                          1.0)
+        self.black_lacquer = make_material("BlackLacquer", (0.006, 0.006, 0.007),
+                                           0.1)
         self.chitin = make_material("Chitin", (0.015, 0.012, 0.01), 0.35)
         self.sign_board = make_material("SignBoard", (0.01, 0.01, 0.012), 0.6)
         self.neon_cyan = make_material(
@@ -1299,7 +1284,7 @@ def build_plinth(name: str, m: Materials, centre: Vector, size) -> None:
            location=(centre.x, centre.y, 0.0), bevel=0.006, tile=tile_of(m.stone))
 
 
-# --- The vitrine, the cushion and the diamond --------------------------------
+# --- The vitrine, the pedestal and the diamond -------------------------------
 
 
 def build_vitrine(m: Materials) -> None:
@@ -1331,61 +1316,32 @@ def build_vitrine(m: Materials) -> None:
             frame.box_at((sx * gx / 2, 0.0, z), (rail, gy + rail, rail))
     mesh_object("VitrineFrame", frame, [m.brass], location=(VITRINE.x, VITRINE.y, 0))
 
-    build_cushion(m, Vector((VITRINE.x, VITRINE.y, base)))
+    seat = build_pedestal(m, Vector((VITRINE.x, VITRINE.y, base)))
+    build_diamond(m, seat)
 
 
-def pillow_point(theta: float, phi: float, size, tuft: float):
-    """A superellipsoid flattened into a cushion, dimpled at the centre of
-    its top: theta round, phi from the bottom (-pi/2) to the top (pi/2)."""
-    def signed_power(value, exponent):
-        return math.copysign(abs(value) ** exponent, value)
-
-    sx, sy, sz = (s / 2 for s in size)
-    ring = signed_power(math.cos(phi), 0.35)
-    x = sx * ring * signed_power(math.cos(theta), 0.3)
-    y = sy * ring * signed_power(math.sin(theta), 0.3)
-    z = sz * signed_power(math.sin(phi), 0.7)
-    if z > 0:
-        dimple = math.exp(-(x * x + y * y) / (2 * (0.25 * sx) ** 2))
-        z -= tuft * dimple * z / sz
-    return (x, y, z)
-
-
-def build_cushion(m: Materials, top: Vector) -> None:
-    size = (0.34, 0.34, 0.08)
-    tuft = 0.018
-    builder = Builder(tile_of(m.velvet))
-    builder.smooth = True
-    segments, rings = 64, 24
-    verts = [[builder.vert(pillow_point(TAU * s / segments,
-                                        -math.pi / 2 + math.pi * r / rings,
-                                        size, tuft))
-              for s in range(segments)] for r in range(1, rings)]
-    bottom = builder.vert((0.0, 0.0, -size[2] / 2))
-    tip = builder.vert(pillow_point(0.0, math.pi / 2, size, tuft))
-
-    for r in range(len(verts) - 1):
-        for s in range(segments):
-            t = (s + 1) % segments
-            builder.face((verts[r][s], verts[r][t], verts[r + 1][t],
-                          verts[r + 1][s]))
-    for s in range(segments):
-        t = (s + 1) % segments
-        builder.face((verts[0][t], verts[0][s], bottom))
-        builder.face((verts[-1][s], verts[-1][t], tip))
-
-    mesh_object("VelvetCushion", builder, [m.velvet],
-                location=top + Vector((0.0, 0.0, size[2] / 2)), outward=True)
-    # The culet sinks into the dimple at the cushion's centre.
-    resting = top + Vector((0.0, 0.0, size[2] - tuft - 0.012))
-    build_diamond(m, resting)
+def build_pedestal(m: Materials, top: Vector) -> Vector:
+    """A low lacquered-black plinth, dark under the diamond so its fire
+    shows, with a conical well at its centre; returns where the culet rests
+    in the well."""
+    height, well = 0.028, 0.018
+    profile = [(0.15, 0.0), (0.15, height - 0.006), (0.144, height),
+               (0.05, height), (0.0, height - well)]
+    builder = Builder()
+    builder.lathe(profile, 96, cap_top=False)
+    mesh_object("DiamondPedestal", builder, [m.black_lacquer], location=top)
+    return top + Vector((0.0, 0.0, height - well))
 
 
 def build_diamond(m: Materials, base: Vector) -> None:
-    """A round brilliant: table, star, kite and upper-girdle facets on the
-    crown, a girdle, and lower-girdle and main facets down to the culet."""
-    radius = 0.03
-    crown, pavilion, girdle = 0.32 * radius, 0.86 * radius, 0.03 * radius
+    """An 8-fold triple brilliant, 36 cm across, of 153 facets: an
+    octagonal table, three tiers of star facets and a tier of kites and
+    upper-girdle facets on a high crown, a faceted girdle, and lower-girdle
+    facets and three tiers of mains down to the culet. Neighbouring tiers
+    alternate steep and shallow, so each catches its own highlight."""
+    radius = 0.18
+    crown, pavilion, girdle = 0.5 * radius, 0.86 * radius, 0.02 * radius
+    folds = 8
     builder = Builder()
 
     def ring(count, r, z, offset=0.0):
@@ -1393,29 +1349,53 @@ def build_diamond(m: Materials, base: Vector) -> None:
                               r * math.sin(TAU * (i + offset) / count), z))
                 for i in range(count)]
 
-    table = ring(8, 0.56 * radius, girdle + crown)
-    star = ring(8, 0.8 * radius, girdle + 0.55 * crown, 0.5)
-    upper = ring(16, radius, girdle)
-    lower = ring(16, radius, 0.0)
-    main = ring(8, 0.45 * radius, -0.55 * pavilion)
+    def between(outer, inner):
+        """Facets joining two rings of one count, inner[k] lying between
+        outer[k] and outer[k + 1]."""
+        count = len(outer)
+        for k in range(count):
+            n = (k + 1) % count
+            builder.face((outer[k], outer[n], inner[k]))
+            builder.face((inner[k], outer[n], inner[n]))
+
+    def onto_girdle(edge, tier):
+        """Kites and girdle facets from a tier, offset half a step, to the
+        girdle edge of twice its count."""
+        count = len(tier)
+        for k in range(count):
+            n = (k + 1) % count
+            builder.face((edge[2 * k], edge[2 * k + 1], tier[k]))
+            builder.face((edge[2 * k + 1], edge[(2 * k + 2) % (2 * count)],
+                          tier[k]))
+            builder.face((tier[k], edge[(2 * k + 2) % (2 * count)], tier[n]))
+
+    def rotated(tier):
+        return tier[1:] + tier[:1]
+
+    table = ring(folds, 0.44 * radius, girdle + crown)
+    star = ring(folds, 0.58 * radius, girdle + 0.97 * crown, 0.5)
+    upper_star = ring(folds, 0.72 * radius, girdle + 0.7 * crown)
+    bezel = ring(folds, 0.86 * radius, girdle + 0.5 * crown, 0.5)
+    upper = ring(2 * folds, radius, girdle)
+    lower = ring(2 * folds, radius, 0.0)
+    main = ring(folds, 0.78 * radius, -0.26 * pavilion, 0.5)
+    middle = ring(folds, 0.5 * radius, -0.7 * pavilion)
+    inner = ring(folds, 0.22 * radius, -0.86 * pavilion, 0.5)
     culet = builder.vert((0.0, 0.0, -pavilion))
 
-    for k in range(1, 7):
-        builder.face((table[0], table[k], table[k + 1]))
-    for k in range(8):
-        n = (k + 1) % 8
-        builder.face((table[k], star[k], table[n]))
-        builder.face((table[k], star[k - 1], upper[2 * k]))
-        builder.face((table[k], upper[2 * k], star[k]))
-        builder.face((upper[2 * k], upper[2 * k + 1], star[k]))
-        builder.face((upper[2 * k + 1], upper[(2 * k + 2) % 16], star[k]))
-        builder.face((lower[2 * k], lower[2 * k + 1], main[k]))
-        builder.face((lower[2 * k + 1], lower[(2 * k + 2) % 16], main[n]))
-        builder.face((lower[2 * k + 1], main[n], main[k]))
-        builder.face((main[k], main[n], culet))
-    for i in range(16):
-        j = (i + 1) % 16
+    builder.face(table)
+    between(table, star)
+    between(star, rotated(upper_star))
+    between(upper_star, bezel)
+    onto_girdle(upper, bezel)
+    for i in range(2 * folds):
+        j = (i + 1) % (2 * folds)
         builder.face((lower[i], lower[j], upper[j], upper[i]))
+    onto_girdle(lower, main)
+    between(main, rotated(middle))
+    between(middle, inner)
+    for k in range(folds):
+        builder.face((inner[k], inner[(k + 1) % folds], culet))
 
     diamond = mesh_object("Diamond", builder, [m.diamond],
                           location=base + Vector((0.0, 0.0, pavilion)),
@@ -1849,7 +1829,7 @@ SPOTS = [
     ("SpecimenSpot", (1.9, -0.9), (BEETLE.x, BEETLE.y, 1.08), 20.0, SPOT_CANDELA),
     ("LanternSpot", (1.9, 1.0), (LANTERN.x, LANTERN.y, 1.15), 18.0,
      SPOT_CANDELA * 0.5),
-    ("DiamondSpot", (0.5, -0.6), (VITRINE.x, VITRINE.y, 1.04), 7.0,
+    ("DiamondSpot", (0.5, -0.6), (VITRINE.x, VITRINE.y, 1.12), 16.0,
      DIAMOND_SPOT_CANDELA),
     ("DoorSpot", (-2.6, 0.0), (DOOR_CENTRE.x, DOOR_CENTRE.y, DOOR_CENTRE.z), 50.0,
      SPOT_CANDELA * 0.6),

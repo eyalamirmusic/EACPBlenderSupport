@@ -598,12 +598,12 @@ frames headlessly and verifies them, with no window.
   seam, or bloom that darkens any pixel, hazes the frame or its dark
   regions, or haloes the brightest pixels in fewer than half the frames.
   `--bench` prints the time an off-screen frame takes, read back.
-- **Vault**: the flagship, a 72 s cinematic loop through a collector's
+- **Vault**: the flagship, a 36 s cinematic loop through a collector's
   vault at night, `Assets/Vault.glb`, which `Assets/src/Vault.py`
-  generates and the app embeds on every platform. Six exhibits each show
+  generates and the app embeds on every platform. Five exhibits each show
   one of the layered materials: a car-paint sculpture (metallic flakes
-  under clearcoat), a velvet cushion (sheen) holding a cut diamond
-  (dispersion) in a glass vitrine, a brushed-steel watch (anisotropy), a
+  under clearcoat), a large 153-facet diamond (dispersion) on a black
+  pedestal in a glass vitrine, a brushed-steel watch (anisotropy), a
   beetle beside a soap film (iridescence) and a jade lantern (diffuse
   transmission). A rectangular ceiling panel (an LTC rect light, from the
   node's `eacpRectLight` extras) lights the vitrine, a smaller light box

@@ -30,8 +30,8 @@ struct Exhibit
     float verticalFov = 0.6f;
 };
 
-// The six, one per material: car paint, velvet, brushed steel, beetle and
-// soap film, diamond, jade.
+// The five, one per material: car paint, brushed steel, beetle and soap
+// film, diamond, jade.
 const Vector<Exhibit>& vaultExhibits();
 
 // The exhibit's close-up for the model posed by worlds (worldMatrices, or an

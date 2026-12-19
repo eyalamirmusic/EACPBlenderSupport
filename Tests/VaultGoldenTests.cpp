@@ -94,10 +94,15 @@ struct GrazingView
     float yaw = 0.f;
     float pitch = 0.f;
     float distance = 1.f;
+    float exposureScale = 1.f;
+    float minChangedFraction = 0.f;
 };
 
 constexpr auto grazingWidth = 512;
 constexpr auto grazingHeight = 288;
+
+// In 8-bit steps: a change the eye picks out, not the denoisers' shimmer.
+constexpr auto parallaxPixelThreshold = 8;
 
 OrbitCamera grazingCamera(const GrazingView& grazing)
 {
@@ -113,7 +118,8 @@ OrbitCamera grazingCamera(const GrazingView& grazing)
 }
 
 // Renders the view with parallax on and off, writes both to
-// GoldenOutput/<backend>/VaultParallax/, and checks that they differ.
+// GoldenOutput/<backend>/VaultParallax/, and checks that enough of the
+// picture changes that the relief shows, not a faint shimmer.
 void compareParallax(const GrazingView& grazing)
 {
     if (!Device::shared().isValid())
@@ -127,6 +133,7 @@ void compareParallax(const GrazingView& grazing)
     auto view = ModelImageView {GpuModel::upload(*model),
                                 grazingCamera(grazing).sceneCamera(),
                                 makeStillVaultOptions(VaultQuality::Full)};
+    view.options.exposure *= grazing.exposureScale;
     setVaultEnvironment(view);
     auto withParallax = renderSettled(view, grazingWidth, grazingHeight);
     view.options.parallax = false;
@@ -142,8 +149,10 @@ void compareParallax(const GrazingView& grazing)
     GoldenImages::saveRender(GoldenImages::differenceImage(withParallax, flat),
                              prefix + "Difference");
 
-    auto comparison = GoldenImages::compareImages(withParallax, flat, 0);
-    check(comparison.maxError > 0, "parallax changes the surface");
+    auto comparison =
+        GoldenImages::compareImages(withParallax, flat, parallaxPixelThreshold);
+    check(comparison.overThresholdFraction >= grazing.minChangedFraction,
+          "parallax visibly changes the surface");
 }
 } // namespace
 
@@ -152,46 +161,49 @@ void compareParallax(const GrazingView& grazing)
 auto tVaultCarPaint =
     test("VaultGolden.carPaintSculpture") = [] { checkExhibitGolden(0); };
 
-auto tVaultVelvet =
-    test("VaultGolden.velvetCushion") = [] { checkExhibitGolden(1); };
-
 auto tVaultBrushedSteel =
-    test("VaultGolden.brushedSteelWatch") = [] { checkExhibitGolden(2); };
+    test("VaultGolden.brushedSteelWatch") = [] { checkExhibitGolden(1); };
 
 auto tVaultBeetle =
-    test("VaultGolden.beetleAndSoapFilm") = [] { checkExhibitGolden(3); };
+    test("VaultGolden.beetleAndSoapFilm") = [] { checkExhibitGolden(2); };
 
-auto tVaultDiamond = test("VaultGolden.diamond") = [] { checkExhibitGolden(4); };
+auto tVaultDiamond = test("VaultGolden.diamond") = [] { checkExhibitGolden(3); };
 
-auto tVaultJade = test("VaultGolden.jadeLantern") = [] { checkExhibitGolden(5); };
+auto tVaultJade = test("VaultGolden.jadeLantern") = [] { checkExhibitGolden(4); };
 
 // Parallax on and off at grazing angles, written for inspection, not compared
-// against goldens: the marble floor towards the vitrine, the plaster back
-// wall beside the neon that lights it, and the sculpture's stone plinth along
-// the face its spot lights.
+// against goldens, each close enough that the relief spans several pixels: the
+// grout crossing of the marble floor under the vitrine's ceiling panel, the
+// plaster wall over the vault door where the door's spot reaches it (opened up,
+// as it is dim), and the top of the sculpture's spot-lit stone plinth.
 auto tParallaxFloor = test("VaultParallax.marbleFloor") = []
 {
     compareParallax({.name = "MarbleFloor",
-                     .target = {0.8f, 0.f, 1.2f},
+                     .target = {0.8f, 0.f, 0.8f},
                      .yaw = 0.6f,
-                     .pitch = 0.12f,
-                     .distance = 1.5f});
+                     .pitch = 0.3f,
+                     .distance = 0.4f,
+                     .minChangedFraction = 0.025f});
 };
 
 auto tParallaxWall = test("VaultParallax.plasterWall") = []
 {
     compareParallax({.name = "PlasterWall",
-                     .target = {-3.99f, 2.45f, 0.6f},
-                     .yaw = 0.35f,
-                     .pitch = -0.05f,
-                     .distance = 1.4f});
+                     .target = {-3.99f, 2.5f, -0.3f},
+                     .yaw = 0.12f,
+                     .pitch = 0.05f,
+                     .distance = 0.6f,
+                     .exposureScale = 8.f,
+                     .minChangedFraction = 0.015f});
 };
 
 auto tParallaxPlinth = test("VaultParallax.stonePlinth") = []
 {
     compareParallax({.name = "StonePlinth",
-                     .target = {-2.15f, 0.35f, -1.45f},
-                     .yaw = 0.3f,
-                     .pitch = 0.2f,
-                     .distance = 0.8f});
+                     .target = {-2.25f, 0.45f, -1.35f},
+                     .yaw = 0.8f,
+                     .pitch = 0.3f,
+                     .distance = 0.3f,
+                     .exposureScale = 3.f,
+                     .minChangedFraction = 0.08f});
 };

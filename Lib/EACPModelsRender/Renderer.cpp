@@ -8,6 +8,7 @@
 #include "Tracing/TracedScene.h"
 
 #include <EACPModels/Lighting/LumaWeightedResolve.h>
+#include <EACPModelsBlocks/Culling/ScreenFootprint.h>
 #include <EACPModels/Maths/NormalMatrix.h>
 
 #include <algorithm>
@@ -37,6 +38,9 @@ struct DrawItem
 
     // The instances one instanced draw puts at pose; null for a single draw.
     const InstanceBatch* batch = nullptr;
+
+    // Which copy of the scene a transmissive draw sees (see Renderer.h).
+    int transmissionLayer = 0;
 };
 
 struct StreamedPalette
@@ -261,15 +265,55 @@ DrawLists collectDrawLists(const GpuModel& model,
     auto frontToBack = [](const DrawItem& a, const DrawItem& b)
     { return a.viewDistance < b.viewDistance; };
     std::stable_sort(lists.opaque.begin(), lists.opaque.end(), frontToBack);
-    std::stable_sort(
-        lists.transmissive.begin(), lists.transmissive.end(), frontToBack);
 
-    std::stable_sort(lists.blended.begin(),
-                     lists.blended.end(),
-                     [](const DrawItem& a, const DrawItem& b)
-                     { return a.viewDistance > b.viewDistance; });
+    auto backToFront = [](const DrawItem& a, const DrawItem& b)
+    { return a.viewDistance > b.viewDistance; };
+    std::stable_sort(
+        lists.transmissive.begin(), lists.transmissive.end(), backToFront);
+    std::stable_sort(lists.blended.begin(), lists.blended.end(), backToFront);
 
     return lists;
+}
+
+// Skinned, morphed and instanced draws reach past their primitive's bounds,
+// so they are taken to cover the screen.
+Blocks::ScreenRect screenRectOf(const DrawItem& item, const Mat4& viewProjection)
+{
+    const auto& primitive = *item.primitive;
+
+    if (item.skinned || item.batch != nullptr || primitive.hasMorphTargets()
+        || primitive.bounds.empty())
+        return Blocks::ScreenRect::wholeScreen();
+
+    return Blocks::screenRectOf(primitive.bounds,
+                                viewProjection * item.pose.worldMatrix);
+}
+
+int assignTransmissionLayers(Vector<DrawItem>& backToFront,
+                             const Mat4& viewProjection)
+{
+    auto rects = Vector<Blocks::ScreenRect> {};
+
+    for (const auto& item: backToFront)
+        rects.add(screenRectOf(item, viewProjection));
+
+    auto layers = Blocks::overlapLayers(rects, maxTransmissionLayers);
+
+    for (int index = 0; index < static_cast<int>(layers.size()); ++index)
+        backToFront[index].transmissionLayer = layers[index];
+
+    return std::max(Blocks::layerCountOf(layers), 1);
+}
+
+Vector<DrawItem> drawsInLayer(const Vector<DrawItem>& items, int layer)
+{
+    auto inLayer = Vector<DrawItem> {};
+
+    for (const auto& item: items)
+        if (item.transmissionLayer == layer)
+            inLayer.add(item);
+
+    return inLayer;
 }
 
 int pixelExtent(float size)
@@ -656,18 +700,20 @@ void Renderer::render(GPU::Frame& frame,
 
     auto drawPart = [&](const GPU::RenderPassDescriptor& descriptor,
                         ScenePart part,
-                        const SceneColourPyramid* scene)
+                        const SceneColourPyramid* scene,
+                        int transmissionLayer)
     {
         auto pass = frame.beginPass(target, descriptor);
-        drawScenePart(pass,
-                      model,
-                      camera,
-                      GPU::pixelFormatFor(hdrFormat),
-                      target.sampleCount(),
-                      options,
-                      deformation,
-                      part,
-                      scene);
+        return drawScenePart(pass,
+                             model,
+                             camera,
+                             GPU::pixelFormatFor(hdrFormat),
+                             target.sampleCount(),
+                             options,
+                             deformation,
+                             part,
+                             scene,
+                             transmissionLayer);
     };
 
     auto scenePass = GPU::RenderPassDescriptor {};
@@ -675,21 +721,27 @@ void Renderer::render(GPU::Frame& frame,
 
     if (!hasTransmissiveDraws(model, options.unlit))
     {
-        drawPart(scenePass, ScenePart::everything, nullptr);
+        drawPart(scenePass, ScenePart::everything, nullptr, 0);
     }
     else
     {
         scenePass.depthAction = GPU::DepthAction::Keep;
-        drawPart(scenePass, ScenePart::beforeCopy, nullptr);
-
-        auto copied = sceneColourPyramid.build(frame, target);
+        drawPart(scenePass, ScenePart::beforeCopy, nullptr, 0);
 
         auto behindPass = GPU::RenderPassDescriptor {};
         behindPass.clear = false;
         behindPass.depthAction = GPU::DepthAction::Resume;
-        drawPart(behindPass,
-                 ScenePart::afterCopy,
-                 copied ? &sceneColourPyramid : nullptr);
+
+        auto layers = 1;
+
+        for (int layer = 0; layer < layers; ++layer)
+        {
+            auto copied = sceneColourPyramid.build(frame, target);
+            layers = drawPart(behindPass,
+                              ScenePart::afterCopy,
+                              copied ? &sceneColourPyramid : nullptr,
+                              layer);
+        }
     }
 
     const auto* scene = &expandedScene(frame, target);
@@ -1199,18 +1251,20 @@ void Renderer::drawScene(GPU::RenderPass& pass,
                   options,
                   deformation,
                   ScenePart::everything,
-                  nullptr);
+                  nullptr,
+                  0);
 }
 
-void Renderer::drawScenePart(GPU::RenderPass& pass,
-                             const GpuModel& model,
-                             const SceneCamera& camera,
-                             GPU::PixelFormat colorFormat,
-                             int sampleCount,
-                             const RenderOptions& options,
-                             const ModelDeformation& deformation,
-                             ScenePart part,
-                             const SceneColourPyramid* scene)
+int Renderer::drawScenePart(GPU::RenderPass& pass,
+                            const GpuModel& model,
+                            const SceneCamera& camera,
+                            GPU::PixelFormat colorFormat,
+                            int sampleCount,
+                            const RenderOptions& options,
+                            const ModelDeformation& deformation,
+                            ScenePart part,
+                            const SceneColourPyramid* scene,
+                            int transmissionLayer)
 {
     auto aspect = pass.targetHeight() > 0
                       ? static_cast<float>(pass.targetWidth())
@@ -1234,9 +1288,15 @@ void Renderer::drawScenePart(GPU::RenderPass& pass,
     if (part != ScenePart::afterCopy)
         sceneDraws = {};
 
+    auto transmissionLayers = assignTransmissionLayers(
+        lists.transmissive, camera.projection(aspect) * viewMatrix);
+
     if (part == ScenePart::afterCopy)
+    {
         sceneDraws.sceneColourCopied =
             scene != nullptr && scene->buffer() != nullptr;
+        sceneDraws.transmissionLayers = transmissionLayers;
+    }
 
     auto palettes = Vector<StreamedPalette> {};
     palettes.resize(model.instances.size(), StreamedPalette {});
@@ -1336,11 +1396,21 @@ void Renderer::drawScenePart(GPU::RenderPass& pass,
         drawSky(pass, viewMatrix, projection, colorFormat, sampleCount, options);
     }
 
-    if (part != ScenePart::beforeCopy)
+    if (part == ScenePart::everything)
     {
         drawList(lists.transmissive);
         drawList(lists.blended);
     }
+
+    if (part == ScenePart::afterCopy)
+    {
+        drawList(drawsInLayer(lists.transmissive, transmissionLayer));
+
+        if (transmissionLayer == transmissionLayers - 1)
+            drawList(lists.blended);
+    }
+
+    return transmissionLayers;
 }
 
 const SceneColourPyramid& Renderer::sceneColour() const

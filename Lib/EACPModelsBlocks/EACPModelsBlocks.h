@@ -6,6 +6,7 @@
 #include "Bloom/BloomComposite.h"
 #include "Bloom/BloomPrograms.h"
 #include "Culling/Frustum.h"
+#include "Culling/ScreenFootprint.h"
 #include "Focus/DepthOfField.h"
 #include "Focus/DepthOfFieldPrograms.h"
 #include "Focus/FocusMaths.h"

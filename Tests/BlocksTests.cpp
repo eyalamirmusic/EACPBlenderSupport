@@ -134,6 +134,63 @@ auto tBoxes = test("BlocksFrustum/testsBoxesConservatively") = []
     check(!frustum.containsBox(Bounds {}), "an empty box is never visible");
 };
 
+auto tScreenRect = test("BlocksScreenFootprint/boxesProjectToTheirRectangle") = []
+{
+    auto viewProjection = cameraLookingDownMinusZ();
+
+    auto ahead = Bounds {};
+    ahead.include(Vec3 {-1.f, -1.f, -10.f});
+    ahead.include(Vec3 {1.f, 1.f, -10.f});
+    auto rect = screenRectOf(ahead, viewProjection);
+    auto corner = projected(viewProjection, {1.f, 1.f, -10.f});
+    check(nearlyEqual(rect.maximum.x, corner.x, 1e-4f));
+    check(nearlyEqual(rect.maximum.y, corner.y, 1e-4f));
+    check(nearlyEqual(rect.minimum.x, -corner.x, 1e-4f));
+
+    auto behind = Bounds {};
+    behind.include(Vec3 {-1.f, -1.f, 9.f});
+    behind.include(Vec3 {1.f, 1.f, 11.f});
+    check(screenRectOf(behind, viewProjection).empty());
+
+    auto aroundTheEye = Bounds {};
+    aroundTheEye.include(Vec3 {-1.f, -1.f, -1.f});
+    aroundTheEye.include(Vec3 {1.f, 1.f, 1.f});
+    check(screenRectOf(aroundTheEye, viewProjection) == ScreenRect::wholeScreen());
+
+    auto offToTheSide = Bounds {};
+    offToTheSide.include(Vec3 {50.f, -1.f, -10.f});
+    offToTheSide.include(Vec3 {60.f, 1.f, -10.f});
+    check(screenRectOf(offToTheSide, viewProjection).empty());
+    check(screenRectOf(Bounds {}, viewProjection).empty());
+};
+
+auto tOverlapLayers = test("BlocksScreenFootprint/overlapsLayerBackToFront") = []
+{
+    auto left = ScreenRect {{-1.f, -0.5f}, {-0.2f, 0.5f}};
+    auto right = ScreenRect {{0.2f, -0.5f}, {1.f, 0.5f}};
+    auto middle = ScreenRect {{-0.5f, -0.5f}, {0.5f, 0.5f}};
+    auto centre = ScreenRect {{-0.1f, -0.1f}, {0.1f, 0.1f}};
+
+    check(!left.overlaps(right) && left.overlaps(middle));
+    check(!ScreenRect {}.overlaps(ScreenRect::wholeScreen()));
+
+    auto apart = Vector<ScreenRect> {left, right};
+    check(overlapLayers(apart, 3) == Vector<int> {0, 0}, "side by side, one layer");
+    check(layerCountOf(overlapLayers(apart, 3)) == 1);
+
+    auto nested = Vector<ScreenRect> {left, right, middle};
+    check(overlapLayers(nested, 3) == Vector<int> {0, 0, 1},
+          "the nearest sees both behind it");
+
+    auto stacked = Vector<ScreenRect> {middle, centre, middle, centre};
+    check(overlapLayers(stacked, 4) == Vector<int> {0, 1, 2, 3});
+    check(overlapLayers(stacked, 2) == Vector<int> {0, 1, 1, 1},
+          "past the cap, all join the last layer");
+    check(overlapLayers(stacked, 0) == Vector<int> {0, 0, 0, 0});
+
+    check(overlapLayers({}, 3).empty() && layerCountOf({}) == 0);
+};
+
 auto tSpheres = test("BlocksFrustum/spheresGrowWithTheLargestScale") = []
 {
     auto bounds = Bounds {};

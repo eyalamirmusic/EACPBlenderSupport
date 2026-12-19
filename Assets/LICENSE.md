@@ -34,7 +34,7 @@ Made in Blender for this repository:
   `blender_export_assets` runs it and exports the `.glb`, recording its
   provenance (Blender 5.3.1). Own work.
 - `src/Vault.py` and `Vault.glb`: the Vault demo's scene, a collector's vault
-  at night with six exhibits, one material each, and a camera loop, "Loop".
+  at night with five exhibits, one material each, and a camera loop, "Loop".
   Every texture is baked by the script from procedural node graphs, so the
   script is the whole source: `blender_export_assets` runs it and exports
   the `.glb`, recording its provenance (Blender 5.3.1). Own work.

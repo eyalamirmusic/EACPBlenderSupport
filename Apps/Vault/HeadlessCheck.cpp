@@ -300,8 +300,6 @@ int runCheck(const std::optional<FilePath>& file,
                            countLights(lights, LightType::Rect),
                            countLights(lights, LightType::Spot)));
 
-    auto sheen = countMaterials(
-        model, [](const Material& material) { return material.sheen.has_value(); });
     auto anisotropic = countMaterials(model,
                                       [](const Material& material)
                                       { return material.anisotropy.has_value(); });
@@ -317,11 +315,10 @@ int runCheck(const std::optional<FilePath>& file,
     auto coated = countMaterials(model,
                                  [](const Material& material)
                                  { return material.clearcoat.has_value(); });
-    expect(sheen > 0 && anisotropic > 0 && iridescent > 0 && dispersive > 0
-               && translucent > 0 && coated > 0,
-           Strings::format("layered: {} sheen, {} anisotropic, {} iridescent, "
+    expect(anisotropic > 0 && iridescent > 0 && dispersive > 0 && translucent > 0
+               && coated > 0,
+           Strings::format("layered: {} anisotropic, {} iridescent, "
                            "{} dispersive, {} translucent, {} coated",
-                           sheen,
                            anisotropic,
                            iridescent,
                            dispersive,

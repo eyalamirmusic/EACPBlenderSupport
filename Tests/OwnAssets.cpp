@@ -385,9 +385,9 @@ auto tOwnVaultHeights = test("OwnAssets/vaultHeightMaps") = []
         check(material.height->scale > 0 && material.height->scale < 0.02f,
               material.name);
     }
-    check(withHeight == 8, "every textured exhibit has a height map");
+    check(withHeight == 7, "every textured exhibit has a height map");
 
-    for (const auto* name: {"Marble", "Plaster", "Stone", "Velvet"})
+    for (const auto* name: {"Marble", "Plaster", "Stone", "BrushedSteel"})
     {
         auto found = std::ranges::find_if(model.materials,
                                           [&](const auto& material)

@@ -6,6 +6,7 @@ target_sources(eacp-models-blocks PRIVATE
         Bloom/BloomComposite.cpp
         Bloom/BloomPrograms.cpp
         Culling/Frustum.cpp
+        Culling/ScreenFootprint.cpp
         Exposure/AutoExposure.cpp
         Exposure/ExposurePrograms.cpp
         Exposure/ExposureSettings.cpp

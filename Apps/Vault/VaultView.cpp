@@ -180,7 +180,7 @@ void VaultView::setRayTracing(bool on)
 // is; the orbit camera keeps everything sharp.
 void VaultView::focusOn(const SceneCamera& shown)
 {
-    constexpr auto focusPullPerSecond = 3.f;
+    constexpr auto focusPullPerSecond = 6.f;
     auto& depthOfField = options.depthOfField;
     depthOfField.enabled = wantsDepthOfField && camera.isFollowing();
 

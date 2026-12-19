@@ -161,13 +161,18 @@ struct RenderOptions
 // the opaque and masked draws with KHR_materials_transmission, and
 // sceneColourCopied says whether they saw the opaque scene through a copy of
 // it (render() makes one when there are any) rather than the environment.
+// transmissionLayers counts the copies made, one per layer (see Renderer).
 struct SceneDraws
 {
     int draws = 0;
     int instances = 0;
     int transmissiveDraws = 0;
+    int transmissionLayers = 0;
     bool sceneColourCopied = false;
 };
+
+// The most scene copies transmissive draws are layered over.
+inline constexpr int maxTransmissionLayers = 3;
 
 // How a program the renderer prepared loaded: from the build's precompiled
 // shaders for the override values it was prepared with, or compiled from
@@ -194,7 +199,11 @@ Graphics::Color displayedBackground(const RenderOptions& options);
 // as in glTF-Sample-Viewer: the opaque and masked draws without transmission
 // and the sky, then, after a SceneColourPyramid copy of that, the
 // transmissive draws (which sample the copy) and the blended ones, on the
-// same colour and depth.
+// same colour and depth. Transmissive draws go back to front in layers (the
+// blocks' overlapLayers over their screen rectangles): one behind a nearer
+// one it overlaps draws a layer earlier, and each layer after the first sees
+// a fresh copy holding the layers before it, up to maxTransmissionLayers
+// copies. Without overlapping transmissive draws there is one copy.
 struct Renderer
 {
     static constexpr auto hdrFormat = GPU::TextureFormat::RGBA16Float;
@@ -427,15 +436,17 @@ private:
                                         const RenderOptions& options,
                                         float aspect);
 
-    void drawScenePart(GPU::RenderPass& pass,
-                       const GpuModel& model,
-                       const SceneCamera& camera,
-                       GPU::PixelFormat colorFormat,
-                       int sampleCount,
-                       const RenderOptions& options,
-                       const ModelDeformation& deformation,
-                       ScenePart part,
-                       const SceneColourPyramid* scene);
+    // Returns how many transmission layers the transmissive draws make.
+    int drawScenePart(GPU::RenderPass& pass,
+                      const GpuModel& model,
+                      const SceneCamera& camera,
+                      GPU::PixelFormat colorFormat,
+                      int sampleCount,
+                      const RenderOptions& options,
+                      const ModelDeformation& deformation,
+                      ScenePart part,
+                      const SceneColourPyramid* scene,
+                      int transmissionLayer);
 
     Vector<PipelineEntry> pipelines;
     std::optional<GPU::Texture> hdrTexture;
